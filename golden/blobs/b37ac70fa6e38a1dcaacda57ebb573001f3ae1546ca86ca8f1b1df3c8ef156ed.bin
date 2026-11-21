@@ -1,0 +1,9 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    lv = 9.
+    lv = 2.
+    lv = 7.
+    lv = 4.
+    lv = 6.
+  ENDMETHOD.
+ENDCLASS.

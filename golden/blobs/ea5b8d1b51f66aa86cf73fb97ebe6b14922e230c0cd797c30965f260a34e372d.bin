@@ -1,0 +1,6 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    DATA lt_orders TYPE SORTED TABLE OF vbak WITH UNIQUE KEY vbeln.
+    SELECT vbeln FROM vbak INTO TABLE lt_orders.
+  ENDMETHOD.
+ENDCLASS.

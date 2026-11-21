@@ -1,0 +1,6 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    lv_other = 1.
+    lv_check = validate_input( ). "#EC CI_NOORDER
+  ENDMETHOD.
+ENDCLASS.

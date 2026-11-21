@@ -1,0 +1,6 @@
+FUNCTION z_fm_a.
+  SELECT matnr FROM mara INTO ls WHERE matnr = iv_a.
+ENDFUNCTION.
+FORM log_it.
+  lv_from_a = 1.
+ENDFORM.

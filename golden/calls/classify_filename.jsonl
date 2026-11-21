@@ -1,0 +1,11 @@
+{"id":"f42988d6898061470efd57813c6342c2a2e21364","tag":"tests/test_filename_logic.py::test_clas_family_roles","args":["zcl_foo.clas.abap"],"result":["CLAS","ZCL_FOO","main_abap"],"raises":null}
+{"id":"d92c768fcb7181d350587b2eaead1571c4b9721c","tag":"tests/test_filename_logic.py::test_clas_family_roles","args":["zcl_foo.clas.locals_imp.abap"],"result":["CLAS","ZCL_FOO","locals_imp"],"raises":null}
+{"id":"1287496b456965fd495252402c529b2116e66bcc","tag":"tests/test_filename_logic.py::test_clas_family_roles","args":["zcl_foo.clas.testclasses.abap"],"result":["CLAS","ZCL_FOO","testclasses"],"raises":null}
+{"id":"9212bbbf4171e6722fc15ec1d8ff5f1080f46544","tag":"tests/test_filename_logic.py::test_clas_family_roles","args":["zcl_foo.clas.xml"],"result":["CLAS","ZCL_FOO","metadata_xml"],"raises":null}
+{"id":"0585dabd4d07d60094a5d281b1efacda938bee1c","tag":"tests/test_filename_logic.py::test_clas_family_roles","args":["zif_bar.intf.json"],"result":["INTF","ZIF_BAR","metadata_aff_json"],"raises":null}
+{"id":"3e1cb5f9a700a78c91923e7989398c88e5b71e99","tag":"tests/test_filename_logic.py::test_clas_family_roles","args":["zrep.prog.screen_0100.abap"],"result":["PROG","ZREP","screen"],"raises":null}
+{"id":"7c143415af48ab0a623b260a4f7392a9153b7b48","tag":"tests/test_filename_logic.py::test_clas_family_roles","args":["zgrp.fugr.z_get_equip.abap"],"result":["FUGR","ZGRP","fm_abap"],"raises":null}
+{"id":"a00db74eff2b13c141e844d787742b1bde68457b","tag":"tests/test_filename_logic.py::test_clas_family_roles","args":["zgrp.fugr.lzgrptop.abap"],"result":["FUGR","ZGRP","include_abap"],"raises":null}
+{"id":"7fb0f37c9d5103a660a50b86d5ff44d73cd688bf","tag":"tests/test_filename_logic.py::test_clas_family_roles","args":["zgrp.fugr.lzgrptop.xml"],"result":["FUGR","ZGRP","include_xml"],"raises":null}
+{"id":"64370f3dbc1bb1720a5d3ee6257fa7c78e15c2d3","tag":"tests/test_filename_logic.py::test_clas_family_roles","args":["zcl_foo.clas.i18n.de.po"],"result":["CLAS","ZCL_FOO","i18n"],"raises":null}
+{"id":"832aa178a03c6e67a3e865cc604d9804c948c776","tag":"tests/test_filename_logic.py::test_unknown_type_flagged","args":["zx.tabl.xml"],"result":["UNKNOWN","ZX","metadata_xml"],"raises":null}

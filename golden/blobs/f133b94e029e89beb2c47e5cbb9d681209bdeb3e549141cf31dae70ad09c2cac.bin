@@ -1,0 +1,6 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    LOOP AT lt_x INTO ls.
+    ENDLOOP.
+  ENDMETHOD.
+ENDCLASS.

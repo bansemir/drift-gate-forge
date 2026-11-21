@@ -1,0 +1,2 @@
+DATA lv_x TYPE i ##NEEDED.
+WRITE 'x'. "#EC CI_NOORDER

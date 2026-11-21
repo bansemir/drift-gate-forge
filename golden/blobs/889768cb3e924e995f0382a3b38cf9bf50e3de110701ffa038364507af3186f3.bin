@@ -1,0 +1,8 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    TYPES ty_a TYPE SORTED TABLE OF vbak WITH UNIQUE KEY vbeln.
+    TYPES ty_b TYPE ty_a.
+    DATA lt_o TYPE ty_b.
+    SELECT vbeln FROM vbak INTO TABLE lt_o.
+  ENDMETHOD.
+ENDCLASS.

@@ -1,0 +1,6 @@
+CLASS zcl_degraded IMPLEMENTATION.
+  METHOD check.
+    AUTHORITY-CHECK OBJECT 'Z_AUTH' ID 'ACTVT' FIELD '03'.
+    lv = compute( ). "#EC CI_NOORDER
+  ENDMETHOD.
+ENDCLASS.

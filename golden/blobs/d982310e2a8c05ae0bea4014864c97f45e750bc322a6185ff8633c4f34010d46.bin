@@ -1,0 +1,13 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<abapGit version="v1.0.0" serializer="LCL_OBJECT_FUGR" serializer_version="v1.0.0">
+ <asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">
+  <asx:values>
+   <AREAT>PM core services</AREAT>
+   <INCLUDES>
+    <SOBJ_NAME>LZPM_CORETOP</SOBJ_NAME>
+    <SOBJ_NAME>SAPLZPM_CORE</SOBJ_NAME>
+   </INCLUDES>
+   <FUNCTIONS><item><FUNCNAME>Z_PM_GET_EQUIPMENT</FUNCNAME><SHORT_TEXT>Read equipment master record</SHORT_TEXT><IMPORT><RSIMP><PARAMETER>IV_EQUNR</PARAMETER><TYP>EQUI-EQUNR</TYP></RSIMP></IMPORT><EXPORT><RSEXP><PARAMETER>ES_EQUI</PARAMETER><TYP>EQUI</TYP></RSEXP></EXPORT><EXCEPTION><RSEXC><EXCEPTION>NOT_FOUND</EXCEPTION></RSEXC></EXCEPTION></item></FUNCTIONS>
+  </asx:values>
+ </asx:abap>
+</abapGit>

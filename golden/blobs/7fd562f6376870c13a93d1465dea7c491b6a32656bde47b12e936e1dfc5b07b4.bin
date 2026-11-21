@@ -1,0 +1,6 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    DATA lt_o TYPE ty_from_another_object.
+    SELECT vbeln FROM vbak INTO TABLE lt_o ORDER BY vbeln.
+  ENDMETHOD.
+ENDCLASS.

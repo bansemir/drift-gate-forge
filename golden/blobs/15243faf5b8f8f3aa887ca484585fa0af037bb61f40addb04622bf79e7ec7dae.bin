@@ -1,0 +1,9 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    CALL FUNCTION 'ENQUEUE_EZLOCK'
+      EXPORTING keyfield = 'X'.
+  ENDMETHOD.
+  METHOD other.
+    lv = 1.
+  ENDMETHOD.
+ENDCLASS.

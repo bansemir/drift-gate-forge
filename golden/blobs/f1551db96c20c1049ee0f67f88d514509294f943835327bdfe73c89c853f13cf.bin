@@ -1,0 +1,5 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    SELECT aufnr auart FROM aufk INTO TABLE lt WHERE auart = 'PM01'.
+  ENDMETHOD.
+ENDCLASS.

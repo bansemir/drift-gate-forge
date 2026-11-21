@@ -1,0 +1,6 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT matnr FROM mara INTO ls WHERE matnr = lv1.
+    SELECT matnr FROM mara INTO ls WHERE matnr = lv2.
+  ENDMETHOD.
+ENDCLASS.

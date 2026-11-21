@@ -1,0 +1,2 @@
+REPORT z_test.
+WRITE 'x'.

@@ -1,0 +1,9 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    UPDATE vbak SET erdat = lv WHERE vbeln = lv2.
+  ENDMETHOD.
+  METHOD post_process.
+    lv_done = 1.
+    lv_flag = boolc( vkorg = lv_vkorg ).
+  ENDMETHOD.
+ENDCLASS.

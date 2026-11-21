@@ -1,0 +1,5 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT vbeln FROM vbap INTO TABLE lt_orders.
+  ENDMETHOD.
+ENDCLASS.

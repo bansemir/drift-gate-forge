@@ -1,0 +1,6 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT * FROM vbak INTO TABLE lt WHERE vbeln = lv2.
+    DELETE lt WHERE NOT vkorg = lv.
+  ENDMETHOD.
+ENDCLASS.

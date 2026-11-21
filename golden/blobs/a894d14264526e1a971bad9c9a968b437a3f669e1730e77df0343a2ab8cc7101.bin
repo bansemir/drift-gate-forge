@@ -1,0 +1,5 @@
+FORM lock_and_save.
+  CALL FUNCTION 'ENQUEUE_EZLOCK'
+    EXPORTING keyfield = 'X'.
+  COMMIT WORK.
+ENDFORM.

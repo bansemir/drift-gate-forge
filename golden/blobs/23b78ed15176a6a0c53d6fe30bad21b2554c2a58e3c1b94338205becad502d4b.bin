@@ -1,0 +1,6 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    lv_user = cl_abap_context_info=>get_user_technical_name( ).
+    SELECT * FROM vbak INTO TABLE lt_o WHERE ernam = lv_user.
+  ENDMETHOD.
+ENDCLASS.

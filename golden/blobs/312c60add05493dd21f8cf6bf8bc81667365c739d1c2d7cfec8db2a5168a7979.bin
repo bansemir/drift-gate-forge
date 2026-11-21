@@ -1,0 +1,6 @@
+FORM check_access.
+  AUTHORITY-CHECK OBJECT 'Z_AUTH' ID 'ACTVT' FIELD '03'.
+  IF sy-subrc <> 0.
+    MESSAGE 'no auth' TYPE 'E'.
+  ENDIF.
+ENDFORM.

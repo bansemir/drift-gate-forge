@@ -1,0 +1,6 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    lv = 1.
+    COMMIT WORK.
+  ENDMETHOD.
+ENDCLASS.

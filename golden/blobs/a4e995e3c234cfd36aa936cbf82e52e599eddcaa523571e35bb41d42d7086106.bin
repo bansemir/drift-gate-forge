@@ -1,0 +1,6 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    lv_b = 1. "#EC CI_NOORDER
+    lv_a = 1. "#EC CI_SUBRC
+  ENDMETHOD.
+ENDCLASS.

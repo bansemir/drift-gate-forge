@@ -1,0 +1,7 @@
+REPORT zsec_report.
+SELECT * FROM zsec_orders INTO TABLE @DATA(lt_orders)
+  WHERE status = 'O' AND plant = '1000'
+  ORDER BY PRIMARY KEY.
+LOOP AT lt_orders INTO DATA(ls_order).
+  WRITE ls_order-id.
+ENDLOOP.

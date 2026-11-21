@@ -1,0 +1,5 @@
+CLASS zcl_other IMPLEMENTATION.
+  METHOD run.
+    lv_check = validate_input( ).
+  ENDMETHOD.
+ENDCLASS.

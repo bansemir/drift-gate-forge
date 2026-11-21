@@ -1,0 +1,8 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    lv = 1.
+  ENDMETHOD.
+ENDCLASS.
+FORM gone.
+  lv = 7.
+ENDFORM.

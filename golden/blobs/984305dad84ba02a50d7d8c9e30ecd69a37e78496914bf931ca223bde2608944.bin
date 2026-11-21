@@ -1,0 +1,5 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln AND b~posnr = lv2 INTO TABLE lt_o WHERE a~vkorg = lv.
+  ENDMETHOD.
+ENDCLASS.

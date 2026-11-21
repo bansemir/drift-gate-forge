@@ -1,0 +1,5 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT vbeln, posnr FROM vbap INTO TABLE lt_o WHERE vbeln = lv.
+  ENDMETHOD.
+ENDCLASS.

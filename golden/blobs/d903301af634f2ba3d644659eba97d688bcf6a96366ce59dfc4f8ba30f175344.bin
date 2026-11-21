@@ -1,0 +1,5 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    DELETE lt WHERE a = 1 AND b = 2.
+  ENDMETHOD.
+ENDCLASS.

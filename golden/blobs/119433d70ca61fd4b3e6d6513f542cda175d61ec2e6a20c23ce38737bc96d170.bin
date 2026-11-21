@@ -1,0 +1,40 @@
+CLASS ltcl_pm_util DEFINITION FINAL FOR TESTING
+  DURATION SHORT
+  RISK LEVEL HARMLESS.
+
+  PRIVATE SECTION.
+    DATA mo_cut TYPE REF TO zcl_pm_util.
+
+    METHODS setup.
+    METHODS release_order_is_allowed FOR TESTING.
+    METHODS release_order_is_denied  FOR TESTING.
+ENDCLASS.
+
+
+CLASS ltcl_pm_util IMPLEMENTATION.
+
+  METHOD setup.
+    CREATE OBJECT mo_cut.
+  ENDMETHOD.
+
+  METHOD release_order_is_allowed.
+    DATA lv_done TYPE abap_bool.
+
+    lv_done = mo_cut->release_order( iv_aufnr = '000010000000'
+                                     iv_auart = 'PM01' ).
+
+    cl_abap_unit_assert=>assert_equals( act = lv_done
+                                        exp = abap_true ).
+  ENDMETHOD.
+
+  METHOD release_order_is_denied.
+    DATA lv_done TYPE abap_bool.
+
+    lv_done = mo_cut->release_order( iv_aufnr = '000010000000'
+                                     iv_auart = 'ZZZZ' ).
+
+    cl_abap_unit_assert=>assert_equals( act = lv_done
+                                        exp = abap_false ).
+  ENDMETHOD.
+
+ENDCLASS.

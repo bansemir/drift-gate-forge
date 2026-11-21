@@ -1,0 +1,5 @@
+FORM archive_data.
+EXEC SQL.
+  SELECT * FROM enqueue_backup_tab INTO :ls_row.
+ENDEXEC.
+ENDFORM.

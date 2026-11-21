@@ -1,0 +1,11 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    lv = 1.
+  ENDMETHOD.
+  METHOD fresh.
+    LOOP AT lt_x INTO ls.
+    lv = 1.
+    COMMIT WORK.
+    ENDLOOP.
+  ENDMETHOD.
+ENDCLASS.

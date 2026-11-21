@@ -1,0 +1,22 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read_orders_from_archive.
+    CALL METHOD zcl_helper=>step_0 EXPORTING iv_value = lv_amount_0.
+    lv_total_1 = lv_total_1 + lv_amount_1 * lv_factor_1.
+    lv_total_2 = lv_total_2 + lv_amount_2 * lv_factor_2.
+    CALL METHOD zcl_helper=>step_3 EXPORTING iv_value = lv_amount_3.
+    lv_total_4 = lv_total_4 + lv_amount_4 * lv_factor_4.
+    lv_total_5 = lv_total_5 + lv_amount_5 * lv_factor_5.
+    CALL METHOD zcl_helper=>step_6 EXPORTING iv_value = lv_amount_6.
+    lv_total_7 = lv_total_7 + lv_amount_7 * lv_factor_7.
+    lv_total_8 = lv_total_8 + lv_amount_8 * lv_factor_8.
+    CALL METHOD zcl_helper=>step_9 EXPORTING iv_value = lv_amount_9.
+    lv_total_10 = lv_total_10 + lv_amount_10 * lv_factor_10.
+    lv_total_11 = lv_total_11 + lv_amount_11 * lv_factor_11.
+    CALL METHOD zcl_helper=>step_12 EXPORTING iv_value = lv_amount_12.
+    lv_total_13 = lv_total_13 + lv_amount_13 * lv_factor_13.
+    lv_total_14 = lv_total_14 + lv_amount_14 * lv_factor_14.
+    CALL METHOD zcl_helper=>step_15 EXPORTING iv_value = lv_amount_15.
+    lv_total_16 = lv_total_16 + lv_amount_16 * lv_factor_16.
+    lv_total_17 = lv_total_17 + lv_amount_17 * lv_factor_17.
+  ENDMETHOD.
+ENDCLASS.

@@ -1,0 +1,13 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT * FROM vbak INTO TABLE lt_o WHERE vbeln = lv2.
+  ENDMETHOD.
+  METHOD post_process.
+    lv_done = 1.
+    LOOP AT lt_other INTO ls2.
+      LOOP AT lt_o INTO ls.
+        CHECK ls-vkorg = lv_vkorg.
+      ENDLOOP.
+    ENDLOOP.
+  ENDMETHOD.
+ENDCLASS.

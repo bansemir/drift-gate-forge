@@ -1,0 +1,6 @@
+FUNCTION z_fm_b.
+  lv = 1.
+ENDFUNCTION.
+FORM log_it.
+  lv_from_b = 2.
+ENDFORM.

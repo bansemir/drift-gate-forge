@@ -1,0 +1,6 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT * FROM t100 INTO TABLE lt_x WHERE sprsl = 'E'.
+    lv = 1.
+  ENDMETHOD.
+ENDCLASS.

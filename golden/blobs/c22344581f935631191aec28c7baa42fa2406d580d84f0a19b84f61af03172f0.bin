@@ -1,0 +1,5 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT * FROM vbak INTO TABLE lt_o WHERE ernam = sy-uname.
+  ENDMETHOD.
+ENDCLASS.

@@ -1,0 +1,8 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    lv = 0.
+  ENDMETHOD.
+  METHOD other.
+    lv = 1.
+  ENDMETHOD.
+ENDCLASS.

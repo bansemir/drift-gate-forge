@@ -1,0 +1,5 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT order, COUNT( * ) FROM zorders INTO TABLE lt_cnt GROUP BY order.
+  ENDMETHOD.
+ENDCLASS.

@@ -1,0 +1,6 @@
+REPORT zsec_report.
+SELECT * FROM zsec_orders INTO TABLE @DATA(lt_orders)
+  WHERE status = 'O'. "#EC CI_NOORDER
+LOOP AT lt_orders INTO DATA(ls_order).
+  WRITE ls_order-id.
+ENDLOOP.

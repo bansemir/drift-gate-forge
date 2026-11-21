@@ -1,0 +1,5 @@
+CLASS zcl_calc IMPLEMENTATION.
+  METHOD add.
+    rv = iv_a + iv_b.
+  ENDMETHOD.
+ENDCLASS.

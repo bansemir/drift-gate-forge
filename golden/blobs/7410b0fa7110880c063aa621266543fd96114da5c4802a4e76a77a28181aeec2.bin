@@ -1,0 +1,8 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+      authority-check   object 'Z_AUTH'   id 'ACTVT'   field '03'.
+  ENDMETHOD.
+  METHOD other.
+    lv = 1.
+  ENDMETHOD.
+ENDCLASS.

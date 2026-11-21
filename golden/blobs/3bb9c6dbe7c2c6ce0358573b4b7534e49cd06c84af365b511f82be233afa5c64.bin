@@ -1,0 +1,5 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT vbeln FROM vbak INTO TABLE lt ORDER BY vbeln.
+  ENDMETHOD.
+ENDCLASS.

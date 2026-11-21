@@ -1,0 +1,10 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    EXEC SQL.
+      SELECT * FROM enqueue_backup_tab INTO :lv
+    ENDEXEC.
+  ENDMETHOD.
+  METHOD other.
+    lv = 1.
+  ENDMETHOD.
+ENDCLASS.

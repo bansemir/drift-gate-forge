@@ -1,0 +1,9 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    lv = 1.
+  ENDMETHOD.
+ENDCLASS.
+FORM fresh_one.
+  DATA lt_new TYPE ty.
+  CALL FUNCTION 'Z_NEW'.
+ENDFORM.

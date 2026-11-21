@@ -1,0 +1,5 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT matnr, werks FROM mara INTO @ls WHERE matnr = @lv ORDER BY matnr.
+  ENDMETHOD.
+ENDCLASS.

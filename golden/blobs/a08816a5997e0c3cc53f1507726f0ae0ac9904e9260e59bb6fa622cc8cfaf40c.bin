@@ -1,0 +1,5 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT * FROM vbak INTO TABLE lt_o WHERE vkorg = lv AND vbeln = lv2.
+  ENDMETHOD.
+ENDCLASS.

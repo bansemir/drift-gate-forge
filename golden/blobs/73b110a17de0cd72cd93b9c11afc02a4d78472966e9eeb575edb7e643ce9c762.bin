@@ -1,0 +1,6 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT vbeln FROM vbak INTO TABLE lt_o WHERE vkorg = lv1 ORDER BY vbeln.
+    SELECT vbeln FROM vbak INTO TABLE lt_o WHERE vkorg = lv2 ORDER BY vbeln.
+  ENDMETHOD.
+ENDCLASS.

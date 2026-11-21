@@ -1,0 +1,5 @@
+CLASS zcl_smoke IMPLEMENTATION.
+  METHOD read.
+    SELECT matnr FROM mara INTO @ls WHERE matnr = @lv.
+  ENDMETHOD.
+ENDCLASS.

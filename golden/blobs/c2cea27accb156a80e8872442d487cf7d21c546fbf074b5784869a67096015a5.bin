@@ -1,0 +1,13 @@
+CLASS zcl_sec_check DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    METHODS run.
+ENDCLASS.
+CLASS zcl_sec_check IMPLEMENTATION.
+  METHOD run.
+    AUTHORITY-CHECK OBJECT 'Z_SEC' ID 'ACTVT' FIELD '02'.
+    IF sy-subrc <> 0.
+      RETURN.
+    ENDIF.
+    UPDATE zsec_orders SET status = 'C' WHERE id = '1'.
+  ENDMETHOD.
+ENDCLASS.

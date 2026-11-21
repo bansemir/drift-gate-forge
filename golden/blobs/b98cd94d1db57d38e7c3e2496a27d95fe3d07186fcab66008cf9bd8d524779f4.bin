@@ -1,0 +1,4 @@
+CLASS zcl_degraded IMPLEMENTATION.
+  METHOD check.
+  ENDMETHOD.
+ENDCLASS.

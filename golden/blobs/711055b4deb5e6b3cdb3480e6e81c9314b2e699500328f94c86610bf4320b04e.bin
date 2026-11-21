@@ -1,0 +1,9 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    UPDATE vbak SET erdat = lv WHERE vkorg = lv_vkorg AND vbeln = lv2.
+  ENDMETHOD.
+  METHOD post_process.
+    lv_done = 1.
+
+  ENDMETHOD.
+ENDCLASS.
