@@ -1,0 +1,26 @@
+{
+  "name": "drift-gate-forge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deterministic heuristic drift audit engine (TypeScript port) for a Forge app",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "golden": "bash tools/golden/run.sh"
+  },
+  "dependencies": {
+    "fflate": "^0.8.3",
+    "saxes": "^6.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "eslint": "^10.15.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.73.0",
+    "vitest": "^5.1.1"
+  }
+}

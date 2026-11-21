@@ -1,0 +1,12 @@
+# Third-party licences
+
+| Name | Version | Licence | Source | Scope |
+|---|---|---|---|---|
+| fflate | 0.8.3 | MIT | https://github.com/101arrowz/fflate | runtime |
+| saxes | 6.0.0 | ISC | https://github.com/lddubeau/saxes | runtime |
+| typescript | 5.9.3 | Apache-2.0 | https://github.com/microsoft/TypeScript | dev |
+| vitest | 5.1.1 | MIT | https://github.com/vitest-dev/vitest | dev |
+| eslint | 10.15.0 | MIT | https://github.com/eslint/eslint | dev |
+| typescript-eslint | 8.73.0 | MIT | https://github.com/typescript-eslint/typescript-eslint | dev |
+| @types/node | 26.6.6 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped | dev |
+| CPython `difflib` (algorithm ported in Task 9) | n/a | PSF-2.0 | https://github.com/python/cpython/blob/main/Lib/difflib.py | algorithm port |
