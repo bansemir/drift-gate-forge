@@ -1,0 +1,58 @@
+[
+ {
+  "ident": "CI_NOORDER",
+  "kind": "pseudo",
+  "suppressing": true,
+  "note_en": "Suppresses the missing-ORDER-BY Code Inspector finding",
+  "note_de": "Unterdr\u00fcckt den fehlenden-ORDER-BY-Befund des Code Inspectors",
+  "community_sourced": true
+ },
+ {
+  "ident": "CI_SUBRC",
+  "kind": "pseudo",
+  "suppressing": true,
+  "note_en": "Suppresses the unchecked-sy-subrc finding",
+  "note_de": "Unterdr\u00fcckt den Befund zu ungepr\u00fcftem sy-subrc",
+  "community_sourced": true
+ },
+ {
+  "ident": "CI_STDSEQ",
+  "kind": "pseudo",
+  "suppressing": true,
+  "note_en": "Suppresses standard-table sequential-read findings",
+  "note_de": "Unterdr\u00fcckt Befunde zu sequenziellem Lesen auf Standardtabellen",
+  "community_sourced": true
+ },
+ {
+  "ident": "CI_SEL_NESTED",
+  "kind": "pseudo",
+  "suppressing": true,
+  "note_en": "Suppresses nested-SELECT findings",
+  "note_de": "Unterdr\u00fcckt Befunde zu geschachtelten SELECTs",
+  "community_sourced": true
+ },
+ {
+  "ident": "*",
+  "kind": "pseudo",
+  "suppressing": true,
+  "note_en": "\"#EC * suppresses ALL checks on the statement",
+  "note_de": "\"#EC * unterdr\u00fcckt ALLE Pr\u00fcfungen der Anweisung",
+  "community_sourced": true
+ },
+ {
+  "ident": "NEEDED",
+  "kind": "both",
+  "suppressing": true,
+  "note_en": "Suppresses unused-declaration warnings",
+  "note_de": "Unterdr\u00fcckt Warnungen zu ungenutzten Deklarationen",
+  "community_sourced": true
+ },
+ {
+  "ident": "NO_TEXT",
+  "kind": "pragma",
+  "suppressing": true,
+  "note_en": "Suppresses untranslated-literal warnings",
+  "note_de": "Unterdr\u00fcckt Warnungen zu nicht \u00fcbersetzten Literalen",
+  "community_sourced": true
+ }
+]

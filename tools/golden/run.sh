@@ -10,4 +10,5 @@ rm -rf "$REPO/golden"; mkdir -p "$REPO/golden/calls" "$REPO/golden/blobs"
 cd "$REF"
 GOLDEN_OUT="$REPO/golden" PYTHONPATH="$HERE:$REF" .venv/bin/python -m pytest -p golden_recorder -p no:cacheprovider -q
 GOLDEN_OUT="$REPO/golden" PYTHONPATH="$HERE:$REF" .venv/bin/python "$HERE/extra_cases.py"
+PYTHONPATH="$HERE:$REF" .venv/bin/python "$HERE/export_catalogs.py" "$REPO/src/engine/rules/data"
 test -z "$(git -C "$REF" status --short)" || { echo "reference working tree changed" >&2; exit 1; }

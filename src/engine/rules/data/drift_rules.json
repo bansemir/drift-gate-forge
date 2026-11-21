@@ -1,0 +1,368 @@
+{
+ "catalog_version": "2026-08-17.1",
+ "rules": [
+  {
+   "rule_id": "DR-DB-001",
+   "category": "db",
+   "default_severity": "fail",
+   "phase": "1",
+   "detector_key": "db_order_by",
+   "title_en": "ORDER BY removed without compensating SORT",
+   "title_de": "ORDER BY entfernt ohne kompensierendes SORT",
+   "rationale_en": "Implicit DB sort order is not guaranteed; after depooling/HANA migration removed ORDER BY changes result order (SAP Note 1785057, KBA 2315679).",
+   "rationale_de": "Implizite DB-Sortierung ist nicht garantiert; nach Depooling/HANA-Migration \u00e4ndert ein entferntes ORDER BY die Ergebnisreihenfolge (SAP-Hinweis 1785057, KBA 2315679).",
+   "anchor_refs": [
+    "note_1785057",
+    "kba_2315679"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-DB-002",
+   "category": "db",
+   "default_severity": "fail",
+   "phase": "1",
+   "detector_key": "db_where_conjunct",
+   "title_en": "WHERE conjunct removed without compensating filter",
+   "title_de": "WHERE-Konjunkt entfernt ohne kompensierenden Filter",
+   "rationale_en": "A removed top-level AND conjunct widens the selected data set. Derived rule: consequence-based, no direct SAP note (labeled derived).",
+   "rationale_de": "Ein entferntes Top-Level-AND-Konjunkt erweitert die selektierte Datenmenge. Abgeleitete Regel: konsequenzbasiert, ohne direkten SAP-Hinweis (als abgeleitet markiert).",
+   "anchor_refs": [
+    "arxiv_2601_15188"
+   ],
+   "derived": true
+  },
+  {
+   "rule_id": "DR-DB-003",
+   "category": "db",
+   "default_severity": "review",
+   "phase": "2",
+   "detector_key": null,
+   "title_en": "FOR ALL ENTRIES without initial-table guard",
+   "title_de": "FOR ALL ENTRIES ohne Initialtabellen-Pr\u00fcfung",
+   "rationale_en": "Empty driver table makes the WHERE ineffective (full selection).",
+   "rationale_de": "Leere Treibertabelle macht das WHERE wirkungslos (Vollselektion).",
+   "anchor_refs": [
+    "note_1912445"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-DB-004",
+   "category": "db",
+   "default_severity": "review",
+   "phase": "2",
+   "detector_key": null,
+   "title_en": "SELECT loop form or row limit changed",
+   "title_de": "SELECT-Schleifenform oder Zeilenlimit ge\u00e4ndert",
+   "rationale_en": "Loop-form change or lost UP TO n ROWS alters processing semantics.",
+   "rationale_de": "Ge\u00e4nderte Schleifenform oder verlorenes UP TO n ROWS \u00e4ndert die Verarbeitungssemantik.",
+   "anchor_refs": [],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-TYP-001",
+   "category": "typ",
+   "default_severity": "review",
+   "phase": "2",
+   "detector_key": null,
+   "title_en": "Declared type or length changed",
+   "title_de": "Deklarierter Typ oder L\u00e4nge ge\u00e4ndert",
+   "rationale_en": "Field-length extensions (MATNR 18\u219240, AFLE) are the primary AI-fix classes.",
+   "rationale_de": "Feldl\u00e4ngenerweiterungen (MATNR 18\u219240, AFLE) sind die prim\u00e4ren AI-Fix-Klassen.",
+   "anchor_refs": [
+    "note_2215424",
+    "note_2610650"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-SIG-001",
+   "category": "sig",
+   "default_severity": "fail",
+   "phase": "1",
+   "detector_key": "sig_fugr",
+   "title_en": "Function module signature drift",
+   "title_de": "Funktionsbaustein-Signatur-Drift",
+   "rationale_en": "Removed parameter/exception or new mandatory parameter breaks callers; structural from serialized FUGR FUNCTIONS metadata.",
+   "rationale_de": "Entfernter Parameter/Exception oder neuer Pflichtparameter bricht Aufrufer; strukturell aus serialisierten FUGR-FUNCTIONS-Metadaten.",
+   "anchor_refs": [
+    "abapgit_fugr"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-SIG-002",
+   "category": "sig",
+   "default_severity": "review",
+   "phase": "2",
+   "detector_key": null,
+   "title_en": "Method signature drift (heuristic)",
+   "title_de": "Methoden-Signatur-Drift (heuristisch)",
+   "rationale_en": "Source-level METHODS parse; heuristic, never FAIL.",
+   "rationale_de": "Quelltext-basiertes METHODS-Parsing; heuristisch, nie FAIL.",
+   "anchor_refs": [],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-AUTH-001",
+   "category": "auth",
+   "default_severity": "fail",
+   "phase": "1",
+   "detector_key": "auth_count",
+   "title_en": "AUTHORITY-CHECK removed",
+   "title_de": "AUTHORITY-CHECK entfernt",
+   "rationale_en": "Object-wide count of AUTHORITY-CHECK statements decreased and the statement was not moved elsewhere in the wave.",
+   "rationale_de": "Objektweite Anzahl der AUTHORITY-CHECK-Anweisungen gesunken und die Anweisung wurde nicht an andere Stelle der Welle verschoben.",
+   "anchor_refs": [
+    "abap_authority_check"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-AUTH-002",
+   "category": "auth",
+   "default_severity": "fail",
+   "phase": "2",
+   "detector_key": null,
+   "title_en": "sy-subrc check after AUTHORITY-CHECK removed",
+   "title_de": "sy-subrc-Pr\u00fcfung nach AUTHORITY-CHECK entfernt",
+   "rationale_en": "Unchecked AUTHORITY-CHECK is ineffective (CVA check 1160); window criterion per spec.",
+   "rationale_de": "Ungepr\u00fcfter AUTHORITY-CHECK ist wirkungslos (CVA-Check 1160); Fensterkriterium laut Spec.",
+   "anchor_refs": [
+    "cva_1160"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-AUTH-003",
+   "category": "auth",
+   "default_severity": "review",
+   "phase": "2",
+   "detector_key": null,
+   "title_en": "New hardcoded client or system name",
+   "title_de": "Neuer hartkodierter Mandant oder Systemname",
+   "rationale_en": "New literal comparison against sy-mandt/sy-sysid or new USING CLIENT clause.",
+   "rationale_de": "Neuer Literalvergleich gegen sy-mandt/sy-sysid oder neue USING-CLIENT-Klausel.",
+   "anchor_refs": [],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-TXN-001A",
+   "category": "txn",
+   "default_severity": "fail",
+   "phase": "1",
+   "detector_key": "txn_commit_in_select",
+   "title_en": "COMMIT WORK newly inside a SELECT loop",
+   "title_de": "COMMIT WORK neu innerhalb einer SELECT-Schleife",
+   "rationale_en": "COMMIT WORK closes all database cursors; inside SELECT...ENDSELECT this raises a non-handleable exception (guaranteed abort).",
+   "rationale_de": "COMMIT WORK schlie\u00dft alle Datenbank-Cursor; innerhalb von SELECT...ENDSELECT f\u00fchrt das zu einer nicht behandelbaren Ausnahme (garantierter Abbruch).",
+   "anchor_refs": [
+    "abap_commit"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-TXN-001B",
+   "category": "txn",
+   "default_severity": "review",
+   "phase": "2",
+   "detector_key": null,
+   "title_en": "COMMIT WORK newly between OPEN CURSOR and CLOSE CURSOR",
+   "title_de": "COMMIT WORK neu zwischen OPEN CURSOR und CLOSE CURSOR",
+   "rationale_en": "Cursor state is dataflow \u2014 REVIEW, not FAIL.",
+   "rationale_de": "Cursor-Zustand ist Datenfluss \u2014 REVIEW, nicht FAIL.",
+   "anchor_refs": [
+    "abap_commit"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-TXN-002",
+   "category": "txn",
+   "default_severity": "review",
+   "phase": "2",
+   "detector_key": null,
+   "title_en": "COMMIT/ROLLBACK moved across a lock span",
+   "title_de": "COMMIT/ROLLBACK \u00fcber einen Sperrbereich verschoben",
+   "rationale_en": "COMMIT releases locks per _SCOPE; moving it changes lock protection.",
+   "rationale_de": "COMMIT gibt Sperren gem\u00e4\u00df _SCOPE frei; Verschieben \u00e4ndert den Sperrschutz.",
+   "anchor_refs": [
+    "abap_sap_lock"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-TXN-003",
+   "category": "txn",
+   "default_severity": "review",
+   "phase": "2",
+   "detector_key": null,
+   "title_en": "New RFC call between ENQUEUE and COMMIT",
+   "title_de": "Neuer RFC-Aufruf zwischen ENQUEUE und COMMIT",
+   "rationale_en": "RFC calls trigger an implicit database commit mid-LUW.",
+   "rationale_de": "RFC-Aufrufe l\u00f6sen einen impliziten Datenbank-Commit mitten in der LUW aus.",
+   "anchor_refs": [
+    "abap_db_commit"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-LCK-001",
+   "category": "lck",
+   "default_severity": "review",
+   "phase": "1",
+   "detector_key": "lock_count",
+   "title_en": "ENQUEUE/DEQUEUE call removed",
+   "title_de": "ENQUEUE-/DEQUEUE-Aufruf entfernt",
+   "rationale_en": "Object-wide count of lock-module calls decreased (moved-code downgrade applies).",
+   "rationale_de": "Objektweite Anzahl der Sperrbaustein-Aufrufe gesunken (Verschiebe-Abstufung greift).",
+   "anchor_refs": [
+    "abap_sap_lock"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-SUP-001",
+   "category": "sup",
+   "default_severity": "fail",
+   "phase": "1",
+   "detector_key": "sup_new",
+   "title_en": "New check suppression added",
+   "title_de": "Neue Pr\u00fcfungs-Unterdr\u00fcckung hinzugef\u00fcgt",
+   "rationale_en": "A new pragma/pseudo comment hides findings instead of fixing them; SAP's governed path is the ATC exemption workflow. Cataloged suppressing ID => FAIL, unknown ID => REVIEW (never silent), policy-allowed => no finding.",
+   "rationale_de": "Ein neues Pragma/Pseudokommentar verbirgt Befunde statt sie zu beheben; SAPs geregelte Alternative ist der ATC-Exemption-Workflow. Katalogisierte unterdr\u00fcckende ID => FAIL, unbekannte ID => REVIEW (nie stumm), Policy-erlaubt => kein Befund.",
+   "anchor_refs": [
+    "abap_pragma",
+    "abap_pseudo_comment"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-SUP-002",
+   "category": "sup",
+   "default_severity": "review",
+   "phase": "2",
+   "detector_key": null,
+   "title_en": "ATC exemption status flipped to exempted",
+   "title_de": "ATC-Ausnahmestatus auf befreit ge\u00e4ndert",
+   "rationale_en": "Exemption delta between old/new ATC files.",
+   "rationale_de": "Exemption-Delta zwischen altem/neuem ATC-Stand.",
+   "anchor_refs": [],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-CCM-001",
+   "category": "ccm",
+   "default_severity": "review",
+   "phase": "3",
+   "detector_key": null,
+   "title_en": "Leftover AI suggestion comments",
+   "title_de": "Zur\u00fcckgelassene AI-Vorschlagskommentare",
+   "rationale_en": "The CCM agent stores low-confidence proposals as code comments; leftovers mean the wave is not fully reviewed.",
+   "rationale_de": "Der CCM-Agent legt Vorschl\u00e4ge mit niedriger Konfidenz als Codekommentare ab; Reste bedeuten, dass die Welle nicht vollst\u00e4ndig gepr\u00fcft wurde.",
+   "anchor_refs": [
+    "ccm_agent_blog"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-HYG-001",
+   "category": "hyg",
+   "default_severity": "info",
+   "phase": "1",
+   "detector_key": "hyg_encoding",
+   "title_en": "File encoding deviation",
+   "title_de": "Datei-Encoding-Abweichung",
+   "rationale_en": "abapGit contract: .abap = UTF-8 no BOM, LF, final newline; .xml = UTF-8 with BOM, LF.",
+   "rationale_de": "abapGit-Kontrakt: .abap = UTF-8 ohne BOM, LF, finale Newline; .xml = UTF-8 mit BOM, LF.",
+   "anchor_refs": [
+    "abapgit_file_formats"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-HYG-002",
+   "category": "hyg",
+   "default_severity": "review",
+   "phase": "1",
+   "detector_key": "hyg_family",
+   "title_en": "Test classes shrunk or removed",
+   "title_de": "Testklassen geschrumpft oder entfernt",
+   "rationale_en": "The testclasses include vanished or lost most content between old and new.",
+   "rationale_de": "Das Testklassen-Include ist verschwunden oder hat den Gro\u00dfteil des Inhalts verloren.",
+   "anchor_refs": [
+    "abapgit_clas"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-HYG-003",
+   "category": "hyg",
+   "default_severity": "info",
+   "phase": "2",
+   "detector_key": null,
+   "title_en": "Comment-block mass deletion",
+   "title_de": "Massenl\u00f6schung von Kommentarbl\u00f6cken",
+   "rationale_en": "Thresholds defined with fixtures in Phase 2.",
+   "rationale_de": "Schwellwerte werden in Phase 2 mit Fixtures definiert.",
+   "anchor_refs": [],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-HYG-004",
+   "category": "hyg",
+   "default_severity": "info",
+   "phase": "2",
+   "detector_key": null,
+   "title_en": "Anomalous LOC delta / syntax-mix inventory",
+   "title_de": "Anomales LOC-Delta / Syntax-Mix-Inventar",
+   "rationale_en": "Structural signal only.",
+   "rationale_de": "Nur strukturelles Signal.",
+   "anchor_refs": [],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-STR-001",
+   "category": "str",
+   "default_severity": "review",
+   "phase": "1",
+   "detector_key": "str_renamed",
+   "title_en": "Container restructured or renamed",
+   "title_de": "Container restrukturiert oder umbenannt",
+   "rationale_en": "A method/form was paired by content similarity only; statement rules are not FAIL-capable inside it \u2014 verify the restructuring manually (spec 5a.1).",
+   "rationale_de": "Eine Methode/Form wurde nur \u00fcber Inhalts\u00e4hnlichkeit gepaart; Statement-Regeln sind darin nicht FAIL-f\u00e4hig \u2014 Restrukturierung manuell pr\u00fcfen (Spec 5a.1).",
+   "anchor_refs": [],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-OBJ-001",
+   "category": "obj",
+   "default_severity": "review",
+   "phase": "1",
+   "detector_key": "side_deleted",
+   "title_en": "Object deleted \u2014 security-statement inventory",
+   "title_de": "Objekt gel\u00f6scht \u2014 Inventar sicherheitsrelevanter Anweisungen",
+   "rationale_en": "The deleted old state contained AUTHORITY-CHECK/ENQUEUE/COMMIT statements; verify their responsibilities moved with the functionality.",
+   "rationale_de": "Der gel\u00f6schte Altstand enthielt AUTHORITY-CHECK-/ENQUEUE-/COMMIT-Anweisungen; pr\u00fcfen, ob deren Verantwortung mit der Funktionalit\u00e4t umgezogen ist.",
+   "anchor_refs": [
+    "abap_authority_check",
+    "abap_sap_lock"
+   ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-MET-001",
+   "category": "met",
+   "default_severity": "info",
+   "phase": "1",
+   "detector_key": "met_changed",
+   "title_en": "Object metadata changed",
+   "title_de": "Objekt-Metadaten ge\u00e4ndert",
+   "rationale_en": "Non-rule-bearing metadata XML differs (elements listed in the detail); FUGR FUNCTIONS and serializer attributes are covered by their own rules/guards.",
+   "rationale_de": "Nicht regeltragende Metadaten-XML unterscheidet sich (Elemente im Detail); FUGR-FUNCTIONS und Serializer-Attribute haben eigene Regeln/Guards.",
+   "anchor_refs": [],
+   "derived": false
+  }
+ ]
+}

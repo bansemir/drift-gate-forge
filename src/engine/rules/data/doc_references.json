@@ -1,0 +1,104 @@
+[
+ {
+  "key": "note_1785057",
+  "label_en": "SAP Note 1785057 (implicit DB sort order)",
+  "label_de": "SAP-Hinweis 1785057 (implizite DB-Sortierung)",
+  "url": "https://me.sap.com/notes/1785057"
+ },
+ {
+  "key": "kba_2315679",
+  "label_en": "SAP KBA 2315679 (ORDER BY and result order)",
+  "label_de": "SAP-KBA 2315679 (ORDER BY und Ergebnisreihenfolge)",
+  "url": "https://me.sap.com/notes/2315679"
+ },
+ {
+  "key": "note_1912445",
+  "label_en": "SAP Note 1912445 (FOR ALL ENTRIES)",
+  "label_de": "SAP-Hinweis 1912445 (FOR ALL ENTRIES)",
+  "url": "https://me.sap.com/notes/1912445"
+ },
+ {
+  "key": "note_2215424",
+  "label_en": "SAP Note 2215424 (field length extension)",
+  "label_de": "SAP-Hinweis 2215424 (Feldl\u00e4ngenerweiterung)",
+  "url": "https://me.sap.com/notes/2215424"
+ },
+ {
+  "key": "note_2610650",
+  "label_en": "SAP Note 2610650 (field length extension)",
+  "label_de": "SAP-Hinweis 2610650 (Feldl\u00e4ngenerweiterung)",
+  "url": "https://me.sap.com/notes/2610650"
+ },
+ {
+  "key": "cva_1160",
+  "label_en": "SLIN/CVA check 1160 context KBA (unchecked AUTHORITY-CHECK)",
+  "label_de": "SLIN/CVA-Pr\u00fcfung 1160 Kontext-KBA (ungepr\u00fcfter AUTHORITY-CHECK)",
+  "url": "https://me.sap.com/notes/3357888"
+ },
+ {
+  "key": "abap_commit",
+  "label_en": "ABAP Keyword Documentation: COMMIT WORK",
+  "label_de": "ABAP-Schl\u00fcsselwortdokumentation: COMMIT WORK",
+  "url": "https://help.sap.com/doc/abapdocu_752_index_htm/7.52/en-US/abapcommit.htm"
+ },
+ {
+  "key": "abap_sap_lock",
+  "label_en": "ABAP Keyword Documentation: SAP Locks",
+  "label_de": "ABAP-Schl\u00fcsselwortdokumentation: SAP-Sperren",
+  "url": "https://help.sap.com/doc/abapdocu_750_index_htm/7.50/en-US/abensap_lock.htm"
+ },
+ {
+  "key": "abap_db_commit",
+  "label_en": "ABAP Keyword Documentation: Database Commit",
+  "label_de": "ABAP-Schl\u00fcsselwortdokumentation: Datenbank-Commit",
+  "url": "https://help.sap.com/doc/abapdocu_751_index_htm/7.51/en-US/abendb_commit.htm"
+ },
+ {
+  "key": "abap_authority_check",
+  "label_en": "ABAP Keyword Documentation: AUTHORITY-CHECK",
+  "label_de": "ABAP-Schl\u00fcsselwortdokumentation: AUTHORITY-CHECK",
+  "url": "https://help.sap.com/doc/abapdocu_752_index_htm/7.52/en-US/abapauthority-check.htm"
+ },
+ {
+  "key": "abap_pragma",
+  "label_en": "ABAP Keyword Documentation: Pragmas",
+  "label_de": "ABAP-Schl\u00fcsselwortdokumentation: Pragmas",
+  "url": "https://help.sap.com/doc/abapdocu_750_index_htm/7.50/en-US/abenpragma.htm"
+ },
+ {
+  "key": "abap_pseudo_comment",
+  "label_en": "ABAP Keyword Documentation: Pseudo Comments (SLIN)",
+  "label_de": "ABAP-Schl\u00fcsselwortdokumentation: Pseudokommentare (SLIN)",
+  "url": "https://help.sap.com/doc/abapdocu_752_index_htm/7.52/en-US/abenpseudo_comment_slin.htm"
+ },
+ {
+  "key": "abapgit_file_formats",
+  "label_en": "abapGit Development Guide: Serializer File Formats",
+  "label_de": "abapGit-Entwicklerleitfaden: Serializer-Dateiformate",
+  "url": "https://docs.abapgit.org/development-guide/serializers/file-formats.html"
+ },
+ {
+  "key": "abapgit_clas",
+  "label_en": "abapGit Source: CLAS Object Serializer",
+  "label_de": "abapGit-Quelle: CLAS-Objekt-Serializer",
+  "url": "https://github.com/abapGit/abapGit/blob/main/src/objects/zcl_abapgit_object_clas.clas.abap"
+ },
+ {
+  "key": "abapgit_fugr",
+  "label_en": "abapGit Source: FUGR Object Serializer",
+  "label_de": "abapGit-Quelle: FUGR-Objekt-Serializer",
+  "url": "https://github.com/abapGit/abapGit/blob/main/src/objects/zcl_abapgit_object_fugr.clas.abap"
+ },
+ {
+  "key": "arxiv_2601_15188",
+  "label_en": "arXiv 2601.15188 (AI code remediation drift)",
+  "label_de": "arXiv 2601.15188 (KI-Coderemediation-Drift)",
+  "url": "https://arxiv.org/abs/2601.15188"
+ },
+ {
+  "key": "ccm_agent_blog",
+  "label_en": "SAP Community Blog: S/4HANA Custom Code Migration Agent",
+  "label_de": "SAP-Community-Blog: S/4HANA Custom Code Migration Agent",
+  "url": "https://community.sap.com/t5/technology-blog-posts-by-sap/s-4hana-custom-code-migration-agent-accelerating-ecc-to-sap-s-4hana/ba-p/14418929"
+ }
+]

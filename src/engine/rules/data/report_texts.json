@@ -1,0 +1,432 @@
+[
+ {
+  "key": "title",
+  "text_en": "SAP ABAP AI-Remediation Drift Audit",
+  "text_de": "SAP ABAP KI-Remediierungs-Drift-Audit"
+ },
+ {
+  "key": "report_intro",
+  "text_en": "Scope (SAP toolkit app #2 vs. app #8): #2 reviews one artifact and yields findings for developers; #8 compares two states and yields an acceptance verdict for QS/transport owners. This report is an app-#8 acceptance audit of one AI-remediation wave.",
+  "text_de": "Abgrenzung (SAP-Toolkit-App #2 vs. App #8): #2 pr\u00fcft ein einzelnes Artefakt und liefert Befunde f\u00fcr Entwickler; #8 vergleicht zwei St\u00e4nde und liefert ein Abnahme-Verdikt f\u00fcr QS-/Transport-Verantwortliche. Dieser Report ist ein Abnahme-Audit der App #8 f\u00fcr eine KI-Remediierungs-Welle."
+ },
+ {
+  "key": "exec_summary",
+  "text_en": "Executive Summary",
+  "text_de": "Zusammenfassung"
+ },
+ {
+  "key": "wave_stats",
+  "text_en": "Wave Statistics",
+  "text_de": "Wellen-Statistik"
+ },
+ {
+  "key": "verdict_overview",
+  "text_en": "Verdict Overview",
+  "text_de": "Verdikt-\u00dcbersicht"
+ },
+ {
+  "key": "findings",
+  "text_en": "Findings",
+  "text_de": "Befunde"
+ },
+ {
+  "key": "format_drift",
+  "text_en": "Format Drift Notes",
+  "text_de": "Format-Drift-Hinweise"
+ },
+ {
+  "key": "not_audited",
+  "text_en": "Inventoried, not audited",
+  "text_de": "Inventarisiert, nicht gepr\u00fcft"
+ },
+ {
+  "key": "policy_result",
+  "text_en": "Policy Result",
+  "text_de": "Policy-Ergebnis"
+ },
+ {
+  "key": "vor_abnahme",
+  "text_en": "Verify before acceptance",
+  "text_de": "Vor Abnahme pr\u00fcfen"
+ },
+ {
+  "key": "methodology",
+  "text_en": "Methodology & Limits",
+  "text_de": "Methodik & Grenzen"
+ },
+ {
+  "key": "wave_name_label",
+  "text_en": "Wave",
+  "text_de": "Welle"
+ },
+ {
+  "key": "producer_declared_label",
+  "text_en": "Producer (declared)",
+  "text_de": "Produzent (deklariert)"
+ },
+ {
+  "key": "wave_verdict_label",
+  "text_en": "Wave verdict",
+  "text_de": "Wellen-Verdikt"
+ },
+ {
+  "key": "producer_declared_note",
+  "text_en": "as declared by the submitter \u2014 not verified",
+  "text_de": "wie vom Einreicher deklariert \u2014 nicht verifiziert"
+ },
+ {
+  "key": "verdict_qualifier_prefix",
+  "text_en": "rule-based heuristic result \u2014 see",
+  "text_de": "regelbasiertes heuristisches Ergebnis \u2014 siehe"
+ },
+ {
+  "key": "table_metric_header",
+  "text_en": "Metric",
+  "text_de": "Kennzahl"
+ },
+ {
+  "key": "table_count_header",
+  "text_en": "Count",
+  "text_de": "Anzahl"
+ },
+ {
+  "key": "stat_objects_total",
+  "text_en": "Objects total",
+  "text_de": "Objekte gesamt"
+ },
+ {
+  "key": "stat_objects_changed",
+  "text_en": "Objects changed",
+  "text_de": "Objekte ge\u00e4ndert"
+ },
+ {
+  "key": "stat_objects_new",
+  "text_en": "Objects new",
+  "text_de": "Objekte neu"
+ },
+ {
+  "key": "stat_objects_deleted",
+  "text_en": "Objects deleted",
+  "text_de": "Objekte gel\u00f6scht"
+ },
+ {
+  "key": "stat_objects_unchanged",
+  "text_en": "Objects unchanged",
+  "text_de": "Objekte unver\u00e4ndert"
+ },
+ {
+  "key": "stat_objects_not_audited",
+  "text_en": "Objects not audited",
+  "text_de": "Objekte nicht gepr\u00fcft"
+ },
+ {
+  "key": "findings_label",
+  "text_en": "Findings",
+  "text_de": "Befunde"
+ },
+ {
+  "key": "table_object_header",
+  "text_en": "Object",
+  "text_de": "Objekt"
+ },
+ {
+  "key": "table_type_header",
+  "text_en": "Type",
+  "text_de": "Typ"
+ },
+ {
+  "key": "table_change_header",
+  "text_en": "Change",
+  "text_de": "\u00c4nderung"
+ },
+ {
+  "key": "table_verdict_header",
+  "text_en": "Verdict",
+  "text_de": "Verdikt"
+ },
+ {
+  "key": "no_objects",
+  "text_en": "No objects in this wave.",
+  "text_de": "Keine Objekte in dieser Welle."
+ },
+ {
+  "key": "verdict_pass",
+  "text_en": "PASS",
+  "text_de": "BESTANDEN"
+ },
+ {
+  "key": "verdict_review",
+  "text_en": "REVIEW",
+  "text_de": "PR\u00dcFEN"
+ },
+ {
+  "key": "verdict_fail",
+  "text_en": "FAIL",
+  "text_de": "FEHLGESCHLAGEN"
+ },
+ {
+  "key": "severity_info",
+  "text_en": "INFO",
+  "text_de": "HINWEIS"
+ },
+ {
+  "key": "severity_review",
+  "text_en": "REVIEW",
+  "text_de": "PR\u00dcFEN"
+ },
+ {
+  "key": "severity_fail",
+  "text_en": "FAIL",
+  "text_de": "FEHLGESCHLAGEN"
+ },
+ {
+  "key": "change_changed",
+  "text_en": "Changed",
+  "text_de": "Ge\u00e4ndert"
+ },
+ {
+  "key": "change_new",
+  "text_en": "New",
+  "text_de": "Neu"
+ },
+ {
+  "key": "change_deleted",
+  "text_en": "Deleted",
+  "text_de": "Gel\u00f6scht"
+ },
+ {
+  "key": "change_unchanged",
+  "text_en": "Unchanged",
+  "text_de": "Unver\u00e4ndert"
+ },
+ {
+  "key": "confidence_exact",
+  "text_en": "exact",
+  "text_de": "exakt"
+ },
+ {
+  "key": "confidence_unique",
+  "text_en": "unique",
+  "text_de": "eindeutig"
+ },
+ {
+  "key": "confidence_ambiguous",
+  "text_en": "ambiguous",
+  "text_de": "mehrdeutig"
+ },
+ {
+  "key": "confidence_unmatched",
+  "text_en": "unmatched",
+  "text_de": "nicht zugeordnet"
+ },
+ {
+  "key": "objtype_unknown",
+  "text_en": "Unknown",
+  "text_de": "Unbekannt"
+ },
+ {
+  "key": "producer_sap_ccm_agent",
+  "text_en": "SAP CCM agent",
+  "text_de": "SAP-CCM-Agent"
+ },
+ {
+  "key": "producer_joule_abap_ai",
+  "text_en": "Joule ABAP AI",
+  "text_de": "Joule ABAP AI"
+ },
+ {
+  "key": "producer_smartshift",
+  "text_en": "SmartShift",
+  "text_de": "SmartShift"
+ },
+ {
+  "key": "producer_panaya",
+  "text_en": "Panaya",
+  "text_de": "Panaya"
+ },
+ {
+  "key": "producer_copilot_generic",
+  "text_en": "Generic AI coding assistant",
+  "text_de": "Generischer KI-Coding-Assistent"
+ },
+ {
+  "key": "producer_other",
+  "text_en": "Other",
+  "text_de": "Sonstiger"
+ },
+ {
+  "key": "producer_unknown",
+  "text_en": "Not declared",
+  "text_de": "Nicht deklariert"
+ },
+ {
+  "key": "findings_none",
+  "text_en": "No findings in this wave.",
+  "text_de": "Keine Befunde in dieser Welle."
+ },
+ {
+  "key": "severity_label",
+  "text_en": "Severity",
+  "text_de": "Schweregrad"
+ },
+ {
+  "key": "confidence_label",
+  "text_en": "Match confidence",
+  "text_de": "Match-Konfidenz"
+ },
+ {
+  "key": "evidence_location_label",
+  "text_en": "Location",
+  "text_de": "Fundstelle"
+ },
+ {
+  "key": "evidence_line_label",
+  "text_en": "line",
+  "text_de": "Zeile"
+ },
+ {
+  "key": "evidence_lines_label",
+  "text_en": "lines",
+  "text_de": "Zeilen"
+ },
+ {
+  "key": "evidence_old_label",
+  "text_en": "Evidence (old)",
+  "text_de": "Beleg (alt)"
+ },
+ {
+  "key": "evidence_new_label",
+  "text_en": "Evidence (new)",
+  "text_de": "Beleg (neu)"
+ },
+ {
+  "key": "anchors_label",
+  "text_en": "Documentation anchors",
+  "text_de": "Dokumentations-Anker"
+ },
+ {
+  "key": "unknown_anchor",
+  "text_en": "unknown reference",
+  "text_de": "unbekannte Referenz"
+ },
+ {
+  "key": "derived_marker",
+  "text_en": "derived rule",
+  "text_de": "abgeleitete Regel"
+ },
+ {
+  "key": "format_drift_none",
+  "text_en": "No format-drift notes.",
+  "text_de": "Keine Format-Drift-Hinweise."
+ },
+ {
+  "key": "format_drift_downgrade_marker",
+  "text_en": "downgraded FAIL\u2192REVIEW",
+  "text_de": "FAIL\u2192REVIEW herabgestuft"
+ },
+ {
+  "key": "not_audited_none",
+  "text_en": "No inventoried-but-not-audited objects.",
+  "text_de": "Keine inventarisierten, aber nicht gepr\u00fcften Objekte."
+ },
+ {
+  "key": "policy_profile_label",
+  "text_en": "Profile",
+  "text_de": "Profil"
+ },
+ {
+  "key": "policy_dropped_none",
+  "text_en": "No findings dropped by policy.",
+  "text_de": "Keine Befunde durch Policy verworfen."
+ },
+ {
+  "key": "policy_dropped_note",
+  "text_en": "suppressed by policy, verify profile",
+  "text_de": "durch Policy unterdr\u00fcckt, Profil pr\u00fcfen"
+ },
+ {
+  "key": "policy_table_rule_id",
+  "text_en": "Rule ID",
+  "text_de": "Regel-ID"
+ },
+ {
+  "key": "policy_table_tag",
+  "text_en": "Tag",
+  "text_de": "Tag"
+ },
+ {
+  "key": "policy_table_object",
+  "text_en": "Object",
+  "text_de": "Objekt"
+ },
+ {
+  "key": "vor_abnahme_sap_roadmap",
+  "text_en": "SAP CCM-agent side-by-side approval UI announced \u2014 recheck at acceptance time whether this changes the risk classification of remediated changes.",
+  "text_de": "SAP-CCM-Agent Side-by-Side-Freigabe-UI angek\u00fcndigt \u2014 bei Abnahme erneut pr\u00fcfen, ob dies die Risikoeinstufung remediierter \u00c4nderungen ver\u00e4ndert."
+ },
+ {
+  "key": "vor_abnahme_onapsis",
+  "text_en": "Onapsis AI-code claims (accuracy, coverage) \u2014 recheck against current vendor documentation before relying on them for this wave.",
+  "text_de": "Onapsis-Aussagen zu KI-Code (Genauigkeit, Abdeckung) \u2014 gegen die aktuelle Herstellerdokumentation pr\u00fcfen, bevor man sich bei dieser Welle darauf verl\u00e4sst."
+ },
+ {
+  "key": "disclaimer_heuristic",
+  "text_en": "This is a deterministic heuristic audit with REVIEW escalation \u2014 not a correctness verdict. Semantic equivalence of two programs is undecidable.",
+  "text_de": "Dies ist ein deterministischer heuristischer Audit mit REVIEW-Eskalation \u2014 kein Korrektheitsurteil. Die semantische \u00c4quivalenz zweier Programme ist unentscheidbar."
+ },
+ {
+  "key": "disclaimer_art4",
+  "text_en": "usable as an EU-AI-Act Art. 4 evidence building block \u2014 not compliance fulfilment",
+  "text_de": "als Nachweisbaustein im Sinne von EU-AI-Act Art. 4 verwendbar \u2014 keine Compliance-Erf\u00fcllung"
+ },
+ {
+  "key": "footer_title",
+  "text_en": "Audit Footer",
+  "text_de": "Audit-Fu\u00dfzeile"
+ },
+ {
+  "key": "table_field_header",
+  "text_en": "Field",
+  "text_de": "Feld"
+ },
+ {
+  "key": "table_value_header",
+  "text_en": "Value",
+  "text_de": "Wert"
+ },
+ {
+  "key": "footer_app_version",
+  "text_en": "App version",
+  "text_de": "App-Version"
+ },
+ {
+  "key": "footer_catalog_version",
+  "text_en": "Rule catalog version",
+  "text_de": "Regelkatalog-Version"
+ },
+ {
+  "key": "footer_sha_old",
+  "text_en": "Input SHA-256 (old)",
+  "text_de": "Eingabe-SHA-256 (alt)"
+ },
+ {
+  "key": "footer_sha_new",
+  "text_en": "Input SHA-256 (new)",
+  "text_de": "Eingabe-SHA-256 (neu)"
+ },
+ {
+  "key": "footer_timestamp",
+  "text_en": "Timestamp (UTC)",
+  "text_de": "Zeitstempel (UTC)"
+ },
+ {
+  "key": "footer_serializer_warnings",
+  "text_en": "Serializer warnings",
+  "text_de": "Serializer-Warnungen"
+ },
+ {
+  "key": "footer_none",
+  "text_en": "None.",
+  "text_de": "Keine."
+ }
+]
