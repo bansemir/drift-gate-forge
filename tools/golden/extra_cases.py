@@ -1,10 +1,16 @@
-"""Extra golden cases: hazard inputs, whole waves, and the demo wave stage by stage.
+"""Extra golden cases: hazard inputs, whole waves, the demo wave stage by stage, XML trees.
 
 Run by `run.sh` with the reference's interpreter after the reference's own tests have run
 under the recorder plugin. It installs the same wrappers (`golden_recorder.install`), so its
 records land in the same files, de-duplicated against the test-run records, and are tagged
-`extra:text:<n>`, `extra:archive:<name>`, `extra:wave:<name>` and `extra:stage:<name>[:...]`.
-At the end it completes `MANIFEST.json`.
+`extra:text:<n>`, `extra:archive:<name>`, `extra:wave:<name>`, `extra:stage:<name>[:...]`,
+`extra:xml:<name>` and `extra:fugr:<name>`. At the end it completes `MANIFEST.json`.
+
+`xml_tree` is the one recorded call that is not a reference function: `xml_tree(text)` below
+returns what `xml.etree.ElementTree.fromstring(text)` -- the reference's only XML entry point,
+always called with a `str` -- builds, as nested data (tag, attrib, text, tail, children), or
+raises its `ParseError`. The port replaces ElementTree with its own reader, and these records
+let the reference itself state the expected trees (documents in `xml_cases.py`).
 
 One stage record kind is capped, deterministically, to keep the corpus committable:
 `fail_capable` is recorded, per aligned container, only for the first pair of each distinct
@@ -15,17 +21,20 @@ and `pair.confidence`, so the remaining pairs add bytes, not cases.
 from __future__ import annotations
 
 import codecs
+import dataclasses
 import io
 import json
 import os
 import subprocess
 import warnings
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from typing import Any
 
 import golden_recorder
 import jsonable
+import xml_cases
 
 # Every character outside printable ASCII is written as an escape, so that no editor, copy
 # step or tool can normalise it away (U+00A0 and U+2028 were once silently turned into
@@ -279,6 +288,61 @@ def record_stages(rec: golden_recorder.Recorder) -> None:
             lexer.has_bigram(statement.tokens, "COMMIT", "WORK")
 
 
+@dataclasses.dataclass
+class XmlTree:
+    """One `ET.Element` as the `xml_tree` records hold it (the port's `XmlElement` shape)."""
+
+    tag: str
+    attrib: dict[str, str]
+    text: str | None
+    tail: str | None
+    children: list[XmlTree]
+
+
+def _xml_tree_of(elem: ET.Element) -> XmlTree:
+    return XmlTree(elem.tag, dict(elem.attrib), elem.text, elem.tail,
+                   [_xml_tree_of(child) for child in elem])
+
+
+def xml_tree(text: str) -> XmlTree:
+    """`ET.fromstring(text)`, exactly as the reference calls it, as nested data."""
+    return _xml_tree_of(ET.fromstring(text))
+
+
+def check_xml_docs() -> None:
+    """Fail the run unless the XML documents are many, uniquely named and DOCTYPE-free."""
+    for family, minimum in ((xml_cases.XML_DOCS, 150), (xml_cases.FUGR_DOCS, 12)):
+        names = [name for name, _ in family]
+        if len(names) < minimum or len(set(names)) != len(names):
+            raise SystemExit(f"extra_cases: {len(names)} XML documents ({len(set(names))} names), "
+                             f"expected at least {minimum} uniquely named ones")
+        for name, doc in family:
+            if "DOCTYPE" in doc.upper():
+                raise SystemExit(f"extra_cases: XML document {name} has a DOCTYPE")
+
+
+def record_xml_trees(rec: golden_recorder.Recorder) -> None:
+    """`xml_tree` for every document; any exception other than ParseError ends the run."""
+    record = rec.wrap("xml_tree", xml_tree)
+    for name, doc in xml_cases.XML_DOCS:
+        rec.tag = f"extra:xml:{name}"
+        try:
+            record(doc)
+        except ET.ParseError:
+            pass
+
+
+def record_fugr(rec: golden_recorder.Recorder) -> None:
+    from app.parsers import fugr_xml
+
+    for name, doc in xml_cases.FUGR_DOCS:
+        rec.tag = f"extra:fugr:{name}"
+        try:
+            fugr_xml.parse_fugr_functions(doc)
+        except ET.ParseError:
+            pass
+
+
 def write_manifest(out_dir: Path) -> None:
     import app
     from app.rules.drift_rules import CATALOG_VERSION
@@ -298,6 +362,7 @@ def write_manifest(out_dir: Path) -> None:
 
 def main() -> None:
     check_hazard_sources()
+    check_xml_docs()
     out_dir = Path(os.environ["GOLDEN_OUT"])
     if not (out_dir / "MANIFEST.json").exists():
         raise SystemExit("extra_cases: run the reference's tests under the recorder first")
@@ -306,6 +371,8 @@ def main() -> None:
     record_archives(rec)
     record_waves(rec)
     record_stages(rec)
+    record_xml_trees(rec)
+    record_fugr(rec)
     rec.tag = None
     write_manifest(out_dir)
     print(f"golden: extra cases wrote {rec.written} records")

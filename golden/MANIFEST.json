@@ -29,12 +29,13 @@
     "moved_index_build": 25,
     "normalize_tokens": 19,
     "object_verdict": 23,
-    "parse_fugr_functions": 3,
+    "parse_fugr_functions": 21,
     "parse_zip": 244,
     "render_markdown": 32,
     "run_audit": 19,
     "sequence_matcher": 193,
     "split_containers": 19,
-    "unescape_name": 51
+    "unescape_name": 51,
+    "xml_tree": 293
   }
 }
