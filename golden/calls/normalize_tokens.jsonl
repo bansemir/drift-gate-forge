@@ -1,5 +1,5 @@
-{"id":"c314ac31e2855246ab89c72d6bacfa7b411a42d9","tag":"extra:text:0","args":[["DATA","lv_ä","TYPE","string"]],"result":["DATA","LV_Ä","TYPE","STRING"],"raises":null}
-{"id":"8053143652e1932d632f56b8ec3e80cd7a6134b9","tag":"extra:text:1","args":[["WRITE","'Größe: 5 µm'"]],"result":["WRITE","'Größe: 5 µm'"],"raises":null}
+{"id":"c314ac31e2855246ab89c72d6bacfa7b411a42d9","tag":"extra:text:0","args":[["DATA","lv_\u00e4","TYPE","string"]],"result":["DATA","LV_\u00c4","TYPE","STRING"],"raises":null}
+{"id":"8053143652e1932d632f56b8ec3e80cd7a6134b9","tag":"extra:text:1","args":[["WRITE","'Gr\u00f6\u00dfe: 5 \u00b5m'"]],"result":["WRITE","'Gr\u00f6\u00dfe: 5 \u00b5m'"],"raises":null}
 {"id":"fed878a13a5865745bb8bc98c6c79f52a194db27","tag":"extra:text:2","args":[["DATA","lv_a","TYPE","i"]],"result":["DATA","LV_A","TYPE","I"],"raises":null}
 {"id":"968e029f6c4d28159b8fda0a54889f8a03125844","tag":"extra:text:4","args":[["IF","a","=","b"]],"result":["IF","A","=","B"],"raises":null}
 {"id":"1642f440cfc906f65f1566c7fe13adce631e1751","tag":"extra:text:4","args":[["WRITE","'x'"]],"result":["WRITE","'x'"],"raises":null}
@@ -15,5 +15,5 @@
 {"id":"9f294e27634e16ae6e3ce87d4d6850b58ef4294f","tag":"extra:text:9","args":[["DATA","b","TYPE","i"]],"result":["DATA","B","TYPE","I"],"raises":null}
 {"id":"080cd18e57ef6f6f321a116ce676c61a1acf6c68","tag":"extra:text:10","args":[["WRITE","'after'"]],"result":["WRITE","'after'"],"raises":null}
 {"id":"43876bbf4a5d288d2bfcd4d9267badf2c977ac1e","tag":"extra:text:11","args":[["WRITE","'y'"]],"result":["WRITE","'y'"],"raises":null}
-{"id":"560bfbf97fa554ae971327552b878726e61cda8e","tag":"extra:text:13","args":[["write","'ǅ'"]],"result":["WRITE","'ǅ'"],"raises":null}
-{"id":"0cb430ca814724d8c8d3a9af619d1e31b4f5477b","tag":"extra:text:13","args":[["data","ß","type","i"]],"result":["DATA","SS","TYPE","I"],"raises":null}
+{"id":"560bfbf97fa554ae971327552b878726e61cda8e","tag":"extra:text:13","args":[["write","'\u01c5'"]],"result":["WRITE","'\u01c5'"],"raises":null}
+{"id":"0cb430ca814724d8c8d3a9af619d1e31b4f5477b","tag":"extra:text:13","args":[["data","\u00df","type","i"]],"result":["DATA","SS","TYPE","I"],"raises":null}

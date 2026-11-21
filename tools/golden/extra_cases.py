@@ -3,7 +3,7 @@
 Run by `run.sh` with the reference's interpreter after the reference's own tests have run
 under the recorder plugin. It installs the same wrappers (`golden_recorder.install`), so its
 records land in the same files, de-duplicated against the test-run records, and are tagged
-`extra:text:<n>`, `extra:archive:<name>`, `extra:wave:<name>` and `extra:stage:<name>[:…]`.
+`extra:text:<n>`, `extra:archive:<name>`, `extra:wave:<name>` and `extra:stage:<name>[:...]`.
 At the end it completes `MANIFEST.json`.
 
 One stage record kind is capped, deterministically, to keep the corpus committable:
@@ -25,11 +25,15 @@ from pathlib import Path
 from typing import Any
 
 import golden_recorder
+import jsonable
 
+# Every character outside printable ASCII is written as an escape, so that no editor, copy
+# step or tool can normalise it away (U+00A0 and U+2028 were once silently turned into
+# spaces). `check_hazard_sources()` fails the run if a hazard is lost anyway.
 EXTRA_SOURCES = [
-    'DATA lv_ä TYPE string. " Kommentar mit Umlaut äöüß\n',
-    "WRITE 'Größe: 5 µm'.\n",
-    "DATA lv_a TYPE i.\n",
+    'DATA lv_\u00e4 TYPE string. " Kommentar mit Umlaut \u00e4\u00f6\u00fc\u00df\n',
+    "WRITE 'Gr\u00f6\u00dfe: 5 \u00b5m'.\n",
+    "DATA\u00a0lv_a TYPE i.\n",
     "DATA lv_a\tTYPE\ti.\n",
     "IF a = b.\r\n  WRITE 'x'.\r\nENDIF.\r\n",
     "WRITE 'a'.\rWRITE 'b'.\r",
@@ -38,10 +42,39 @@ EXTRA_SOURCES = [
     "* full line comment\n  * not a comment.\nSELECT * FROM t INTO TABLE @lt. \"#EC CI_NOWHERE\n",
     "DATA: a TYPE i ##NEEDED, b TYPE i.\n",
     "EXEC SQL.\n  SELECT 1 FROM dual WHERE x = 'a.b'\nENDEXEC.\nWRITE 'after'.\n",
-    "WRITE 'x'. WRITE 'y'.\n",
+    "WRITE 'x'.\u2028WRITE 'y'.\n",
     "",
-    "write 'ǅ'. data ß type i.\n",
+    "write '\u01c5'. data \u00df type i.\n",
 ]
+
+#: For each `EXTRA_SOURCES` index (the `<n>` of `extra:text:<n>`), exactly the characters
+#: outside printable ASCII and `\n` it must contain; every other source contains none.
+HAZARD_CHARACTERS = {
+    0: "\N{LATIN SMALL LETTER A WITH DIAERESIS}\N{LATIN SMALL LETTER O WITH DIAERESIS}"
+       "\N{LATIN SMALL LETTER U WITH DIAERESIS}\N{LATIN SMALL LETTER SHARP S}",
+    1: "\N{LATIN SMALL LETTER O WITH DIAERESIS}\N{LATIN SMALL LETTER SHARP S}"
+       "\N{MICRO SIGN}",
+    2: "\N{NO-BREAK SPACE}",
+    3: "\N{CHARACTER TABULATION}",
+    4: "\N{CARRIAGE RETURN}",
+    5: "\N{CARRIAGE RETURN}",
+    11: "\N{LINE SEPARATOR}",
+    13: "\N{LATIN CAPITAL LETTER D WITH SMALL LETTER Z WITH CARON}"
+        "\N{LATIN SMALL LETTER SHARP S}",
+}
+
+
+def check_hazard_sources() -> None:
+    """Fail the run unless every hazard source carries exactly its unusual code points."""
+    if len(EXTRA_SOURCES) != 14:
+        raise SystemExit(f"extra_cases: {len(EXTRA_SOURCES)} hazard sources, expected 14")
+    for n, source in enumerate(EXTRA_SOURCES):
+        found = {ord(c) for c in source if c != "\n" and not " " <= c <= "~"}
+        expected = {ord(c) for c in HAZARD_CHARACTERS.get(n, "")}
+        if found != expected:
+            raise SystemExit(
+                f"extra_cases: hazard source {n} carries code points "
+                f"{sorted(map(hex, found))}, expected {sorted(map(hex, expected))}")
 
 SECOND_OLD = {
     "prog": ("ZSEC_REPORT", "REPORT zsec_report.\nSELECT * FROM zsec_orders INTO TABLE @DATA(lt_orders)\n  WHERE status = 'O' AND plant = '1000'\n  ORDER BY PRIMARY KEY.\nLOOP AT lt_orders INTO DATA(ls_order).\n  WRITE ls_order-id.\nENDLOOP.\n"),
@@ -251,21 +284,20 @@ def write_manifest(out_dir: Path) -> None:
     from app.rules.drift_rules import CATALOG_VERSION
 
     manifest_path = out_dir / "MANIFEST.json"
-    passed = json.loads(manifest_path.read_text(encoding="utf-8"))["reference_tests_passed"]
+    passed = json.loads(manifest_path.read_text(encoding="ascii"))["reference_tests_passed"]
     reference_root = Path(app.__file__).resolve().parents[1]
     commit = subprocess.run(["git", "-C", str(reference_root), "rev-parse", "HEAD"],
                             check=True, capture_output=True, text=True).stdout.strip()
-    counts: dict[str, int] = {}
-    for path in sorted((out_dir / "calls").glob("*.jsonl")):
-        with path.open(encoding="utf-8") as fh:
-            counts[path.stem] = sum(1 for _ in fh)
+    counts = {path.stem: len(jsonable.read_lines(path))
+              for path in sorted((out_dir / "calls").glob("*.jsonl"))}
     manifest = {"reference_commit": commit, "catalog_version": CATALOG_VERSION,
                 "reference_tests_passed": passed, "calls": counts}
-    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
-                             encoding="utf-8")
+    with manifest_path.open("w", encoding="ascii", newline="\n") as fh:
+        fh.write(json.dumps(manifest, indent=2, ensure_ascii=True) + "\n")
 
 
 def main() -> None:
+    check_hazard_sources()
     out_dir = Path(os.environ["GOLDEN_OUT"])
     if not (out_dir / "MANIFEST.json").exists():
         raise SystemExit("extra_cases: run the reference's tests under the recorder first")

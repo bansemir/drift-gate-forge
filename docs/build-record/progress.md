@@ -36,3 +36,22 @@ Observations about the reference:
 - The reference's `footer.app_version` is `0.1.0` (installed package metadata), the same string as `ENGINE_VERSION`.
 - `run_audit` leaves `footer.timestamp_utc` empty; only the HTTP route sets it, after the call, so no timestamp reaches the corpus.
 - The archive bytes depend on the zlib build that CPython links against; on this machine the corpus is reproducible, a machine with another zlib may produce different blob hashes for the same archives.
+
+## 2026-11-21 — Task 2 review fix: Unicode hazard inputs restored, corpus written as ASCII
+
+Review verdict: one Important finding. Two of the 14 `extra:text` hazard sources had lost their point. Source 2 was meant to be `DATA` + U+00A0 (no-break space) + `lv_a TYPE i.`, and source 11 `WRITE 'x'.` + U+2028 (line separator) + `WRITE 'y'.`. Both arrived as plain ASCII spaces. The task brief carried the two characters raw and invisible, and somewhere between brief and source file they were normalised to spaces. Nothing noticed, because the manifest test only counts tags. These were the only hazards about Unicode whitespace and line separators, which is where Python's `str.isspace()`, `strip()` and `split()` and their JavaScript counterparts diverge.
+
+The same thing nearly happened again during the fix. The editing tool decoded the `\uXXXX` escapes typed into it back into raw characters. The values were right but the file was not ASCII; it was caught by a byte scan and rewritten by a script.
+
+What changed:
+
+- **Hazard sources are ASCII-only.** Every character of `EXTRA_SOURCES` outside printable ASCII is written as a Python escape (`\u00a0`, `\u2028`, `\u01c5`, the umlauts, `\u00df`, `\u00b5`), and all files under `tools/golden/` are ASCII. The list was checked to be equal, string for string, to the brief's.
+- **A guard fails the run if a hazard is lost.** `check_hazard_sources()` runs first in `extra_cases.py`. For each source it compares the exact set of code points outside printable ASCII against a table written with `\N{...}` names: the umlauts, `\N{MICRO SIGN}`, `\N{NO-BREAK SPACE}`, tab, CR, `\N{LINE SEPARATOR}` and U+01C5. Every other source must have none.
+- **The corpus files are pure ASCII.** Records and `MANIFEST.json` are written with `ensure_ascii=True`, so a non-ASCII character becomes a `\uXXXX` escape that no tool can normalise. The readers (`jsonable.read_lines`) read ASCII and split on `\n` only, never with `splitlines()`.
+- **Call ids are unchanged.** An id is still sha1 over the canonical UTF-8 form of the arguments (`ensure_ascii=False`, as the plan specifies), so it does not depend on how the file escapes them. Every record whose input did not change kept its id and its value. Only the four records built from the two restored sources are new: `lex` for sources 2 and 11, and `find_blocks` and `split_containers` for source 2.
+- **New test.** `golden-manifest.test.ts` checks that the `extra:text` lex records contain U+00A0, U+2028 and U+01C5, and that every file in `golden/calls` and `MANIFEST.json` is ASCII.
+
+What the restored hazards record about the reference:
+
+- The lexer treats U+00A0 as a token separator: `DATA\u00a0lv_a TYPE i.` gives the tokens `DATA LV_A TYPE I`.
+- It treats U+2028 as whitespace but not as a line break. Its two statements both report line 1.

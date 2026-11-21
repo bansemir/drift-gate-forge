@@ -7,7 +7,7 @@ wrappers replace module attributes inside this process only.
 What is recorded, and what deliberately is not:
 
 * A wrapper replaces the module attribute, so it sees every caller that looks the name up
-  at call time — test modules (imported after `pytest_configure`), `verdict_mod.x(...)`
+  at call time -- test modules (imported after `pytest_configure`), `verdict_mod.x(...)`
   style calls, the detector registry, module globals of the defining module. A caller that
   bound the name at import time (`from app.lang.lexer import lex` inside `app/`) keeps the
   original; `install()` imports every reference module first so this split is the same in
@@ -75,8 +75,8 @@ DETECTOR_KEYS = frozenset({
 class _PinnedZipClock:
     """Stands in for the `time` module inside `zipfile` only.
 
-    `zipfile` reads the clock in exactly two places — `writestr()` with a name
-    (`time.localtime(time.time())`) and `ZipInfo.from_file()` (`time.localtime(mtime)`) —
+    `zipfile` reads the clock in exactly two places -- `writestr()` with a name
+    (`time.localtime(time.time())`) and `ZipInfo.from_file()` (`time.localtime(mtime)`) --
     and keeps only the first six fields. Both now yield the ZIP epoch; everything else is
     the real `time` module.
     """
@@ -318,5 +318,6 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     if exitstatus != 0:
         return
     manifest = _recorder().out_dir / "MANIFEST.json"
-    manifest.write_text(json.dumps({"reference_tests_passed": _STATE["passed"]}) + "\n",
-                        encoding="utf-8")
+    with manifest.open("w", encoding="ascii", newline="\n") as fh:
+        fh.write(json.dumps({"reference_tests_passed": _STATE["passed"]}, ensure_ascii=True)
+                 + "\n")

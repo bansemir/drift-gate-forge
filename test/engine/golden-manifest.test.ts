@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 
 const NAMES = [
@@ -30,4 +30,19 @@ test("hazard inputs are part of the corpus", () => {
   expect(tags("lex").filter((t) => t.startsWith("extra:text")).length).toBeGreaterThanOrEqual(14);
   expect(tags("parse_zip").filter((t) => t.startsWith("extra:archive")).length).toBeGreaterThanOrEqual(13);
   expect(tags("run_audit").filter((t) => t.startsWith("extra:wave")).length).toBeGreaterThanOrEqual(6);
+});
+
+test("Unicode hazard characters survive, and the corpus files are pure ASCII", () => {
+  const sources = readFileSync("golden/calls/lex.jsonl", "utf8").trim().split("\n")
+    .map((l) => JSON.parse(l) as { tag: string; args: unknown[] })
+    .filter((r) => r.tag.startsWith("extra:text"))
+    .map((r) => r.args[0] as string);
+  for (const code of [0x00a0, 0x2028, 0x01c5]) {
+    const ch = String.fromCharCode(code);
+    expect(sources.some((s) => s.includes(ch)), `U+${code.toString(16)}`).toBe(true);
+  }
+  const files = [...readdirSync("golden/calls").map((n) => `golden/calls/${n}`), "golden/MANIFEST.json"];
+  for (const f of files) {
+    expect(/^[\x00-\x7f]*$/.test(readFileSync(f, "latin1")), f).toBe(true);
+  }
 });

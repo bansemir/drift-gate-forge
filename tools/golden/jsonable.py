@@ -18,6 +18,11 @@ not know is a value the TypeScript replay would not know either.
 
 A call record is one JSON line:
     {"id": <sha1 of the encoded args>, "tag": ..., "args": [...], "result": ..., "raises": ...}
+Record files are pure ASCII (`ensure_ascii=True`: every non-ASCII character is a `\\uXXXX`
+escape), so no tool on the way can normalise a hazard character such as U+00A0 or U+2028,
+and they are read back by splitting on `\\n` only, never with `str.splitlines()`. The id is
+computed over the canonical UTF-8 form of the arguments (`call_id`), so it does not depend
+on how the file escapes them.
 Records are de-duplicated by `id` per call name. A repeated `id` must carry the same result:
 the replay assumes every recorded function is a pure function of its recorded arguments, so
 a repeat with a different result is reported loudly instead of being dropped silently.
@@ -44,9 +49,21 @@ _BLOBS_WRITTEN: dict[Path, set[str]] = {}
 _SEEN: dict[tuple[Path, str], dict[str, str]] = {}
 
 
-def _dumps(value: Any, *, sort_keys: bool = False, compact: bool = True) -> str:
-    return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=sort_keys,
-                      separators=(",", ":") if compact else None)
+def _dumps(value: Any, *, sort_keys: bool = False) -> str:
+    """Compact, ASCII-only JSON (non-ASCII characters become `\\uXXXX` escapes)."""
+    return json.dumps(value, ensure_ascii=True, allow_nan=False, sort_keys=sort_keys,
+                      separators=(",", ":"))
+
+
+def read_lines(path: Path) -> list[str]:
+    """The records of one JSONL file: ASCII text split on `\\n` only, one record per line."""
+    text = path.read_text(encoding="ascii")
+    if not text:
+        return []
+    lines = text.split("\n")
+    if lines[-1] != "" or "" in lines[:-1]:
+        raise ValueError(f"golden: {path} is not one record per newline-terminated line")
+    return lines[:-1]
 
 
 def _blob(data: bytes, blob_dir: Path) -> dict[str, str]:
@@ -98,7 +115,11 @@ def to_jsonable(value: Any, blob_dir: Path) -> Any:
 
 
 def call_id(args_json: Any) -> str:
-    """sha1 over the encoded arguments, keys sorted, so equal inputs share one id."""
+    """sha1 over the encoded arguments, keys sorted, so equal inputs share one id.
+
+    Defined over the canonical UTF-8 text (`ensure_ascii=False`), as the plan specifies, and
+    therefore independent of the ASCII escaping used in the record files.
+    """
     text = json.dumps(args_json, sort_keys=True, ensure_ascii=False, allow_nan=False)
     return hashlib.sha1(text.encode("utf-8")).hexdigest()
 
@@ -108,7 +129,7 @@ def _outcome_digest(result_json: Any, raises: str | None) -> str:
 
 
 def _seen(out_dir: Path, name: str) -> dict[str, str]:
-    """Ids already in `calls/<name>.jsonl` — loaded once per process, so a second process
+    """Ids already in `calls/<name>.jsonl` -- loaded once per process, so a second process
     (the extra cases after the pytest run) de-duplicates against the first one's records."""
     key = (out_dir, name)
     seen = _SEEN.get(key)
@@ -116,10 +137,9 @@ def _seen(out_dir: Path, name: str) -> dict[str, str]:
         seen = {}
         path = out_dir / "calls" / f"{name}.jsonl"
         if path.exists():
-            with path.open(encoding="utf-8") as fh:
-                for line in fh:
-                    rec = json.loads(line)
-                    seen[rec["id"]] = _outcome_digest(rec["result"], rec["raises"])
+            for line in read_lines(path):
+                rec = json.loads(line)
+                seen[rec["id"]] = _outcome_digest(rec["result"], rec["raises"])
         _SEEN[key] = seen
     return seen
 
@@ -142,12 +162,12 @@ def append_call(out_dir: Path, name: str, tag: str, args: list[Any], result: Any
         if known != digest:
             raise RuntimeError(
                 f"golden: {name} returned a different outcome for recorded arguments "
-                f"{cid} (tag {tag}) — the call is not a pure function of its arguments")
+                f"{cid} (tag {tag}) -- the call is not a pure function of its arguments")
         return False
     record = {"id": cid, "tag": tag, "args": args, "result": result, "raises": raises}
     calls_dir = out_dir / "calls"
     calls_dir.mkdir(parents=True, exist_ok=True)
-    with (calls_dir / f"{name}.jsonl").open("a", encoding="utf-8", newline="\n") as fh:
+    with (calls_dir / f"{name}.jsonl").open("a", encoding="ascii", newline="\n") as fh:
         fh.write(_dumps(record) + "\n")
     seen[cid] = digest
     return True
