@@ -8,5 +8,5 @@
 | vitest | 5.1.1 | MIT | https://github.com/vitest-dev/vitest | dev |
 | eslint | 10.15.0 | MIT | https://github.com/eslint/eslint | dev |
 | typescript-eslint | 8.73.0 | MIT | https://github.com/typescript-eslint/typescript-eslint | dev |
-| @types/node | 26.6.6 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped | dev |
+| @types/node | 22.20.5 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped | dev |
 | CPython `difflib` (algorithm ported in Task 9) | n/a | PSF-2.0 | https://github.com/python/cpython/blob/main/Lib/difflib.py | algorithm port |
