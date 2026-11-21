@@ -125,7 +125,7 @@ export function sortedStr(xs: Iterable<string>): string[] {
 // Code points that CPython 3.12 (Unicode 15.0) leaves unchanged under str.upper() but newer Unicode
 // data upper-cases. toUpperCase() follows the ICU data of the running Node (Unicode 17.0 under
 // Node 26), so without this list the result would depend on the runtime.
-const PY_UPPER_UNCASED: ReadonlySet<number> = (() => {
+const PY_UPPER_UNCHANGED: ReadonlySet<number> = (() => {
   const cps = [0x019b, 0x0264, 0x1c8a, 0xa7cd, 0xa7cf, 0xa7d3, 0xa7d5, 0xa7db];
   for (let c = 0x10d70; c <= 0x10d85; c++) cps.push(c);
   for (let c = 0x16ebb; c <= 0x16ed3; c++) cps.push(c);
@@ -135,6 +135,6 @@ const PY_UPPER_UNCASED: ReadonlySet<number> = (() => {
 /** str.upper(): full case mapping (U+00DF -> "SS"), code point by code point, as in CPython 3.12. */
 export function pyUpper(s: string): string {
   let out = "";
-  for (const ch of s) out += PY_UPPER_UNCASED.has(ch.codePointAt(0)!) ? ch : ch.toUpperCase();
+  for (const ch of s) out += PY_UPPER_UNCHANGED.has(ch.codePointAt(0)!) ? ch : ch.toUpperCase();
   return out;
 }
