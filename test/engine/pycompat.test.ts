@@ -1,5 +1,15 @@
+import { createHash } from "node:crypto";
 import { expect, test } from "vitest";
-import { cmpStr, isPySpace, pySplit, pySplitLines, pyStrip, sortedStr } from "../../src/engine/util/pycompat";
+import {
+  cmpStr,
+  isPySpace,
+  PY_SPACE_CLASS,
+  pySplit,
+  pySplitLines,
+  pyStrip,
+  pyUpper,
+  sortedStr,
+} from "../../src/engine/util/pycompat";
 
 test("pySplitLines follows str.splitlines", () => {
   expect(pySplitLines("a\r\nb\rc\x0bd\x0ce\u2028f")).toEqual(["a", "b", "c", "d", "e", "f"]);
@@ -74,4 +84,42 @@ test("pyStrip with a character set strips by code point and an empty set strips 
   expect(pyStrip("\u{1F600}a\u{1F600}", "\u{1F600}")).toBe("a");
   expect(pyStrip("  a  ", "")).toBe("  a  ");
   expect(pyStrip("  ")).toBe("");
+});
+
+test("PY_SPACE_CLASS matches exactly the code points of CPython's re \\s, with and without the i flag", () => {
+  // CPython's re `\s` on a str pattern is str.isspace(), with or without IGNORECASE (checked by
+  // the reference interpreter over all code points); JavaScript's `\s` is a different set.
+  for (const flags of ["", "i"]) {
+    const re = new RegExp(`^[${PY_SPACE_CLASS}]$`, flags);
+    const got: number[] = [];
+    for (let c = 0; c <= 0x10ffff; c++) if (re.test(String.fromCodePoint(c))) got.push(c);
+    expect(got, `flags "${flags}"`).toEqual(PY_ISSPACE);
+  }
+});
+
+// Printed by the reference interpreter (CPython 3.12.13, Unicode 15.0.0):
+//   rows = [[c, [ord(x) for x in chr(c).upper()]] for c in range(0x110000)
+//           if not 0xD800 <= c <= 0xDFFF and chr(c).upper() != chr(c)]
+//   len(rows), hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+const PY_UPPER_ROWS = 1525;
+const PY_UPPER_SHA256 = "fabb45e7512cc6187a5d524e6540af27ab07d85d4ea4a046a9ca92ea13fdd651";
+
+test("pyUpper maps every code point exactly as CPython's str.upper() does", () => {
+  const rows: [number, number[]][] = [];
+  for (let c = 0; c <= 0x10ffff; c++) {
+    if (c >= 0xd800 && c <= 0xdfff) continue; // lone surrogates cannot be passed to the reference
+    const ch = String.fromCodePoint(c);
+    const up = pyUpper(ch);
+    if (up !== ch) rows.push([c, Array.from(up, (x) => x.codePointAt(0)!)]);
+  }
+  expect(rows.length).toBe(PY_UPPER_ROWS);
+  expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe(PY_UPPER_SHA256);
+});
+
+test("pyUpper uses full case mapping and leaves letters newer than Unicode 15.0 unchanged", () => {
+  const ch = String.fromCodePoint;
+  expect(pyUpper("stra\xdfe")).toBe("STRASSE");
+  expect(pyUpper(ch(0x1c5))).toBe(ch(0x1c4));
+  expect(pyUpper("a" + ch(0x264) + ch(0x10d70) + "b")).toBe("A" + ch(0x264) + ch(0x10d70) + "B");
+  expect(pyUpper("")).toBe("");
 });

@@ -1,5 +1,6 @@
-// Python text semantics the reference relies on (str.isspace / split / splitlines / strip and
-// code-point string order). The tables were checked against CPython 3.12 over all code points.
+// Python text semantics the reference relies on (str.isspace / split / splitlines / strip / upper,
+// re's \s and code-point string order). The tables were checked against CPython 3.12 over all
+// code points.
 
 function isSpaceCode(c: number): boolean {
   return (
@@ -23,6 +24,14 @@ export function isPySpace(ch: string): boolean {
   for (let i = 0; i < ch.length; i++) if (!isSpaceCode(ch.charCodeAt(i))) return false;
   return true;
 }
+
+/**
+ * The members of CPython's re `\s` on a str pattern (exactly str.isspace(), also under IGNORECASE),
+ * as the body of a RegExp character class: `[${PY_SPACE_CLASS}]` for `\s`, `[^${PY_SPACE_CLASS}]`
+ * for `\S`. JavaScript's own `\s` differs: it has U+FEFF and lacks U+001C-U+001F and U+0085.
+ */
+export const PY_SPACE_CLASS =
+  "\\t-\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
 
 /** str.split() without arguments: split on runs of whitespace, no empty strings. */
 export function pySplit(s: string): string[] {
@@ -111,4 +120,21 @@ export function cmpStr(a: string, b: string): number {
 /** sorted(xs) for strings. */
 export function sortedStr(xs: Iterable<string>): string[] {
   return [...xs].sort(cmpStr);
+}
+
+// Code points that CPython 3.12 (Unicode 15.0) leaves unchanged under str.upper() but newer Unicode
+// data upper-cases. toUpperCase() follows the ICU data of the running Node (Unicode 17.0 under
+// Node 26), so without this list the result would depend on the runtime.
+const PY_UPPER_UNCASED: ReadonlySet<number> = (() => {
+  const cps = [0x019b, 0x0264, 0x1c8a, 0xa7cd, 0xa7cf, 0xa7d3, 0xa7d5, 0xa7db];
+  for (let c = 0x10d70; c <= 0x10d85; c++) cps.push(c);
+  for (let c = 0x16ebb; c <= 0x16ed3; c++) cps.push(c);
+  return new Set(cps);
+})();
+
+/** str.upper(): full case mapping (U+00DF -> "SS"), code point by code point, as in CPython 3.12. */
+export function pyUpper(s: string): string {
+  let out = "";
+  for (const ch of s) out += PY_UPPER_UNCASED.has(ch.codePointAt(0)!) ? ch : ch.toUpperCase();
+  return out;
 }
