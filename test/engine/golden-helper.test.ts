@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { EngineInputError, XmlParseError } from "../../src/engine/util/errors";
-import { canon, checkCall, expectSame, loadCalls } from "./helpers/golden";
+import { assertReplayable, canon, checkCall, expectSame, loadCalls, manifestCount, replay } from "./helpers/golden";
 
 test("recorded values are revived into engine shapes", () => {
   const call = loadCalls("parse_zip").find((c) => c.raises === null)!;
@@ -63,4 +63,25 @@ test("every corpus file loads and holds as many records as the manifest says", (
   const names = readdirSync("golden/calls").map((f) => f.replace(/\.jsonl$/, ""));
   expect(names.length).toBeGreaterThan(30);
   for (const name of names) expect(loadCalls(name).length, name).toBe(manifest.calls[name]);
+});
+
+test("assertReplayable fails on zero records, on a count mismatch and on a missing manifest entry", () => {
+  const calls = loadCalls("db_key");
+  const n = calls.length;
+  expect(() => assertReplayable("db_key", calls, n)).not.toThrow();
+  expect(() => assertReplayable("db_key", [], 0)).toThrow(/no records/);
+  expect(() => assertReplayable("db_key", [], n)).toThrow(/no records/);
+  expect(() => assertReplayable("db_key", calls.slice(1), n)).toThrow(/MANIFEST/);
+  expect(() => assertReplayable("db_key", calls, n + 1)).toThrow(/MANIFEST/);
+  expect(() => assertReplayable("db_key", calls, undefined)).toThrow(/MANIFEST/);
+});
+
+test("manifestCount reads the recorded count and is undefined for an unknown name", () => {
+  const manifest = JSON.parse(readFileSync("golden/MANIFEST.json", "utf8")) as { calls: Record<string, number> };
+  expect(manifestCount("lex")).toBe(manifest.calls["lex"]);
+  expect(manifestCount("no_such_function")).toBeUndefined();
+});
+
+test("replay throws for a name without a record file", () => {
+  expect(() => replay("no_such_function", () => null)).toThrow();
 });

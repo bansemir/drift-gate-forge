@@ -143,10 +143,35 @@ export function checkCall(call: GoldenCall, fn: (...args: any[]) => unknown, err
   expectSame(fn(...call.args), call.result);
 }
 
+/** The record count golden/MANIFEST.json holds for `name`, or undefined when it has no entry. */
+export function manifestCount(name: string): number | undefined {
+  const manifest = JSON.parse(readFileSync(join(GOLDEN, "MANIFEST.json"), "utf8")) as {
+    calls?: Record<string, number>;
+  };
+  return manifest.calls?.[name];
+}
+
+/**
+ * Guards against replaying nothing: zero records, or a record count that differs from the
+ * manifest (a truncated or regenerated file), is an error rather than a vacuous pass.
+ */
+export function assertReplayable(name: string, calls: readonly GoldenCall[], expected: number | undefined): void {
+  if (calls.length === 0) {
+    throw new Error(`replay: golden/calls/${name}.jsonl has no records; nothing would be checked`);
+  }
+  if (expected !== calls.length) {
+    throw new Error(
+      `replay: golden/calls/${name}.jsonl has ${calls.length} records but golden/MANIFEST.json says ` +
+        `${expected === undefined ? "nothing (no entry)" : expected}`,
+    );
+  }
+}
+
 /** Registers one Vitest test per recorded call of `name`, named "<tag> <id-prefix>". */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function replay(name: string, fn: (...args: any[]) => unknown, errorFor: Record<string, ErrorClass> = {}): void {
   const calls = loadCalls(name);
+  assertReplayable(name, calls, manifestCount(name));
   describe(name, () => {
     for (const call of calls) {
       test(`${call.tag} ${call.id.slice(0, 8)}`, () => checkCall(call, fn, errorFor));
