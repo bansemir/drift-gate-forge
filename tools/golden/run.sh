@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Regenerates the golden corpus under golden/ from the read-only Python reference.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
+REF="/Library/Vibes/toolkit/abap-drift-auditor"
+# The reference is read-only: no bytecode is written anywhere, and pytest's cache is off.
+export PYTHONDONTWRITEBYTECODE=1
+test -z "$(git -C "$REF" status --short)" || { echo "reference working tree is not clean" >&2; exit 1; }
+rm -rf "$REPO/golden"; mkdir -p "$REPO/golden/calls" "$REPO/golden/blobs"
+cd "$REF"
+GOLDEN_OUT="$REPO/golden" PYTHONPATH="$HERE:$REF" .venv/bin/python -m pytest -p golden_recorder -p no:cacheprovider -q
+GOLDEN_OUT="$REPO/golden" PYTHONPATH="$HERE:$REF" .venv/bin/python "$HERE/extra_cases.py"
+test -z "$(git -C "$REF" status --short)" || { echo "reference working tree changed" >&2; exit 1; }

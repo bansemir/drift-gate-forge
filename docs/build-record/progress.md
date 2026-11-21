@@ -12,3 +12,27 @@ Deviations from the brief, both toolchain-only:
 ## 2026-11-21 — Task 1 amendment
 
 `@types/node` pinned to `^22` (installed 22.20.5): the app runs on Forge's Node 22/24 runtimes and no feature newer than Node 22 may be used, so Node 26 typings are not allowed to mask such use. `typescript` `^5.9` and the CommonJS `vitest.config.ts` were accepted in review.
+
+## 2026-11-21 — Task 2: golden recorder and corpus
+
+`npm run golden` runs the reference's own 334 tests under a recording pytest plugin, then a script of extra cases, and writes `golden/` (1,786 call records under 33 call names, 587 blobs; 14.9 MB of file content). Every later task is accepted by replaying these records. The reference is untouched: the wrappers replace module attributes inside the recording process only, no bytecode is written (`PYTHONDONTWRITEBYTECODE=1`), pytest's cache is off, and `run.sh` checks the reference's `git status` before and after.
+
+Decisions the plan left open:
+
+- **Reproducible archives.** `zipfile` stamps the wall clock into every member, so archive bytes, their SHA-256, blob names and call ids changed on every run. The recorder replaces the `time` module seen by `zipfile` with one whose clock reads 1980-01-01 00:00:00 (the ZIP epoch), in its own process only. No test outcome changes.
+- **Which calls are recorded.** A wrapper replaces the module attribute, so it sees every caller that looks the name up at call time: test modules, `verdict_mod.object_verdict(...)`, the detector registry, and globals of the defining module (`classify_filename` → `unescape_name`, `find_blocks` → `has_bigram`). Code inside the reference that bound a name at import time keeps the original. All reference modules are imported before wrapping, so this split is the same in every run.
+- **Tags.** The plan asked for an autouse fixture; the recorder sets the tag in a `pytest_runtest_protocol` hook wrapper instead, so a module-scoped fixture (the demo-wave audit in `test_integration_demo_wave.py`) is attributed to the test that set it up rather than to the previous test.
+- **Tests that monkeypatch are not recorded.** Three tests use `monkeypatch`; while one runs, no record is kept, because the reference then runs with replaced internals (`test_opaque_never_enters_db_pairing_even_if_db_key_regresses` replaces `align.db_key`). The other two patch only HTTP size limits and reject the upload before the engine runs; with recording enabled they produce no records at all, so the rule costs nothing there. The excluded test would have contributed seven records, one of them an `align_object` result computed with the replaced `db_key`.
+- **Purity check.** A repeated call id must come with the same result, else the run fails. The replay assumes each recorded function is a pure function of its recorded arguments; this makes that assumption checked rather than hoped for.
+- **Arguments and results.** Arguments are encoded before the call (a callee may mutate them), the result right after it returns. Keyword arguments are bound to positions with the function's signature. `sequence_matcher` records `[a, b]` and a plain object `{ratio, quick_ratio, real_quick_ratio, opcodes}` (not a `$map`), and refuses any matcher built with a junk function or with `autojunk` on.
+- **`normalize_tokens`.** No test calls it directly, so the test run yields no records for it. During the 14 `extra:text` cases the lexer's own import-time binding is routed through the wrapper, recording the raw token lists the lexer really passes.
+- **Stage records mirror the pipeline.** `extra:stage` walks the per-object body of `run_audit` for the demo pair and its swap, using the pipeline's own private helpers (`_degradation`, `_apply_degradation`, `_downgrade_fail`) so that `apply_policy` receives exactly what it receives inside `run_audit`; unchanged objects get only `object_verdict([])`, as in the pipeline.
+- **One cap.** `fail_capable` is recorded per aligned container only for the first pair of each distinct match confidence (74 records instead of 318, 0.5 MB instead of 2.6 MB). The function reads nothing but `container.match` and `pair.confidence`, and every combination present in the demo is still covered. `has_bigram(tokens, "COMMIT", "WORK")` is called for all 281 aligned statements of each wave (113 distinct records after de-duplication); no cap was needed.
+- **Hazard archives use their own object names**, so that none coincides byte for byte with an archive a test already parses; a coincidence would de-duplicate the `extra:archive` record away.
+- **Hash seed.** The corpus was generated with a random seed and with `PYTHONHASHSEED` 0, 4242 and 987654321: all four are byte-identical, so no recorded value depends on set iteration order. The seed is deliberately not pinned in `run.sh`, so that a future dependence on it would show up as a changed corpus.
+
+Observations about the reference:
+
+- The reference's `footer.app_version` is `0.1.0` (installed package metadata), the same string as `ENGINE_VERSION`.
+- `run_audit` leaves `footer.timestamp_utc` empty; only the HTTP route sets it, after the call, so no timestamp reaches the corpus.
+- The archive bytes depend on the zlib build that CPython links against; on this machine the corpus is reproducible, a machine with another zlib may produce different blob hashes for the same archives.

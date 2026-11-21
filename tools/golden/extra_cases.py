@@ -1,0 +1,283 @@
+"""Extra golden cases: hazard inputs, whole waves, and the demo wave stage by stage.
+
+Run by `run.sh` with the reference's interpreter after the reference's own tests have run
+under the recorder plugin. It installs the same wrappers (`golden_recorder.install`), so its
+records land in the same files, de-duplicated against the test-run records, and are tagged
+`extra:text:<n>`, `extra:archive:<name>`, `extra:wave:<name>` and `extra:stage:<name>[:…]`.
+At the end it completes `MANIFEST.json`.
+
+One stage record kind is capped, deterministically, to keep the corpus committable:
+`fail_capable` is recorded, per aligned container, only for the first pair of each distinct
+match confidence (at most four pairs per container, in pair order). Each of its records
+embeds the whole aligned container, and the function reads nothing but `container.match`
+and `pair.confidence`, so the remaining pairs add bytes, not cases.
+"""
+from __future__ import annotations
+
+import codecs
+import io
+import json
+import os
+import subprocess
+import warnings
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import golden_recorder
+
+EXTRA_SOURCES = [
+    'DATA lv_ä TYPE string. " Kommentar mit Umlaut äöüß\n',
+    "WRITE 'Größe: 5 µm'.\n",
+    "DATA lv_a TYPE i.\n",
+    "DATA lv_a\tTYPE\ti.\n",
+    "IF a = b.\r\n  WRITE 'x'.\r\nENDIF.\r\n",
+    "WRITE 'a'.\rWRITE 'b'.\r",
+    "WRITE |Total: { lv_sum } { 'a.b' } \\| done|.\n",
+    "WRITE 'unterminated.\nWRITE 'ok'.\n",
+    "* full line comment\n  * not a comment.\nSELECT * FROM t INTO TABLE @lt. \"#EC CI_NOWHERE\n",
+    "DATA: a TYPE i ##NEEDED, b TYPE i.\n",
+    "EXEC SQL.\n  SELECT 1 FROM dual WHERE x = 'a.b'\nENDEXEC.\nWRITE 'after'.\n",
+    "WRITE 'x'. WRITE 'y'.\n",
+    "",
+    "write 'ǅ'. data ß type i.\n",
+]
+
+SECOND_OLD = {
+    "prog": ("ZSEC_REPORT", "REPORT zsec_report.\nSELECT * FROM zsec_orders INTO TABLE @DATA(lt_orders)\n  WHERE status = 'O' AND plant = '1000'\n  ORDER BY PRIMARY KEY.\nLOOP AT lt_orders INTO DATA(ls_order).\n  WRITE ls_order-id.\nENDLOOP.\n"),
+    "clas_a": ("ZCL_SEC_CHECK", "CLASS zcl_sec_check DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    METHODS run.\nENDCLASS.\nCLASS zcl_sec_check IMPLEMENTATION.\n  METHOD run.\n    AUTHORITY-CHECK OBJECT 'Z_SEC' ID 'ACTVT' FIELD '02'.\n    IF sy-subrc <> 0.\n      RETURN.\n    ENDIF.\n    UPDATE zsec_orders SET status = 'C' WHERE id = '1'.\n  ENDMETHOD.\nENDCLASS.\n"),
+    "clas_b": ("ZCL_SEC_SAME", "CLASS zcl_sec_same DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    METHODS noop.\nENDCLASS.\nCLASS zcl_sec_same IMPLEMENTATION.\n  METHOD noop.\n  ENDMETHOD.\nENDCLASS.\n"),
+}
+SECOND_NEW = {
+    "prog": ("ZSEC_REPORT", "REPORT zsec_report.\nSELECT * FROM zsec_orders INTO TABLE @DATA(lt_orders)\n  WHERE status = 'O'. \"#EC CI_NOORDER\nLOOP AT lt_orders INTO DATA(ls_order).\n  WRITE ls_order-id.\nENDLOOP.\n"),
+    "clas_a": ("ZCL_SEC_CHECK", "CLASS zcl_sec_check DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    METHODS run.\nENDCLASS.\nCLASS zcl_sec_check IMPLEMENTATION.\n  METHOD run.\n    UPDATE zsec_orders SET status = 'C' WHERE id = '1'.\n  ENDMETHOD.\nENDCLASS.\n"),
+    "clas_b": SECOND_OLD["clas_b"],
+}
+
+#: Small sources for the hazard archives; every archive uses its own object names so that
+#: no archive coincides byte for byte with one the reference's tests already parse.
+_CLASS_SRC = ("CLASS {n} DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    METHODS run.\nENDCLASS.\n"
+              "CLASS {n} IMPLEMENTATION.\n  METHOD run.\n    WRITE 'x'.\n  ENDMETHOD.\nENDCLASS.\n")
+_PROG_SRC = "REPORT {n}.\nWRITE 'x'.\n"
+
+
+def _class_src(name: str) -> str:
+    return _CLASS_SRC.format(n=name.lower())
+
+
+def _prog_src(name: str) -> str:
+    return _PROG_SRC.format(n=name.lower())
+
+
+def _zip(entries: list[tuple[str, bytes]]) -> bytes:
+    """A deflated archive with exactly these members, in this order (duplicates allowed)."""
+    buf = io.BytesIO()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)          # zipfile's "Duplicate name"
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for name, data in entries:
+                zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def hazard_archives() -> list[tuple[str, bytes]]:
+    from tests.fixture_builder import (
+        BOM,
+        DOT_ABAPGIT,
+        build_zip,
+        clas_files,
+        prog_files,
+    )
+
+    def under(folder: str, files: dict[str, bytes]) -> list[tuple[str, bytes]]:
+        return [(f"{folder}/{name}", data) for name, data in files.items()]
+
+    enc_src = _class_src("zcl_enc_bad").encode("utf-8")
+    utf16_src = _prog_src("zutf16")
+    return [
+        ("empty", _zip([])),
+        ("src_only", _zip(under("src", clas_files("zcl_src_only", _class_src("zcl_src_only"))))),
+        ("wrapper", build_zip(clas_files("zcl_wrapped", _class_src("zcl_wrapped")),
+                              wrapper="export-main")),
+        ("other_start", _zip(
+            [(".abapgit.xml", DOT_ABAPGIT.replace(b"/src/", b"/abap/"))]
+            + under("abap", prog_files("zinside", _prog_src("zinside")))
+            + [("src/zoutside.prog.abap", _prog_src("zoutside").encode("utf-8"))])),
+        ("bad_dotgit", _zip(
+            [(".abapgit.xml", b"<asx:abap><unclosed>")]
+            + under("src", prog_files("zbad_dotgit", _prog_src("zbad_dotgit"))))),
+        ("invalid_utf8", build_zip({**clas_files("zcl_enc_bad", _class_src("zcl_enc_bad")),
+                                    "zcl_enc_bad.clas.abap": b"\xff\xfe\x00" + enc_src})),
+        ("utf16", build_zip({**prog_files("zutf16", utf16_src),
+                             "zutf16.prog.abap": codecs.BOM_UTF16_LE
+                             + utf16_src.encode("utf-16-le")})),
+        ("crlf", build_zip({
+            **prog_files("zcrlf", _prog_src("zcrlf")),
+            "zcrlf.prog.abap": b"REPORT zcrlf.\r\nWRITE 'x'.\r\nWRITE 'y'.",
+            **prog_files("zbom", _prog_src("zbom")),
+            "zbom.prog.abap": BOM + _prog_src("zbom").encode("utf-8"),
+        })),
+        ("unknown_types", build_zip({
+            "package.devc.xml": BOM + b'<?xml version="1.0" encoding="utf-8"?>\n<abapGit/>\n',
+            "ztab.tabl.xml": BOM + b'<?xml version="1.0" encoding="utf-8"?>\n<abapGit/>\n',
+            "readme.md": b"# Read me\n",
+        })),
+        ("upper_names", build_zip({name.upper(): data for name, data in
+                                   clas_files("zcl_x", _class_src("zcl_x")).items()})),
+        ("duplicate_names", _zip(
+            [(".abapgit.xml", DOT_ABAPGIT)]
+            + under("src", prog_files("zdup", _prog_src("zdup")))
+            + [("src/zdup.prog.abap", b"REPORT zdup.\nWRITE 'second copy'.\n")])),
+        ("namespaced", build_zip({
+            **{name.replace("zns_x", "#ns#cl_x"): data for name, data in
+               clas_files("zns_x", _class_src("zns_x")).items()},
+            "%23ns%23cl_y.clas.abap": _class_src("zns_y").encode("utf-8"),
+        })),
+        ("not_a_zip", b"hello"),
+    ]
+
+
+def _wave_zip(objects: dict[str, tuple[str, str]]) -> bytes:
+    from tests.fixture_builder import build_zip, clas_files, prog_files
+
+    builders = {"prog": prog_files, "clas_a": clas_files, "clas_b": clas_files}
+    return build_zip([builders[key](name, src) for key, (name, src) in objects.items()])
+
+
+def waves() -> list[tuple[str, bytes, bytes, Any]]:
+    from app.api.routes import DEMO_DIR, zip_dir
+    from app.models.enums import Language
+    from app.models.request import WaveConfig
+
+    demo_old, demo_new = zip_dir(DEMO_DIR / "old"), zip_dir(DEMO_DIR / "new")
+    archives = dict(hazard_archives())
+    clean = _wave_zip({"clas_a": ("ZCL_ENC_BAD", _class_src("zcl_enc_bad"))})
+    return [
+        ("demo", demo_old, demo_new, WaveConfig()),
+        ("demo_swapped", demo_new, demo_old, WaveConfig()),
+        ("demo_identical", demo_old, demo_old, WaveConfig()),
+        ("demo_de", demo_old, demo_new, WaveConfig(language=Language.DE)),
+        ("invalid_utf8_new", clean, archives["invalid_utf8"], WaveConfig()),
+        ("second", _wave_zip(SECOND_OLD), _wave_zip(SECOND_NEW), WaveConfig()),
+    ]
+
+
+def record_texts(rec: golden_recorder.Recorder) -> None:
+    from app.lang import containers, lexer
+
+    for n, source in enumerate(EXTRA_SOURCES):
+        rec.tag = f"extra:text:{n}"
+        # The lexer calls `normalize_tokens` through a name bound at import time; routing
+        # that one name through the wrapper records the raw token lists it really sees.
+        with rec.internal(lexer, "normalize_tokens", "normalize_tokens"):
+            statements = lexer.lex(source)
+        lexer.find_blocks(statements)
+        containers.split_containers(statements)
+
+
+def record_archives(rec: golden_recorder.Recorder) -> None:
+    from app.parsers import zip_reader
+
+    for name, data in hazard_archives():
+        rec.tag = f"extra:archive:{name}"
+        try:
+            zip_reader.parse_zip(data)
+        except zipfile.BadZipFile:
+            if name != "not_a_zip":
+                raise
+
+
+def record_waves(rec: golden_recorder.Recorder) -> None:
+    from app.engines import pipeline
+    from app.formatter import output
+    from app.models.enums import Language
+
+    for name, old, new, config in waves():
+        rec.tag = f"extra:wave:{name}"
+        audit = pipeline.run_audit(old, new, config)
+        for lang in (Language.EN, Language.DE):
+            output.render_markdown(audit, lang)
+
+
+def record_stages(rec: golden_recorder.Recorder) -> None:
+    """The per-object body of `run_audit`, one recorded stage at a time (demo waves)."""
+    from app.engines import align, object_matcher, pipeline, policy, verdict
+    from app.engines.detectors import DETECTOR_REGISTRY
+    from app.engines.moved_index import MovedIndex
+    from app.lang import lexer
+    from app.models.enums import ObjectChange
+    from app.parsers import serializer_guard, zip_reader
+    from app.rules.drift_rules import DRIFT_RULES
+
+    for name, old_zip, new_zip, config in waves()[:2]:          # demo, demo_swapped
+        rec.tag = f"extra:stage:{name}"
+        old_side, new_side = zip_reader.parse_zip(old_zip), zip_reader.parse_zip(new_zip)
+        matches = object_matcher.match_objects(old_side, new_side)
+        ctx = align.WaveContext(moved_index=MovedIndex.build(new_side),
+                                moved_index_old=MovedIndex.build(old_side))
+        statements = []
+        for obj_type, obj_name, change, fam_old, fam_new in matches:
+            rec.tag = f"extra:stage:{name}:{obj_type.value}:{obj_name}"
+            if change is ObjectChange.UNCHANGED:
+                verdict.object_verdict([])
+                continue
+            aligned = align.align_object(obj_type, obj_name, change, fam_old, fam_new)
+            format_drift = serializer_guard.guard_families(fam_old, fam_new)
+            for container in aligned.containers:
+                confidences = set()
+                for pair in container.pairs:
+                    if pair.confidence not in confidences:
+                        confidences.add(pair.confidence)
+                        align.fail_capable(container, pair)
+                    statements.extend(st for st in (pair.old, pair.new) if st is not None)
+            findings = []
+            for rule in DRIFT_RULES:
+                if rule.detector_key and rule.detector_key in DETECTOR_REGISTRY:
+                    findings.extend(DETECTOR_REGISTRY[rule.detector_key](aligned, ctx))
+            degraded = pipeline._degradation(fam_old, fam_new)
+            if degraded is not None:
+                findings = pipeline._apply_degradation(findings, degraded)
+            if any(note.downgrade for note in format_drift):
+                findings = [pipeline._downgrade_fail(f) for f in findings]
+            kept, _dropped = policy.apply_policy(findings, config.policy_profile)
+            verdict.object_verdict(kept)
+        rec.tag = f"extra:stage:{name}"
+        for statement in statements:
+            lexer.has_bigram(statement.tokens, "COMMIT", "WORK")
+
+
+def write_manifest(out_dir: Path) -> None:
+    import app
+    from app.rules.drift_rules import CATALOG_VERSION
+
+    manifest_path = out_dir / "MANIFEST.json"
+    passed = json.loads(manifest_path.read_text(encoding="utf-8"))["reference_tests_passed"]
+    reference_root = Path(app.__file__).resolve().parents[1]
+    commit = subprocess.run(["git", "-C", str(reference_root), "rev-parse", "HEAD"],
+                            check=True, capture_output=True, text=True).stdout.strip()
+    counts: dict[str, int] = {}
+    for path in sorted((out_dir / "calls").glob("*.jsonl")):
+        with path.open(encoding="utf-8") as fh:
+            counts[path.stem] = sum(1 for _ in fh)
+    manifest = {"reference_commit": commit, "catalog_version": CATALOG_VERSION,
+                "reference_tests_passed": passed, "calls": counts}
+    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+                             encoding="utf-8")
+
+
+def main() -> None:
+    out_dir = Path(os.environ["GOLDEN_OUT"])
+    if not (out_dir / "MANIFEST.json").exists():
+        raise SystemExit("extra_cases: run the reference's tests under the recorder first")
+    rec = golden_recorder.install(out_dir)
+    record_texts(rec)
+    record_archives(rec)
+    record_waves(rec)
+    record_stages(rec)
+    rec.tag = None
+    write_manifest(out_dir)
+    print(f"golden: extra cases wrote {rec.written} records")
+
+
+if __name__ == "__main__":
+    main()
