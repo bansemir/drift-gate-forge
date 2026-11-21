@@ -6,6 +6,8 @@ import {
   PY_SPACE_CLASS,
   pySplit,
   pySplitLines,
+  PY_DIGIT_CLASS,
+  pyLower,
   pyStrip,
   pyUpper,
   sortedStr,
@@ -122,4 +124,67 @@ test("pyUpper uses full case mapping and leaves letters newer than Unicode 15.0 
   expect(pyUpper(ch(0x1c5))).toBe(ch(0x1c4));
   expect(pyUpper("a" + ch(0x264) + ch(0x10d70) + "b")).toBe("A" + ch(0x264) + ch(0x10d70) + "B");
   expect(pyUpper("")).toBe("");
+});
+
+// Printed by the reference interpreter (CPython 3.12.13, Unicode 15.0.0), h(xs) being
+// hashlib.sha256(json.dumps(xs, separators=(",", ":")).encode()).hexdigest():
+//   rows = [[c, [ord(x) for x in chr(c).lower()]] for c in range(0x110000) if chr(c).lower() != chr(c)]
+//   after_cased = [c for c in range(0x110000) if ("A" + chr(c) + SIGMA).lower()[-1] == FINAL_SIGMA]
+//   after_space = [c for c in range(0x110000) if (" " + chr(c) + SIGMA).lower()[-1] == FINAL_SIGMA]
+//   before = [c for c in range(0x110000) if ("A" + SIGMA + chr(c)).lower()[1] != FINAL_SIGMA]
+// after_cased is every case-ignorable or cased code point, after_space every cased one that is not
+// case-ignorable; `before` holds the same code points as after_space.
+const PY_LOWER_ROWS = 1433;
+const PY_LOWER_SHA256 = "218f3916d6f932b6baddaaf24f277df9844b879eea9dda1a90e1ba2e615d5b18";
+const PY_SIGMA_AFTER_CASED = [6966, "62cb9052a88939479c4846e55aa4ace25464bd689b5b20993497acc79637ffcd"];
+const PY_SIGMA_AFTER_SPACE = [4259, "c36992c01adb92e9dc34e4c28eef4653ac9c52f4f7cb8f437dab61df407e34d6"];
+
+const sha256 = (xs: unknown): string => createHash("sha256").update(JSON.stringify(xs)).digest("hex");
+
+test("pyLower maps every code point exactly as CPython's str.lower() does", () => {
+  const rows: [number, number[]][] = [];
+  for (let c = 0; c <= 0x10ffff; c++) {
+    const ch = String.fromCodePoint(c); // lone surrogates included, as in the reference's run
+    const low = pyLower(ch);
+    if (low !== ch) rows.push([c, Array.from(low, (x) => x.codePointAt(0)!)]);
+  }
+  expect(rows.length).toBe(PY_LOWER_ROWS);
+  expect(sha256(rows)).toBe(PY_LOWER_SHA256);
+});
+
+test("pyLower applies CPython's final-sigma rule with Unicode 15.0 properties in every context", () => {
+  const SIGMA = "\u{3a3}";
+  const FINAL = "\u{3c2}";
+  const afterCased: number[] = [];
+  const afterSpace: number[] = [];
+  const before: number[] = [];
+  for (let c = 0; c <= 0x10ffff; c++) {
+    const ch = String.fromCodePoint(c);
+    if (pyLower("A" + ch + SIGMA).endsWith(FINAL)) afterCased.push(c);
+    if (pyLower(" " + ch + SIGMA).endsWith(FINAL)) afterSpace.push(c);
+    if (Array.from(pyLower("A" + SIGMA + ch))[1] !== FINAL) before.push(c);
+  }
+  expect([afterCased.length, sha256(afterCased)]).toEqual(PY_SIGMA_AFTER_CASED);
+  expect([afterSpace.length, sha256(afterSpace)]).toEqual(PY_SIGMA_AFTER_SPACE);
+  expect([before.length, sha256(before)]).toEqual(PY_SIGMA_AFTER_SPACE);
+});
+
+test("pyLower: final sigma, U+0130 and letters newer than Unicode 15.0", () => {
+  const cases: [string, string][] = [
+    ["A\u{3a3}", "a\u{3c2}"], ["\u{3a3}", "\u{3c3}"], ["A\u{3a3}B", "a\u{3c3}b"], ["A\u{3a3}.", "a\u{3c2}."],
+    ["A.\u{3a3}", "a.\u{3c2}"], ["A\u{3a3}.B", "a\u{3c3}.b"], ["A\u{3a3}\u{301}", "a\u{3c2}\u{301}"],
+    ["\u{3a3}\u{3a3}", "\u{3c3}\u{3c2}"], ["\u{130}", "i\u{307}"], ["A\u{d800}\u{3a3}", "a\u{d800}\u{3c3}"],
+    ["\u{10d50}\u{3a3}", "\u{10d50}\u{3c3}"], ["Stra\u{df}e", "stra\u{df}e"], ["", ""],
+  ];
+  for (const [s, low] of cases) expect(pyLower(s), JSON.stringify(s)).toBe(low);
+});
+
+// Printed by the reference interpreter: digits = [c for c in range(0x110000) if re.match(r"\d", chr(c))]
+const PY_DIGITS = [680, "d6ab06a7c3eb23f3f11b4ca5b0e2ad3c45dcc9ebb6a61fbc3ea8531ddbe4d314"];
+
+test("PY_DIGIT_CLASS matches exactly the code points of CPython's re \\d", () => {
+  const re = new RegExp(`^[${PY_DIGIT_CLASS}]$`, "u");
+  const got: number[] = [];
+  for (let c = 0; c <= 0x10ffff; c++) if (re.test(String.fromCodePoint(c))) got.push(c);
+  expect([got.length, sha256(got)]).toEqual(PY_DIGITS);
 });
