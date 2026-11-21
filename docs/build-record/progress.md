@@ -107,3 +107,16 @@ Evidence beyond the corpus, not kept in the repository:
 Review verdict: approved. One Important finding, about the plan rather than the code: the plan still prescribed the divergent regular expressions and the deviation was not recorded here. Both are now done. Minor findings are kept for the final review: the `pyUpper` table test reports only a hash mismatch when it fails; the scanner state is typed as `string` rather than a union of its four states.
 
 Notes for the tasks that follow: the reference calls `.upper()` or `.lower()` in seven more modules and `.splitlines()` in one; `filename_logic._SCREEN_RE` (`^screen_\d+$`, IGNORECASE) carries three Python-only behaviours at once (`\d` matches every Unicode decimal digit, `$` also matches before a trailing newline, `s` also matches U+017F).
+
+## 2026-11-21 — Task 6: containers and WHERE-clause analysis
+
+`src/engine/lang/containers.ts` and `whereClause.ts` port `app/lang/containers.py` and `app/lang/where_clause.py` one-to-one: the same functions in the same order, every branch with the same condition. All 58 recorded calls replay (`split_containers` 19, `conjuncts` 11, `db_key` 28). No deviation from the brief; nothing was added outside the three files named there.
+
+Decisions the brief left open:
+
+- Python tuples are returned as real arrays (`[string[], boolean]`, `[string, Set<string>, string] | null`); `db_key` builds a fresh `Set` from the table set, as the reference builds a fresh `frozenset`. `splitContainers` takes a `readonly Statement[]` (accepts everything the brief's `Statement[]` does) and never mutates it; the statement objects themselves are shared with the result, as in the reference.
+- Lookup tables are `Set`/`Map`, so a keyword or table named `CONSTRUCTOR`, `__PROTO__` or `TOSTRING` behaves as in Python.
+- The container name uses `pyStrip(name, "'`")` and `pyUpper`; `rsplit("~", 1)[1]` is "everything after the last tilde" (`lastIndexOf`). Neither file calls `.lower()`, so no `pyLower` was needed.
+- Index accesses written `tokens[i]!` are the places where Python's index cannot raise because a length or bound check precedes it; there is no place where Python raises and the port does not.
+
+What the corpus cannot see: the recorded calls contain no container name with a code point that CPython 3.12 does not upper-case (U+019B, U+10D70) and no prototype-key token, so the replay also passes with `toUpperCase()` or object-literal tables (the implementer swapped `toUpperCase()` in and the new test fails). Three hand-written tests in `test/engine/lang.test.ts` pin these; expected values were printed by the reference interpreter. Exported for later tasks, imported by the reference: `splitContainers` (by `engines/align.py`), `conjuncts` and `dbKey` (by `engines/detectors/db_rules.py`, `dbKey` also by `align.py`).
