@@ -55,3 +55,55 @@ What the restored hazards record about the reference:
 
 - The lexer treats U+00A0 as a token separator: `DATA\u00a0lv_a TYPE i.` gives the tokens `DATA LV_A TYPE I`.
 - It treats U+2028 as whitespace but not as a line break. Its two statements both report line 1.
+
+## 2026-11-21 — Task 3: data model, Python-compatibility helpers, replay helper
+
+The engine's data model (`src/engine/models/`) mirrors the reference's dataclasses field for field, with the reference's snake_case names and enum string values, as plain objects, `Map`, `Set` and `Uint8Array`. `src/engine/util/pycompat.ts` holds the places where Python and JavaScript text handling differ (`str.isspace()`, `strip()`, `split()` without arguments, code-point comparison). `test/engine/helpers/golden.ts` replays the corpus: `replay(name, fn)` calls `fn` with each recorded argument list and compares the result strictly.
+
+Decisions the plan left open:
+
+- **Sets and tuple-keyed maps in the corpus.** A recorded Python `set` arrives sorted by code point and is compared as a set. A `dict` keyed by a tuple arrives with its key parts joined by U+0000, which no ABAP name can contain.
+- **Comparison is strict.** `Map` order is compared, `undefined` and `null` differ, a number never equals a numeric string.
+- **Factories.** `newWaveStats`, `newPolicyResult` and `newAuditFooter` build the default-bearing records; the other types are written out where they are built.
+
+Review verdict: one Important finding. `replay` registered one test per record, so an empty or missing record file registered none and the suite passed without testing anything. `replay` now fails when a record file is empty or when its record count differs from `golden/MANIFEST.json`. The fix was checked separately: an error thrown while a test file is being collected makes the run fail with exit code 1.
+
+## 2026-11-21 — Task 4: rule catalogs as generated data
+
+`tools/golden/export_catalogs.py` runs as part of `npm run golden` and writes the reference's five catalogs to `src/engine/rules/data/` as ASCII JSON: 25 drift rules (12 of them with a detector), 17 documentation references, 7 suppression ids, 1 policy profile and 86 report texts, catalog version `2026-08-17.1`. `src/engine/rules/catalogs.ts` wraps them in typed read-only maps. No English or German rule text is typed by hand anywhere in the port.
+
+- The exporter walks `dataclasses.fields()`, so a field added to the reference later is exported without a change here, and it fails if the reference's catalog registry gains or loses a catalog.
+- An earlier draft of the plan said 27 drift rules; the reference has 25.
+- The JSON is imported at build time (`resolveJsonModule`); the engine reads no file at run time.
+
+Review verdict: approved without findings above Minor. The reviewer re-derived all five catalogs from the reference in a read-only run and found the exported files equal to them.
+
+What later tasks must reproduce, because the wrappers are plain maps and a miss returns `undefined`: the reference raises for an unknown rule id and for an unknown report-text key, renders an "unknown anchor" line for an unknown documentation reference, and falls back to the default profile for an unknown policy profile.
+
+## 2026-11-21 — Task 5: normalizer and lexer
+
+`src/engine/lang/lexer.ts` and `normalizer.ts` port the reference's ABAP statement lexer one-to-one: the same functions in the same order, every branch in the same order with the same condition, so the two files can be compared side by side. All 330 recorded calls replay (`normalize_tokens` 19, `lex` 107, `find_blocks` 19, `has_bigram` 185).
+
+Deviation from the plan, accepted: the plan said the lexer's two regular expressions "port unchanged". Copied as text they would not do what the Python ones do, in three ways.
+
+- `_PSEUDO_RE` is used with `.match()`, which is anchored at position 0. The JavaScript expression needs a leading `^`.
+- JavaScript's `\s` is not CPython's `\s`: it contains U+FEFF and lacks U+001C-U+001F and U+0085. `ENDEXEC` followed by U+0085 and a period closes an `EXEC SQL` block in the reference and would not have closed it in the port.
+- Under `re.IGNORECASE`, CPython's `[A-Za-z]` also matches U+0130, U+0131, U+017F and U+212A; JavaScript's `i` flag without `u` does not. U+017F directly before `ENDEXEC.` keeps the block open in the reference.
+
+The plan's own rule decides this: where the plan and the Python code disagree, the Python code is right. The plan text was corrected, and a rule was added for all later tasks: a construct is ported to what it does in CPython, not copied character for character.
+
+Additions outside the task's three files, accepted, in `src/engine/util/pycompat.ts`:
+
+- `pyUpper` — `str.upper()` as CPython 3.12 (Unicode 15.0) computes it. `toUpperCase()` follows the Unicode version of the Node runtime: Node 26 on the build machine carries Unicode 17.0 and upper-cases 55 code points that CPython 3.12 leaves unchanged; the Forge runtime is Node 24. Without the pin the engine's output would depend on the Node version it runs on. `pyUpper` leaves those 55 code points unchanged. Unicode never breaks or re-targets an existing case pair, so the same list is right for every Unicode version from 15.0 to 17.0. A test compares the result over every code point with a hash of CPython's table; on a future runtime that adds case pairs it fails, and the list is then extended.
+- `PY_SPACE_CLASS` — CPython's `\s` as a character-class body for regular expressions, tested against every code point.
+
+What the corpus cannot see: the recorded calls do not contain the characters above, so the corpus passes with the literal regular expressions as well as with the corrected ones (the implementer checked this by swapping them in). Four hand-written tests pin the behaviour; their expected values were printed by the reference interpreter. Moving these inputs into the recorder's extra cases is noted for the end of the plan.
+
+Evidence beyond the corpus, not kept in the repository:
+
+- The implementer compared port and reference on 70,000 random sources built from ABAP fragments and Unicode hazards: no mismatch.
+- The reviewer wrote an independent generator (character soup, line-structured sources, `EXEC SQL` variants, block sequences; 15,100 inputs): no mismatch, and every reachable branch of the compiled lexer ran. The reviewer also probed both regular expressions with every one of the 1,114,112 code points in 14 positions against the reference: identical match sets.
+
+Review verdict: approved. One Important finding, about the plan rather than the code: the plan still prescribed the divergent regular expressions and the deviation was not recorded here. Both are now done. Minor findings are kept for the final review: the `pyUpper` table test reports only a hash mismatch when it fails; the scanner state is typed as `string` rather than a union of its four states.
+
+Notes for the tasks that follow: the reference calls `.upper()` or `.lower()` in seven more modules and `.splitlines()` in one; `filename_logic._SCREEN_RE` (`^screen_\d+$`, IGNORECASE) carries three Python-only behaviours at once (`\d` matches every Unicode decimal digit, `$` also matches before a trailing newline, `s` also matches U+017F).
