@@ -19,7 +19,8 @@
 //   storeAtts/addBinding do it: `xml` is predeclared, `xmlns` declarations are not attributes, an
 //   unbound prefix, an undeclared prefix (xmlns:p=""), a reserved prefix or namespace name and a
 //   namespace name containing "}" (expat's separator check) are errors, names become "{uri}local",
-//   and two attributes that expand to the same name are duplicates. saxes would trim the URI.
+//   and two attributes that expand to the same name are duplicates. saxes would trim the URI. The
+//   bindings are per-prefix stacks, as in expat, so no element copies its parent's bindings.
 // - Text. ElementTree's TreeBuilder: `text` is the character data before the first child, `tail` the
 //   data after the end tag, null when there is none; comments and processing instructions are
 //   dropped and the data around them is joined; the root never has a tail.
@@ -197,26 +198,50 @@ function xmlDeclEnd(s: string): number {
   return close + 2;
 }
 
-interface Scope {
-  prefixes: Map<string, string>;
-  defaultUri: string | null;
+/**
+ * The namespace bindings in force, kept as expat keeps them: one stack of namespace names per
+ * prefix and one for the default namespace (null: undeclared with xmlns=""). An element pushes its
+ * own declarations and pops them at its end tag, so declaring, looking up and leaving a scope cost
+ * O(1) per binding, however deep the nesting or however many prefixes are in force.
+ */
+interface Bindings {
+  prefixes: Map<string, string[]>;
+  defaults: (string | null)[];
+}
+
+/** What one open element pushed: the prefixes (in order) and whether it declared the default. */
+interface Declared {
+  prefixes: string[];
+  default: boolean;
 }
 
 /** expat's addBinding: the checks on one namespace declaration, then the binding itself. */
-function bind(scope: Scope, prefix: string | null, uri: string): void {
+function bind(bindings: Bindings, prefix: string | null, uri: string): void {
   if (uri === "" && prefix !== null) throw new XmlParseError("must not undeclare prefix");
   if (prefix === "xmlns") throw new XmlParseError("reserved prefix (xmlns) must not be declared or undeclared");
   if (uri.includes("}")) throw new XmlParseError("syntax error"); // "}" is ElementTree's separator
   if ((prefix === "xml") !== (uri === XML_NAMESPACE) || uri === XMLNS_NAMESPACE) {
     throw new XmlParseError("prefix must not be bound to one of the reserved namespace names");
   }
-  if (prefix === null) scope.defaultUri = uri === "" ? null : uri;
-  else scope.prefixes.set(prefix, uri);
+  if (prefix === null) {
+    bindings.defaults.push(uri === "" ? null : uri);
+    return;
+  }
+  const stack = bindings.prefixes.get(prefix);
+  if (stack === undefined) bindings.prefixes.set(prefix, [uri]);
+  else stack.push(uri);
+}
+
+/** Undo what an element pushed (its end tag). */
+function unbind(bindings: Bindings, declared: Declared): void {
+  for (const prefix of declared.prefixes) bindings.prefixes.get(prefix)!.pop();
+  if (declared.default) bindings.defaults.pop();
 }
 
 /** "{uri}local" for a prefixed name, as expat reports it and ElementTree's fixname spells it. */
-function expandPrefixed(scope: Scope, name: string, colon: number): string {
-  const uri = scope.prefixes.get(name.slice(0, colon));
+function expandPrefixed(bindings: Bindings, name: string, colon: number): string {
+  const stack = bindings.prefixes.get(name.slice(0, colon));
+  const uri = stack === undefined ? undefined : stack[stack.length - 1]; // empty stack: unbound
   if (uri === undefined) throw new XmlParseError("unbound prefix");
   return `{${uri}}${name.slice(colon + 1)}`;
 }
@@ -242,7 +267,9 @@ export function parseXml(text: string): XmlElement {
   };
   let root: XmlElement | null = null;
   const stack: XmlElement[] = [];
-  const scopes: Scope[] = [{ prefixes: new Map([["xml", XML_NAMESPACE]]), defaultUri: null }];
+  const bindings: Bindings = { prefixes: new Map([["xml", [XML_NAMESPACE]]]), defaults: [] };
+  // Per open element (parallel to `stack`): what it declared, or null when it declared nothing.
+  const declaredStack: (Declared | null)[] = [];
   let rawAttributes: [string, string][] = [];
   // TreeBuilder: character data collects until the next start or end tag, then becomes the text of
   // the element last started or the tail of the element last ended.
@@ -284,30 +311,34 @@ export function parseXml(text: string): XmlElement {
     const raw = rawAttributes;
     rawAttributes = [];
     if (!isExpatName(tag.name, true)) throw new XmlParseError("not well-formed (invalid token)");
-    let scope = scopes[scopes.length - 1]!;
-    let ownScope = false;
+    // All of the start tag's declarations bind first (expat's storeAtts), so an attribute or the
+    // element name may use a prefix declared after it on the same tag. A prefix cannot be declared
+    // twice on one tag: that is a duplicate attribute, which saxes reports before this event. An
+    // error part-way leaves bindings pushed, but it ends the whole parse.
+    let declared: Declared | null = null;
     for (const [name, value] of raw) {
       if (!isExpatName(name, true)) throw new XmlParseError("not well-formed (invalid token)");
       if (name === "xmlns" || name.startsWith("xmlns:")) {
-        if (!ownScope) {
-          scope = { prefixes: new Map(scope.prefixes), defaultUri: scope.defaultUri };
-          ownScope = true;
-        }
-        bind(scope, name === "xmlns" ? null : name.slice(6), value);
+        const prefix = name === "xmlns" ? null : name.slice(6);
+        bind(bindings, prefix, value);
+        declared ??= { prefixes: [], default: false };
+        if (prefix === null) declared.default = true;
+        else declared.prefixes.push(prefix);
       }
     }
     const attrib = new Map<string, string>();
     for (const [name, value] of raw) {
       if (name === "xmlns" || name.startsWith("xmlns:")) continue;
       const colon = name.indexOf(":");
-      const key = colon < 0 ? name : expandPrefixed(scope, name, colon);
+      const key = colon < 0 ? name : expandPrefixed(bindings, name, colon);
       if (attrib.has(key)) throw new XmlParseError("duplicate attribute");
       attrib.set(key, value);
     }
     const colon = tag.name.indexOf(":");
+    const defaultUri = bindings.defaults.at(-1) ?? null; // nothing declared, or xmlns=""
     let elementTag = tag.name;
-    if (colon >= 0) elementTag = expandPrefixed(scope, tag.name, colon);
-    else if (scope.defaultUri !== null) elementTag = `{${scope.defaultUri}}${tag.name}`;
+    if (colon >= 0) elementTag = expandPrefixed(bindings, tag.name, colon);
+    else if (defaultUri !== null) elementTag = `{${defaultUri}}${tag.name}`;
 
     flush();
     const element: XmlElement = { tag: elementTag, attrib, text: null, tail: null, children: [] };
@@ -315,7 +346,7 @@ export function parseXml(text: string): XmlElement {
     if (parent === undefined) root = element;
     else parent.children.push(element);
     stack.push(element);
-    scopes.push(scope);
+    declaredStack.push(declared);
     last = element;
     toTail = false;
     seen();
@@ -323,7 +354,8 @@ export function parseXml(text: string): XmlElement {
   parser.on("closetag", () => {
     flush();
     last = stack.pop()!;
-    scopes.pop();
+    const declared = declaredStack.pop()!;
+    if (declared !== null) unbind(bindings, declared);
     toTail = true;
     seen();
   });

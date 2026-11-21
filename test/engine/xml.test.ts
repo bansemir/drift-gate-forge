@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { find, findText, iter, parseXml } from "../../src/engine/parsers/xml";
+import { find, findText, iter, parseXml, type XmlElement } from "../../src/engine/parsers/xml";
 import { XmlParseError } from "../../src/engine/util/errors";
 import { replay } from "./helpers/golden";
 
@@ -58,4 +58,65 @@ test("find, findText and iter follow ElementTree's path semantics", () => {
   expect(items.map((e) => findText(e, "FUNCNAME"))).toEqual(["top", "", "B"]);
   expect(() => find(root, "a/b")).toThrow(/unsupported path/);
   expect(() => find(root, ".//p:x")).toThrow(/unsupported path/);
+});
+
+// Regression (Task 7 review): namespace bindings were copied per declaring element, which made
+// these documents quadratic in time and memory (the nested one aborted Node with an out-of-memory
+// error at 10,000 levels). With per-prefix binding stacks each parses in well under a second; the
+// default 5 s test timeout is the bound. Expected values follow expat's scoping rules (an element's
+// declarations hold for itself and its descendants and end with its end tag).
+test("20,000 nested namespace declarations resolve and unwind correctly in linear time", () => {
+  const n = 20000;
+  // level i declares p<i>, redeclares q, and declares (i % 3 == 0), undeclares (i % 3 == 1) or
+  // inherits (i % 3 == 2) the default namespace
+  const decl = (i: number): string =>
+    ` xmlns:p${i}="u${i}" xmlns:q="w${i}"` + (i % 3 === 0 ? ` xmlns="d${i}"` : i % 3 === 1 ? ' xmlns=""' : "");
+  const parts: string[] = [];
+  for (let i = 0; i < n; i++) parts.push(`<a${decl(i)}>`);
+  parts.push(`<p0:z p${n - 1}:k="v" q:k="w"/>`, "</a>", "<q:after/><after2/>");
+  for (let i = n - 2; i >= 0; i--) parts.push("</a>");
+  const root = parseXml(parts.join(""));
+
+  const defaultAt = (i: number): string | null => {
+    for (let j = i; j >= 0; j--) if (j % 3 !== 2) return j % 3 === 0 ? `d${j}` : null;
+    return null;
+  };
+  const levels: XmlElement[] = [];
+  for (let e: XmlElement | undefined = root; e !== undefined && e.tag.endsWith("a"); e = e.children[0]) {
+    const d = defaultAt(levels.length);
+    expect(e.tag, `level ${levels.length}`).toBe(d === null ? "a" : `{${d}}a`);
+    expect(e.attrib.size).toBe(0);
+    levels.push(e);
+  }
+  expect(levels).toHaveLength(n);
+  const innermost = levels[n - 1]!.children;
+  expect(innermost.map((e) => e.tag)).toEqual(["{u0}z"]);
+  expect([...innermost[0]!.attrib]).toEqual([[`{u${n - 1}}k`, "v"], [`{w${n - 1}}k`, "w"]]);
+  // after level n-1 closed, its q binding and its xmlns="" are gone again
+  expect(levels[n - 2]!.children.map((e) => e.tag)).toEqual(["a", `{w${n - 2}}after`, `{d${n - 2}}after2`]);
+});
+
+test("2,000 prefixes on the root and 20,000 children declaring their own parse in linear time", () => {
+  const prefixes = 2000;
+  const children = 20000;
+  const parts = ['<r xmlns:s="root"'];
+  for (let i = 0; i < prefixes; i++) parts.push(` xmlns:q${i}="r${i}"`);
+  parts.push(">");
+  for (let j = 0; j < children; j++) {
+    parts.push(`<c xmlns:p${j}="u${j}" xmlns:s="s${j}" q${j % prefixes}:k="${j}" p${j}:m="x"><s:in/></c>`);
+  }
+  parts.push("<s:last/></r>");
+  const root = parseXml(parts.join(""));
+
+  expect(root.tag).toBe("r");
+  expect(root.children).toHaveLength(children + 1);
+  for (let j = 0; j < children; j++) {
+    const c = root.children[j]!;
+    expect(c.tag).toBe("c");
+    expect([...c.attrib]).toEqual([[`{r${j % prefixes}}k`, String(j)], [`{u${j}}m`, "x"]]);
+    expect(c.children.map((e) => e.tag)).toEqual([`{s${j}}in`]);
+  }
+  expect(root.children[children]!.tag).toBe("{root}last");
+  // a child's own prefix does not outlive it
+  expect(() => parseXml('<r><c xmlns:p="u"/><p:d/></r>')).toThrow(XmlParseError);
 });

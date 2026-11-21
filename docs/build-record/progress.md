@@ -159,3 +159,19 @@ Evidence beyond the corpus, not kept in the repository:
 
 - Differential check against the reference: 90,000 generated documents (random abapGit-like trees with namespaces, attributes, text, CDATA, comments, processing instructions, entities and declarations, mutated by inserting hazard characters, deleting, duplicating and moving spans, plus random concatenations of markup fragments; about a quarter parse), a sweep of every code point through 19 syntactic positions (4,052,510 documents: all of the BMP, every seventh supplementary code point), and the 484 hand-written documents: no disagreement on tree or on raise/no-raise after the processing-instruction fix. The two small parsers: 60,000 generated file names and 20,000 generated function-group documents, no disagreement.
 - Mutation check: 17 single changes to the three ports (dropping the expat name tables, the processing-instruction check, the declaration parser, the byte-order-mark strip, the `}` check or the empty-comment prefix; trimming namespace names; keeping empty data chunks; `toLowerCase()` for `pyLower`; JavaScript `\d` or `\p{Nd}`, no final newline or no U+017F in `_SCREEN_RE`; an object-literal role table; three `fugr_xml` misreadings) each make at least one test fail.
+
+## 2026-11-22 — Task 7 review fix: namespace bindings in linear time
+
+What was wrong: `xml.ts` gave every element that declares a namespace its own copy of all the bindings in force, and kept each copy until the element closed. Time and memory therefore grew with the square of the number of declarations. A document of 230 KB, with 10,000 nested elements that each declare one prefix, made Node abort with "JavaScript heap out of memory". A root with 10,000 prefixes and 100,000 children that each declare one prefix took 53 s, where the reference takes about 0.1 s.
+
+Why it mattered: uploads are untrusted and allowed up to 100 MB. An out-of-memory abort happens inside V8, so no caller can catch it, and it would end the whole Forge invocation.
+
+What changed: the bindings are now kept as expat keeps them. There is one stack of namespace names per prefix and one stack for the default namespace. An element pushes its own declarations and pops them at its end tag, so each declaration, lookup and pop costs O(1). Behaviour is unchanged:
+
+- all of a start tag's declarations still bind before its attributes and its name are resolved;
+- a prefix declared twice on one start tag is a duplicate attribute in expat as in saxes, raised before any binding happens;
+- an error part-way through a start tag ends the parse, so the bindings it leaves pushed are never read.
+
+All recorded calls replay unchanged and the corpus was not touched. The differential check was re-run on the earlier sets (90,000 generated documents, the 4,052,510-document sweep, 484 hand-written documents, 20,000 function-group documents) plus 6,000 new namespace-heavy ones, with no disagreement: the new shapes are deep redeclaration chains, many siblings redeclaring, the default namespace undeclared and redeclared, prefixes used before their declaration, and declarations mixed with errors.
+
+Timings after the fix, against the reference: 100,000 nested declarations (2.3 MB) take 480 ms (reference 112 ms); 10,000 root prefixes with 100,000 declaring children take 280 ms (reference 103 ms). Two regression tests in `test/engine/xml.test.ts` build documents of this shape: 20,000 nested levels, and 2,000 root prefixes with 20,000 declaring children. They check every resolved name and the unwinding after each scope ends. Each finishes in under 0.5 s. On the old code the first one aborts the test worker.
