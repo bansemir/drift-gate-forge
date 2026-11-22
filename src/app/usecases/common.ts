@@ -1,11 +1,11 @@
-// Helpers the use cases share (plan 2, Task 6): the gate of a work item as the store has it, its
-// best-effort mirror on the issue property, the end of a stale run, and the fields an error is logged
-// with. No Forge import (test/app/layering.test.ts).
+// Helpers the use cases share (plan 2, Task 6): the current run and the gate of a work item as the
+// store has it, its best-effort mirror on the issue property, the end of a stale run, and the fields
+// an error is logged with. No Forge import (test/app/layering.test.ts).
 import { computeGate, effectiveRun, staleRunCode } from "../domain/gate";
 import { staleBefore } from "../domain/inputs";
 import { RUN_ERROR_ACTIONS } from "../domain/messages";
 import type { RunErrorCode } from "../domain/messages";
-import type { GateState, IssueRef, Run } from "../domain/types";
+import type { Decision, GateState, IssueRef, ObjectRow, Run } from "../domain/types";
 import type { Deps, FailPatch } from "../ports";
 
 /** How an error is logged (ruling F18): its name, message and stack, never anything else it carries. */
@@ -20,16 +20,29 @@ export function errorFields(err: unknown): { errorName: string; errorMessage: st
   return { errorName: typeof err, errorMessage: message, errorStack: "" };
 }
 
+/** The work item's current run as the gate and the panel see it (readCurrentRun). */
+export interface CurrentRun { run: Run | null; rows: ObjectRow[]; decisions: Decision[] }
+
 /**
- * The gate of the work item as the store has it at the clock's time: its latest run seen through
- * effectiveRun (a run that never reported back counts as failed), that run's object rows and its
- * decisions. The rows and decisions are read only for a done run; the gate of any other run does not
- * depend on them. Plan 2, Task 7's gateForIssue.
+ * The work item's latest run seen through effectiveRun at `nowIso` (a run that never reported back
+ * counts as failed, ruling F2), with that run's object rows and decisions. They are read only for a
+ * done run and are empty otherwise: the gate of any other run does not depend on them, and the rows
+ * that a run failed meanwhile may still hold are never shown (ruling F23). The one reader of the
+ * current run for gateForIssue and the panel (plan 2, Task 7), so that both show the same gate.
+ */
+export async function readCurrentRun(deps: Deps, issueId: string, nowIso: string = deps.clock.now()): Promise<CurrentRun> {
+  const run = effectiveRun(await deps.store.latestRunForIssue(issueId), nowIso);
+  if (!run || run.status !== "done") return { run, rows: [], decisions: [] };
+  const [rows, decisions] = await Promise.all([deps.store.listObjectRows(run.id), deps.store.listDecisions(run.id)]);
+  return { run, rows, decisions };
+}
+
+/**
+ * The gate of the work item as the store has it at the clock's time: computeGate over readCurrentRun.
+ * Plan 2, Task 7's gateForIssue (decide.ts re-exports it).
  */
 export async function gateForIssue(deps: Deps, issueId: string): Promise<GateState> {
-  const run = effectiveRun(await deps.store.latestRunForIssue(issueId), deps.clock.now());
-  if (!run || run.status !== "done") return computeGate(run, [], []);
-  const [rows, decisions] = await Promise.all([deps.store.listObjectRows(run.id), deps.store.listDecisions(run.id)]);
+  const { run, rows, decisions } = await readCurrentRun(deps, issueId);
   return computeGate(run, rows, decisions);
 }
 

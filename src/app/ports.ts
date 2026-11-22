@@ -22,9 +22,13 @@ export interface FinishPatch {
 /** What failStaleRun writes over a stale run, which becomes `failed`. */
 export interface FailPatch { finishedAt: string; errorCode: string; errorEn: string; errorDe: string }
 
-/** One earlier acceptance of an object: a done run that holds it, the object's verdict there and its latest decision there. */
+/**
+ * One earlier acceptance of an object: a done run that holds it, the object's verdict there and its
+ * latest decision there. `isDemo` and `demoStep` are the run's, so that the history marks the demo
+ * (ruling F25; `demoStep` added in plan 2, Task 7).
+ */
 export interface HistoryEntry {
-  runId: string; issueId: string; issueKey: string; finishedAt: string; isDemo: boolean; verdict: ObjectVerdict;
+  runId: string; issueId: string; issueKey: string; finishedAt: string; isDemo: boolean; demoStep: Run["demoStep"]; verdict: ObjectVerdict;
   decision: DecisionKind | null; decidedBy: string | null; decidedAt: string | null;
 }
 
@@ -87,8 +91,9 @@ export interface Store {
   listDecisions(runId: string): Promise<Decision[]>;
   /**
    * At most `limit` done runs other than excludeRunId, of any issue, that hold an object of this type
-   * and name, newest finishedAt first (ties: the greater run id first); each with the object's verdict
-   * in that run and its latest decision there (greatest decidedAt, then id), or nulls.
+   * and name, newest finishedAt first (ties: the greater run id first); each with the run's demo flag
+   * and step, the object's verdict in that run and its latest decision there (greatest decidedAt, then
+   * id), or nulls.
    */
   objectHistory(objType: ObjType, objName: string, excludeRunId: string, limit: number): Promise<HistoryEntry[]>;
   /** The project's settings; a project without saved settings has independentApproval true and confluenceSpaceId null. */

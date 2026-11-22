@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { checkDecide, waveAckTarget } from "../../src/app/domain/decisions";
+import type { WaveAckTarget } from "../../src/app/domain/decisions";
 import { auditedSomething, computeGate, effectiveRun, latestDecisions, objectKey, staleRunCode, WAVE_ACK_KEY } from "../../src/app/domain/gate";
 import { buildWaveConfig, checkMayStart, checkStart, MAX_WAVE_NAME, MAX_ZIP_BYTES, PRODUCERS, STALE_RUN_MS, staleBefore } from "../../src/app/domain/inputs";
 import { RUN_ERROR_ACTIONS, validatorMessage } from "../../src/app/domain/messages";
@@ -11,7 +12,9 @@ import type { Language } from "../../src/engine";
 // (F4b) and the em dash of the blocked validator message is an escape (F19). Everything after the
 // brief's tests comes from the rulings F1, F2, F6, F7 and F29. Plan 2, Task 6 (ledger ruling P12) changed
 // one of them: a queued run older than STALE_RUN_MS is no longer left as it is (see "a run that never
-// reports back" below); it added the tests of checkMayStart, staleRunCode and staleBefore.
+// reports back" below); it added the tests of checkMayStart, staleRunCode and staleBefore. Plan 2, Task 7
+// bound the acknowledgement target to its run (the Task 4 review's carry): waveAckTarget takes the run
+// id first, and the target carries it.
 
 const run = (over: Partial<Run> = {}): Run => ({
   id: "r1", issueId: "10001", issueKey: "SAP-1", projectId: "10000", status: "done", isDemo: false, demoStep: null,
@@ -193,8 +196,9 @@ describe("gate rule 1: a run clears only if it audited something (ruling F1)", (
   test("the wave-level key", () => {
     expect(WAVE_ACK_KEY).toBe("UNKNOWN:");
     expect(objectKey("UNKNOWN", "")).toBe(WAVE_ACK_KEY);
-    expect(waveAckTarget([unknownRow("src/readme")])).toEqual({ objType: "UNKNOWN", objName: "", auditedSomething: false });
-    expect(waveAckTarget([row("ZCL_A", "pass")])).toEqual({ objType: "UNKNOWN", objName: "", auditedSomething: true });
+    expect(waveAckTarget("r1", [unknownRow("src/readme")])).toEqual({ runId: "r1", objType: "UNKNOWN", objName: "", auditedSomething: false });
+    expect(waveAckTarget("r1", [row("ZCL_A", "pass")])).toEqual({ runId: "r1", objType: "UNKNOWN", objName: "", auditedSomething: true });
+    expect(waveAckTarget("r1", [])).toEqual({ runId: "r1", objType: "UNKNOWN", objName: "", auditedSomething: false });
   });
 
   test("identical archives: the verdict stands without an acknowledgement, unless nothing was audited", () => {
@@ -204,16 +208,35 @@ describe("gate rule 1: a run clears only if it audited something (ruling F1)", (
   });
 
   test("the acknowledgement is decided under the rules of a review object, and only when nothing was audited", () => {
-    const nothing = waveAckTarget([unknownRow("src/readme")]);
+    const nothing = waveAckTarget("r1", [unknownRow("src/readme")]);
     expect(checkDecide(bob, run(), "r1", nothing, settings)).toEqual({ ok: true, selfApproval: false });
-    expect(checkDecide(bob, run(), "r1", waveAckTarget([]), settings)).toEqual({ ok: true, selfApproval: false });
+    expect(checkDecide(bob, run(), "r1", waveAckTarget("r1", []), settings)).toEqual({ ok: true, selfApproval: false });
     expect(checkDecide({ ...bob, canEdit: false }, run(), "r1", nothing, settings)).toEqual({ ok: false, reason: "not_permitted" });
     expect(checkDecide(bob, run(), "r2", nothing, settings)).toEqual({ ok: false, reason: "run_superseded" });
     expect(checkDecide(bob, run({ status: "failed" }), "r1", nothing, settings)).toEqual({ ok: false, reason: "run_not_done" });
-    expect(checkDecide(bob, run(), "r1", waveAckTarget([row("ZCL_A", "pass")]), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
+    expect(checkDecide(bob, run(), "r1", waveAckTarget("r1", [row("ZCL_A", "pass")]), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
     expect(checkDecide(alice, run(), "r1", nothing, settings)).toEqual({ ok: false, reason: "independent_approval_required" });
     expect(checkDecide(alice, run(), "r1", nothing, { ...settings, independentApproval: false })).toEqual({ ok: true, selfApproval: true });
     expect(checkDecide(alice, run({ isDemo: true, demoStep: 1 }), "r1", nothing, settings)).toEqual({ ok: true, selfApproval: true });
+  });
+
+  test("the acknowledgement is bound to its run: one built from another run's rows is refused (Task 4 review, plan 2 Task 7)", () => {
+    const ofR0 = { ...unknownRow("src/readme"), runId: "r0" };
+    // built for the other run, from that run's rows: the target names r0, so it is not r1's acknowledgement
+    const other = waveAckTarget("r0", [ofR0]);
+    expect(other).toMatchObject({ runId: "r0", auditedSomething: false });
+    expect(checkDecide(bob, run(), "r1", other, settings)).toEqual({ ok: false, reason: "not_a_review_object" });
+    expect(checkDecide(bob, run({ id: "r0" }), "r0", other, settings)).toEqual({ ok: true, selfApproval: false });
+    // built for this run from rows of another run, or of two runs: bound to no run (fail closed)
+    expect(waveAckTarget("r1", [ofR0])).toMatchObject({ runId: null });
+    expect(checkDecide(bob, run(), "r1", waveAckTarget("r1", [ofR0]), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
+    expect(checkDecide(bob, run(), "r1", waveAckTarget("r1", [unknownRow("src/a"), ofR0]), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
+  });
+
+  test("only waveAckTarget makes an acknowledgement target", () => {
+    // @ts-expect-error a literal lacks the brand that waveAckTarget gives, so the compiler refuses it (npm run typecheck)
+    const literal: WaveAckTarget = { runId: "r1", objType: "UNKNOWN", objName: "", auditedSomething: false };
+    expect(literal.objName).toBe("");
   });
 });
 

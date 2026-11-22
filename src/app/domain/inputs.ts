@@ -34,7 +34,8 @@ export function staleBefore(nowIso: string): string {
   return new Date(Date.parse(nowIso) - STALE_RUN_MS).toISOString();
 }
 
-const isZipName = (filename: string): boolean => filename.toLowerCase().endsWith(".zip");
+/** Whether an attachment's name says ZIP (any case), the test checkStart applies; the panel offers only these (plan 2, Task 7). */
+export const isZipName = (filename: string): boolean => filename.toLowerCase().endsWith(".zip");
 
 /**
  * Whether `actor` may start a run now, over the issue's latest run: the first two rules of every start,

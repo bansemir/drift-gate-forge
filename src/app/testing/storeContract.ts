@@ -150,7 +150,7 @@ function decision(c: Ctx, runId: string, objType: ObjType, objName: string, over
 /** The history entry of `run` (a done run) for an object with `verdict` whose latest decision is `d`. */
 function entry(run: Run, verdict: ObjectVerdict, d: Decision | null): HistoryEntry {
   return {
-    runId: run.id, issueId: run.issueId, issueKey: run.issueKey, finishedAt: run.finishedAt ?? "", isDemo: run.isDemo, verdict,
+    runId: run.id, issueId: run.issueId, issueKey: run.issueKey, finishedAt: run.finishedAt ?? "", isDemo: run.isDemo, demoStep: run.demoStep, verdict,
     decision: d?.decision ?? null, decidedBy: d?.accountId ?? null, decidedAt: d?.decidedAt ?? null,
   };
 }

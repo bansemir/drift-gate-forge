@@ -139,7 +139,7 @@ export class MemoryStore implements Store {
         .sort(byTimeThenId)
         .at(-1);
       entries.push({
-        runId: run.id, issueId: run.issueId, issueKey: run.issueKey, finishedAt: run.finishedAt ?? "", isDemo: run.isDemo,
+        runId: run.id, issueId: run.issueId, issueKey: run.issueKey, finishedAt: run.finishedAt ?? "", isDemo: run.isDemo, demoStep: run.demoStep,
         verdict: obj.verdict, decision: latest?.decision ?? null, decidedBy: latest?.accountId ?? null, decidedAt: latest?.decidedAt ?? null,
       });
     }
