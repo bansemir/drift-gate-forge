@@ -1,0 +1,2 @@
+REPORT zm_ns_element.
+WRITE 'x'.

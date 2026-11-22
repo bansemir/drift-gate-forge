@@ -1,0 +1,5 @@
+REPORT zd_deq.
+FORM calc.
+  lv = 1.
+  call function 'dequeue_ez' exporting vbeln = lv.
+ENDFORM.

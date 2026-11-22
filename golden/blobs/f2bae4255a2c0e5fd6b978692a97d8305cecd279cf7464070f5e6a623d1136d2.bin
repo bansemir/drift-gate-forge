@@ -1,0 +1,2 @@
+REPORT zm_text_after_child.
+WRITE 'x'.

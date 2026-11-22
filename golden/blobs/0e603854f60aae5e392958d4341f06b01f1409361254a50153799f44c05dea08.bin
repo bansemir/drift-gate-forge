@@ -1,0 +1,6 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<abapGit version="v1.0.0" serializer="LCL_OBJECT_PROG" serializer_version="v1.0.0">
+ <x:abap xmlns:x="http://www.sap.com/abapxml" version="1.0">
+  <x:values><NAME>Z</NAME><SUBC>1</SUBC></x:values>
+ </x:abap>
+</abapGit>

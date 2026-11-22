@@ -1,0 +1,6 @@
+FUNCTION z_str2.
+  lv_a = 1.
+  lv_b = lv_a + 2.
+  WRITE: / lv_a, lv_b.
+  CLEAR lv_a.
+ENDFUNCTION.

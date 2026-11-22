@@ -1,0 +1,2 @@
+REPORT zm_b2.
+WRITE 'x'.

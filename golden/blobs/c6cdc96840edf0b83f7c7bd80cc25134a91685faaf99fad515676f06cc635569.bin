@@ -1,0 +1,8 @@
+CLASS lcl_h IMPLEMENTATION.
+  METHOD helper.
+    SELECT * FROM vbak INTO TABLE lt_o.
+    LOOP AT lt_o INTO ls.
+    WRITE ls-vbeln.
+    ENDLOOP.
+  ENDMETHOD.
+ENDCLASS.

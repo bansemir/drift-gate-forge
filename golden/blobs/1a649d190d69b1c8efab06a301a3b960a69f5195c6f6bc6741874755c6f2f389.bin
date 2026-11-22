@@ -1,0 +1,5 @@
+REPORT zd_com.
+FORM calc.
+  lv = 1.
+  COMMIT WORK AND WAIT.
+ENDFORM.

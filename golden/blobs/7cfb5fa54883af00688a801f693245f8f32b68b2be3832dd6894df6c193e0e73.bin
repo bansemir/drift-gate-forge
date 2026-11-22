@@ -1,0 +1,5 @@
+REPORT zd_two.
+FORM a.
+  COMMIT WORK.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING mode_vbak = 'E' vbeln = lv.
+ENDFORM.

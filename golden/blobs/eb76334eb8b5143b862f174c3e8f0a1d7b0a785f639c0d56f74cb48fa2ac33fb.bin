@@ -1,0 +1,2 @@
+REPORT zm_functions_only.
+WRITE 'x'.

@@ -1,0 +1,4 @@
+REPORT zd_co2.
+FORM calc.
+  COMMIT WORK. "ENQUEUE_X
+ENDFORM.

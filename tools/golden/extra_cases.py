@@ -4,8 +4,8 @@ Run by `run.sh` with the reference's interpreter after the reference's own tests
 under the recorder plugin. It installs the same wrappers (`golden_recorder.install`), so its
 records land in the same files, de-duplicated against the test-run records, and are tagged
 `extra:text:<n>`, `extra:archive:<name>`, `extra:wave:<name>`, `extra:stage:<name>[:...]`,
-`extra:xml:<name>`, `extra:fugr:<name>`, `extra:align:<name>`, `extra:db:<name>` and
-`extra:rules:<name>`. At the end
+`extra:xml:<name>`, `extra:fugr:<name>`, `extra:align:<name>`, `extra:db:<name>`,
+`extra:rules:<name>` and `extra:structure:<name>`. At the end
 it completes `MANIFEST.json`.
 
 The archive hazards come in two lists. `hazard_archives` (recorded early) is built with
@@ -57,6 +57,29 @@ every object that is not unchanged exactly as `run_audit` does, and records only
 calls (`detector__auth_count`, `detector__lock_count`, `detector__txn_commit_in_select`,
 `detector__sup_new`). `RULE_OUTCOMES` names the findings the reference must produce for each case (rule,
 severity, line, branch, and the length of a cut quotation), and the run fails if it produces others.
+
+`structure_cases` (recorded after `rule_cases`, so that adding them only appended records) are small old/new
+archive pairs aimed at the branches and the detail texts of `hygiene_rules.py` and `signature_rules.py`,
+written by `_raw_zip` with stored members: every encoding deviation of an `.abap` and an `.xml` file (and the
+files that are exempt), the line-count threshold of the test-class include (a half, just below, just above, an
+odd count, empty, blank, every line break of `str.splitlines`, a trailing break, undecodable text), the three
+container kinds a rename is reported for, every source role and every security category of a deleted object
+(a statement text that merely contains a lock name, native SQL, a COMMIT in each spelling, a long and a
+multi-line statement), the suppressions of a new object (first sighting, order of the identifiers, files in
+name order), metadata that differs or only looks different (whitespace, attribute order, a namespace prefix,
+comments, CDATA, a tail, padding with characters that are and are not blanks to Python, a duplicated child, a
+missing `asx:values`, malformed or empty documents, two metadata files, a namespace URI at U+FFE0 and outside
+the BMP, 300 levels of nesting) and function-module signatures (each direction, each branch and text, optional
+versus default, duplicated names, lower-case and prototype-like names, missing names, malformed metadata).
+`structure_forged_cases` add aligned objects built by hand for what no pair of archives can produce (a renamed
+container with a side missing, a deleted or new object without its family, file keys that differ from the file
+names, two metadata or test-class files in an order other than their names, old and new files with different
+names). For each case the run builds the wave context and aligns every object that is not unchanged exactly as
+`run_audit` does, and records only the six detector calls (`detector__hyg_encoding`, `detector__hyg_family`,
+`detector__str_renamed`, `detector__side_deleted`, `detector__met_changed`, `detector__sig_fugr`).
+`STRUCTURE_OUTCOMES` names the findings the reference must produce for each case (rule, severity, file, branch,
+the facts the texts state), and the run fails if it produces others. The deepest nesting is 300 levels: the
+reference's `_canon` raises `RecursionError` from about 498, which would end the run.
 """
 from __future__ import annotations
 
@@ -2102,6 +2125,1199 @@ def record_rules(rec: golden_recorder.Recorder) -> None:
             raise SystemExit(f"extra_cases: rule case {name} gave {outcome}, expected {RULE_OUTCOMES[name]}")
 
 
+# --- structure_cases: encoding, test classes, restructuring, deleted/new objects, metadata, signatures -----
+
+_BOM_BYTES = b"\xef\xbb\xbf"
+
+
+def _meta_doc(inner: str, *, prefix: str = "asx", bom: bool = True, crlf: bool = False, head: str = "",
+              serializer: str = "LCL_OBJECT_PROG") -> bytes:
+    """An abapGit metadata document with `inner` between `<asx:values>` and `</asx:values>`."""
+    body = (f'<?xml version="1.0" encoding="utf-8"?>\n{head}'
+            f'<abapGit version="v1.0.0" serializer="{serializer}" serializer_version="v1.0.0">\n'
+            f' <{prefix}:abap xmlns:{prefix}="http://www.sap.com/abapxml" version="1.0">\n'
+            f'  <{prefix}:values>{inner}</{prefix}:values>\n </{prefix}:abap>\n</abapGit>\n')
+    if crlf:
+        body = body.replace("\n", "\r\n")
+    return (_BOM_BYTES if bom else b"") + body.encode("utf-8")
+
+
+def _prog_meta(name: str, doc: bytes, source: str = "WRITE 'x'.") -> dict[str, bytes]:
+    """A program whose only variable part is its metadata document."""
+    return {f"{name}.prog.abap": f"REPORT {name}.\n{source}\n".encode(), f"{name}.prog.xml": doc}
+
+
+def _fm_row(tag: str, row: Any) -> str:
+    """One parameter row: a string is a row spelled out, a tuple is (name, typ, optional, default)."""
+    if isinstance(row, str):
+        return row
+    name, typ, optional, default = row
+    parts = [f"<PARAMETER>{name}</PARAMETER>" if name is not None else ""]
+    if default is not None:
+        parts.append(f"<DEFAULT>{default}</DEFAULT>")
+    if optional:
+        parts.append(f"<OPTIONAL>{optional if isinstance(optional, str) else 'X'}</OPTIONAL>")
+    if typ:
+        parts.append(f"<TYP>{typ}</TYP>")
+    return f"<{tag}>{''.join(parts)}</{tag}>"
+
+
+def _fm_item(fm: str | None, imp: Any = (), cha: Any = (), exp: Any = (), tbl: Any = (), exc: Any = ()) -> str:
+    """One `<item>` of the FUNCTIONS element: parameter rows per direction and the exception names."""
+    blocks = "".join(f"<{tag}>{''.join(_fm_row(row_tag, r) for r in rows)}</{tag}>"
+                     for tag, row_tag, rows in (("IMPORT", "RSIMP", imp), ("CHANGING", "RSCHA", cha),
+                                                ("EXPORT", "RSEXP", exp), ("TABLES", "RSTBL", tbl)) if rows)
+    excs = "".join(f"<RSEXC><EXCEPTION>{e}</EXCEPTION></RSEXC>" for e in exc)
+    name = "" if fm is None else f"<FUNCNAME>{fm}</FUNCNAME>"
+    return f"<item>{name}<SHORT_TEXT>demo</SHORT_TEXT>{blocks}<EXCEPTION>{excs}</EXCEPTION></item>"
+
+
+def _fugr(group: str, *items: str, doc: bytes | None = None) -> dict[str, bytes]:
+    """A function group: its metadata (the given items in FUNCTIONS, or `doc`), TOP and main include."""
+    g = group.lower()
+    if doc is None:
+        doc = _meta_doc(f"<AREAT>Demo</AREAT><FUNCTIONS>{''.join(items)}</FUNCTIONS>", serializer="LCL_OBJECT_FUGR")
+    return {f"{g}.fugr.xml": doc,
+            f"{g}.fugr.l{g}top.abap": f"FUNCTION-POOL {group.upper()}.\n".encode(),
+            f"{g}.fugr.sapl{g}.abap": f"INCLUDE L{group.upper()}TOP.\n".encode()}
+
+
+def _lines(*lines: str) -> bytes:
+    return ("\n".join(lines) + "\n").encode()
+
+
+def structure_cases() -> list[tuple[str, bytes, bytes]]:
+    """(name, old archive, new archive) for the branches and texts of `hygiene_rules.py` and
+    `signature_rules.py`, see `STRUCTURE_OUTCOMES`."""
+    from tests.fixture_builder import clas_files, prog_files
+
+    st = _stored
+    nbsp, ls_char, feff = chr(0xA0), chr(0x2028), chr(0xFEFF)
+    cases: list[tuple[str, bytes, bytes]] = []
+
+    def add(name: str, old: bytes, new: bytes) -> None:
+        cases.append((name, old, new))
+
+    # --- DR-HYG-001: encoding deviations, per file, in key order ------------------------------------
+    src = "REPORT zr_enc.\nWRITE 'x'.\n"
+    base = prog_files("zr_enc", src)
+    xml_ok = base["zr_enc.prog.xml"]
+    xml_no_bom = xml_ok[3:]
+    xml_crlf = _BOM_BYTES + xml_ok[3:].replace(b"\n", b"\r\n")
+
+    def prog_enc(abap: bytes | None = None, xml: bytes | None = None) -> bytes:
+        return st({"zr_enc.prog.abap": src.encode() if abap is None else abap,
+                   "zr_enc.prog.xml": xml_ok if xml is None else xml})
+
+    clean = prog_enc()
+    for case, abap in (
+            ("bom", _BOM_BYTES + src.encode()),
+            ("crlf", src.replace("\n", "\r\n").encode()),
+            ("no_newline", src.rstrip("\n").encode()),
+            ("all_three", _BOM_BYTES + src.replace("\n", "\r\n").rstrip("\r\n").encode()),
+            ("crlf_no_newline", "REPORT zr_enc.\r\nWRITE 'x'.".encode()),
+            ("double_bom", _BOM_BYTES + _BOM_BYTES + src.encode()),
+            ("undecodable", b"REPORT zr_enc.\nWRITE '\xff'.\n"),
+            ("undecodable_bom", _BOM_BYTES + b"\xff"),
+            ("empty", b""),
+            ("clean_other_change", b"REPORT zr_enc.\nWRITE 'y'.\n")):
+        add(f"enc_abap_{case}", clean, prog_enc(abap))
+    add("enc_xml_no_bom", clean, prog_enc(xml=xml_no_bom))
+    add("enc_xml_crlf", clean, prog_enc(xml=xml_crlf))
+    add("enc_xml_no_bom_crlf", clean, prog_enc(xml=xml_no_bom.replace(b"\n", b"\r\n")))
+    add("enc_xml_empty", clean, prog_enc(xml=b""))
+    add("enc_xml_bom_only", clean, prog_enc(xml=_BOM_BYTES))
+    # the old side's deviations are not reported for a changed object, only the new side's
+    add("enc_old_side_ignored", prog_enc(abap=src.replace("\n", "\r\n").encode(), xml=xml_no_bom), clean)
+    # a deleted object is read on its old side, a new object on its new side
+    add("enc_deleted_object", prog_enc(abap=_BOM_BYTES + src.encode(), xml=xml_crlf), st({}))
+    add("enc_new_object", st({}), prog_enc(abap=src.rstrip("\n").encode(), xml=xml_no_bom))
+    # other files: the check is by file name, whatever the role; json and translation files are exempt
+    odd = {"zr_enc.prog.screen_0100.abap": b"PROCESS BEFORE OUTPUT.\r\n",
+           "zr_enc.prog.i18n.de.properties": _BOM_BYTES + b"a=b\r\n",
+           "zr_enc.prog.json": _BOM_BYTES + b"{}\r\n"}
+    add("enc_other_files", clean, st({"zr_enc.prog.abap": src.encode(), "zr_enc.prog.xml": xml_ok}, odd))
+    # the files of one object are reported in code-point order of their names, not in archive order
+    clas_old = clas_files("zcl_enc", "CLASS zcl_enc DEFINITION PUBLIC.\nENDCLASS.", "CLASS lcl DEFINITION.\nENDCLASS.",
+                          "CLASS ltc DEFINITION FOR TESTING.\nENDCLASS.")
+    clas_new = {name: (data.replace(b"\n", b"\r\n") if name.endswith(".abap") else data.replace(b"\n", b"\r\n"))
+                for name, data in clas_old.items()}
+    add("enc_file_order", st(clas_old), st(dict(reversed(list(clas_new.items())))))
+    # ... and in code points, not UTF-16 units, where the two orders differ
+    fg_old = {"zg.fugr.xml": _meta_doc("<FUNCTIONS/>", serializer="LCL_OBJECT_FUGR"),
+              f"zg.fugr.z_{_BMP_HIGH}.abap": b"FUNCTION z_a.\nENDFUNCTION.\n",
+              f"zg.fugr.z_{_ASTRAL}.abap": b"FUNCTION z_b.\nENDFUNCTION.\n"}
+    fg_new = {name: data.replace(b"\n", b"\r\n") for name, data in reversed(list(fg_old.items()))}
+    add("enc_name_order", st(fg_old), st(fg_new))
+
+    # --- DR-HYG-002: test classes vanished or shrunk -----------------------------------------------------
+    def tc_class(name: str, text: str | bytes | None) -> dict[str, bytes]:
+        files = clas_files(name, f"CLASS {name} DEFINITION PUBLIC.\nENDCLASS.")
+        if text is not None:
+            files[f"{name}.clas.testclasses.abap"] = text if isinstance(text, bytes) else text.encode()
+        return files
+
+    def n_lines(n: int, sep: str = "\n", trail: bool = True) -> str:
+        return sep.join(f"* test line {i}" for i in range(1, n + 1)) + (sep if trail and n else "")
+
+    # the threshold: new < old * 0.5, in lines
+    pairs = [("ten_half", 10, 5), ("ten_below", 10, 4), ("ten_above", 10, 6), ("five_below", 5, 2), ("five_above", 5, 3),
+             ("three_below", 3, 1), ("three_above", 3, 2), ("one_to_zero", 1, 0), ("two_to_one", 2, 1),
+             ("four_to_two", 4, 2), ("four_to_one", 4, 1), ("same", 6, 6), ("grown", 3, 9),
+             ("h100_49", 100, 49), ("h100_50", 100, 50), ("h99_49", 99, 49), ("h99_50", 99, 50)]
+    add("tc_threshold",
+        st(*[tc_class(f"zcl_{n}", n_lines(o)) for n, o, _ in pairs]),
+        st(*[tc_class(f"zcl_{n}", n_lines(m)) for n, _, m in pairs]))
+    # vanished / appeared / empty / blank lines
+    add("tc_vanished_appeared",
+        st(tc_class("zcl_gone", n_lines(4)), tc_class("zcl_born", None)),
+        st(tc_class("zcl_gone", None), tc_class("zcl_born", n_lines(4))))
+    add("tc_to_empty_file", st(tc_class("zcl_e", n_lines(4))), st(tc_class("zcl_e", "")))
+    add("tc_to_blank_lines", st(tc_class("zcl_b", n_lines(8))), st(tc_class("zcl_b", "\n\n\n")))
+    # the old file must have non-blank text: whitespace in Python's sense (str.strip), not JavaScript's
+    blanks = [("spaces", "  \n\t\n"), ("nbsp", nbsp), ("line_sep", ls_char), ("fs_gs", "\x1c\x1d"), ("empty", ""),
+              ("feff", _BOM_BYTES + feff.encode()), ("zero_width", chr(0x200B)), ("nel", chr(0x85))]
+    add("tc_old_blank",
+        st(*[tc_class(f"zcl_{n}", t) for n, t in blanks]),
+        st(*[tc_class(f"zcl_{n}", "") for n, _ in blanks]))
+    # line counting is str.splitlines: every kind of line break, a trailing break adds no line
+    kinds = ["\n", "\r\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", chr(0x85), ls_char, chr(0x2029)]
+    mixed = "".join(f"l{i}{k}" for i, k in enumerate(kinds)) + "last"
+    add("tc_line_breaks",
+        st(tc_class("zcl_mix", mixed), tc_class("zcl_mix2", mixed), tc_class("zcl_trail", "a\nb\n"),
+           tc_class("zcl_trail2", "a\nb\n\n"), tc_class("zcl_crlf", "a\r\nb\r\n"), tc_class("zcl_cr", "a\rb\r")),
+        st(tc_class("zcl_mix", n_lines(5)), tc_class("zcl_mix2", n_lines(6)), tc_class("zcl_trail", ""),
+           tc_class("zcl_trail2", "x"), tc_class("zcl_crlf", "x"), tc_class("zcl_cr", "")))
+    add("tc_undecodable",
+        st(tc_class("zcl_new_bad", n_lines(4)), tc_class("zcl_old_bad", b"\xff\xfe junk")),
+        st(tc_class("zcl_new_bad", b"\xff\xfe junk"), tc_class("zcl_old_bad", n_lines(4))))
+    add("tc_new_and_deleted_object", st(tc_class("zcl_del", n_lines(4))), st(tc_class("zcl_new", n_lines(4))))
+
+    # --- DR-STR-001: containers paired by similarity only -----------------------------------------------
+    body = ["lv_a = 1.", "lv_b = lv_a + 2.", "WRITE: / lv_a, lv_b.", "CLEAR lv_a."]
+    other = ["SELECT * FROM vbak INTO TABLE lt_o.", "LOOP AT lt_o INTO ls.", "WRITE ls-vbeln.", "ENDLOOP."]
+
+    def cls(name: str, **methods: list[str]) -> str:
+        parts = [f"CLASS {name} DEFINITION PUBLIC.\n  PUBLIC SECTION.\n"
+                 + "".join(f"    METHODS {m}.\n" for m in methods) + "ENDCLASS.", f"CLASS {name} IMPLEMENTATION."]
+        for m, stmts in methods.items():
+            parts += [f"  METHOD {m}."] + [f"    {s}" for s in stmts] + ["  ENDMETHOD."]
+        return "\n".join(parts + ["ENDCLASS."])
+
+    add("str_form_renamed", st(_report("zr_form", ("calc_total", body))), st(_report("zr_form", ("calc_sum", body))))
+    add("str_method_renamed",
+        st(clas_files("zcl_str", cls("zcl_str", compute=body))), st(clas_files("zcl_str", cls("zcl_str", evaluate=body))))
+    fugr_src_old = "FUNCTION z_str.\n" + "\n".join(f"  {s}" for s in body) + "\nENDFUNCTION.\n"
+    fugr_src_new = fugr_src_old.replace("FUNCTION z_str.", "FUNCTION z_str2.")
+    add("str_function_renamed",
+        st(_fugr("zgs", _fm_item("Z_STR")), {"zgs.fugr.z_str.abap": fugr_src_old.encode()}),
+        st(_fugr("zgs", _fm_item("Z_STR")), {"zgs.fugr.z_str.abap": fugr_src_new.encode()}))
+    # two renames in two files of one object: reported in container order, each with its own file
+    add("str_two_files",
+        st(clas_files("zcl_two", cls("zcl_two", first=body), "CLASS lcl_h IMPLEMENTATION.\n  METHOD helper.\n    "
+                      + "\n    ".join(other) + "\n  ENDMETHOD.\nENDCLASS.")),
+        st(clas_files("zcl_two", cls("zcl_two", premier=body), "CLASS lcl_h IMPLEMENTATION.\n  METHOD assist.\n    "
+                      + "\n    ".join(other) + "\n  ENDMETHOD.\nENDCLASS.")))
+    add("str_not_similar",
+        st(_report("zr_nsim", ("calc_total", body))), st(_report("zr_nsim", ("show_list", other))))
+    add("str_matched_only",
+        st(_report("zr_same", ("calc_total", body))), st(_report("zr_same", ("calc_total", body + ["WRITE 1."]))))
+
+    # --- DR-OBJ-001: deleted objects and their security inventory -----------------------------------------
+    def old_only(name: str, *forms: tuple[str, list[str]], **extra: bytes) -> tuple[bytes, bytes]:
+        return st(_report(name, *forms), extra), st({})
+
+    auth = "AUTHORITY-CHECK OBJECT 'Z_OBJ' ID 'ACTVT' FIELD '03'."
+    enq = "CALL FUNCTION 'ENQUEUE_EZ' EXPORTING mode_vbak = 'E' vbeln = lv."
+    deq = "call function 'dequeue_ez' exporting vbeln = lv."
+    del_cases: list[tuple[str, tuple[bytes, bytes]]] = [
+        ("del_none", old_only("zd_none", ("calc", body))),
+        ("del_auth", old_only("zd_auth", ("calc", ["lv = 1.", auth, "lv = 2."]))),
+        ("del_enqueue", old_only("zd_enq", ("calc", [enq]))),
+        ("del_dequeue_lower", old_only("zd_deq", ("calc", ["lv = 1.", deq]))),
+        ("del_commit", old_only("zd_com", ("calc", ["lv = 1.", "COMMIT WORK AND WAIT."]))),
+        ("del_commit_lower", old_only("zd_coml", ("calc", ["commit work."]))),
+        ("del_all_three", old_only("zd_all", ("a", ["lv = 1.", "COMMIT WORK."]), ("b", [deq, auth]))),
+        ("del_two_categories", old_only("zd_two", ("a", ["COMMIT WORK.", enq]))),
+        ("del_text_in_literal", old_only("zd_lit", ("calc", ["WRITE 'Enqueue_ is not a call'."]))),
+        ("del_text_in_comment", old_only("zd_cmt", ("calc", ['lv = 1. "dequeue_x was here', "lv = 2."]))),
+        ("del_auth_with_lock_text", old_only("zd_au2", ("calc", ["AUTHORITY-CHECK OBJECT 'ENQUEUE_X' ID 'ACTVT' FIELD '03'."]))),
+        ("del_commit_with_lock_text", old_only("zd_co2", ("calc", ['COMMIT WORK. "ENQUEUE_X']))),
+        ("del_native_sql", old_only("zd_sql", ("calc", ["EXEC SQL.\n    SELECT 1 FROM dual WHERE n = 'ENQUEUE_X'\n  ENDEXEC.",
+                                                         "EXEC SQL.\n    COMMIT\n  ENDEXEC."]))),
+        ("del_first_match_cited", old_only("zd_first", ("a", ["lv = 1.", "lv = 2.", auth, "COMMIT WORK."]),
+                                           ("b", ["AUTHORITY-CHECK OBJECT 'Z_B' ID 'ACTVT' FIELD '01'."]))),
+        ("del_long_statement", old_only("zd_long", ("calc", [
+            "AUTHORITY-CHECK OBJECT 'Z_OBJ' ID 'ACTVT' FIELD '03' ID 'WERKS' FIELD 'aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd "
+            "eeeeeeeeee ffffffffff gggggggggg hhhhhhhhhh iiiiiiiiii jjjjjjjjjj'."]))),
+        ("del_multiline_statement", old_only("zd_ml", ("calc", ["CALL FUNCTION 'ENQUEUE_EZ'\n      EXPORTING\n        "
+                                                                 "mode_vbak = 'E'\n        vbeln = lv."]))),
+        ("del_other_roles", old_only("zd_roles", ("calc", body),
+                                     **{"zd_roles.prog.screen_0100.abap": _lines(auth, "COMMIT WORK."),
+                                        "zd_roles.prog.i18n.de.properties": b"a=ENQUEUE_X\n"})),
+    ]
+    for name, (o, n) in del_cases:
+        add(name, o, n)
+    # source files that are empty or not UTF-8 are skipped, not read as source
+    xml_zd = prog_files("zd_bad1", "")["zd_bad1.prog.xml"]
+    add("del_empty_and_undecodable",
+        st({"zd_bad1.prog.abap": b"\xff\n", "zd_bad1.prog.xml": xml_zd},
+           {"zd_bad2.prog.abap": b"", "zd_bad2.prog.xml": xml_zd.replace(b"ZD_BAD1", b"ZD_BAD2")}), st({}))
+    # all source roles of a class, in file order: macros, locals, test classes, main
+    add("del_class_roles",
+        st(clas_files("zcl_del", "CLASS zcl_del DEFINITION PUBLIC.\nENDCLASS.\nCLASS zcl_del IMPLEMENTATION.\n  METHOD run.\n"
+                      "    lv = 1.\n  ENDMETHOD.\nENDCLASS.", "CLASS lcl IMPLEMENTATION.\n  METHOD x.\n    COMMIT WORK.\n  ENDMETHOD.\nENDCLASS.",
+                      "CLASS ltc IMPLEMENTATION.\n  METHOD t.\n    " + auth + "\n  ENDMETHOD.\nENDCLASS."),
+           {"zcl_del.clas.locals_def.abap": _lines(enq), "zcl_del.clas.macros.abap": _lines(deq)}),
+        st({}))
+    # COMMIT in any spelling is the keyword; the statement text decides nothing for it
+    add("del_commit_variants",
+        st(_report("zd_cv1", ("calc", ["COMMIT ENTITIES."])), _report("zd_cv2", ("calc", ["COMMIT   WORK."])),
+           _report("zd_cv3", ("calc", ["COMMIT\n    WORK AND WAIT."])), _report("zd_cv4", ("calc", ["COMMIT."]))), st({}))
+    # metadata files are not source: statement-like text in them is not read
+    xml_text = _meta_doc("<DESCRIPT>CALL FUNCTION 'ENQUEUE_X' ##NEEDED</DESCRIPT>")
+    add("del_xml_not_scanned",
+        st({"zd_xml.prog.abap": b"REPORT zd_xml.\n", "zd_xml.prog.xml": xml_text}), st({}))
+    add("newsup_xml_not_scanned",
+        st({}), st({"zn_xml.prog.abap": b"REPORT zn_xml.\n", "zn_xml.prog.xml": xml_text.replace(b"ENQUEUE_X", b"X")}))
+    # every source role alone: removing one from the scanned roles silences exactly one of these objects
+    cl = lambda n, **extra: {**clas_files(n, f"CLASS {n} DEFINITION PUBLIC.\nENDCLASS."), **extra}  # noqa: E731
+    add("del_each_role",
+        st(cl("zcl_r1", **{"zcl_r1.clas.macros.abap": _lines("COMMIT WORK.")}),
+           cl("zcl_r2", **{"zcl_r2.clas.locals_def.abap": _lines(auth)}),
+           cl("zcl_r3", **{"zcl_r3.clas.locals_imp.abap": _lines(enq)}),
+           cl("zcl_r4", **{"zcl_r4.clas.testclasses.abap": _lines("COMMIT WORK.")}),
+           {"zcl_r5.clas.abap": _lines("CLASS zcl_r5 DEFINITION PUBLIC.", "ENDCLASS.", auth),
+            "zcl_r5.clas.xml": clas_files("zcl_r5", "")["zcl_r5.clas.xml"]},
+           _fugr("zgr6"), {"zgr6.fugr.z_r6.abap": _lines("FUNCTION z_r6.", "  COMMIT WORK.", "ENDFUNCTION.")},
+           _fugr("zgr7"), {"zgr7.fugr.lzgr7u01.abap": _lines(auth)}), st({}))
+    add("del_function_group",
+        st(_fugr("zgd", _fm_item("Z_DEL")), {"zgd.fugr.z_del.abap": _lines("FUNCTION z_del.", "  " + auth, "ENDFUNCTION."),
+                                             "zgd.fugr.lzgdu01.abap": _lines("COMMIT WORK.")}), st({}))
+
+    # --- DR-SUP-001 (new object): suppressions introduced by a new object -------------------------------
+    def new_only(name: str, *forms: tuple[str, list[str]], **extra: bytes) -> tuple[bytes, bytes]:
+        return st({}), st(_report(name, *forms), extra)
+
+    new_cases: list[tuple[str, tuple[bytes, bytes]]] = [
+        ("newsup_none", new_only("zn_none", ("calc", body))),
+        ("newsup_pragma_and_pseudo", new_only("zn_both", ("calc", ["DATA lv_a TYPE i ##NEEDED.",
+                                                                    'SELECT * FROM vbak INTO TABLE lt_o. "#EC CI_NOORDER']))),
+        ("newsup_first_seen", new_only("zn_first", ("a", ["lv = 1. \"#EC CI_SUBRC", "lv = 2. \"#EC CI_SUBRC"]),
+                                       ("b", ['lv = 3. "#EC CI_SUBRC']))),
+        ("newsup_ids_sorted", new_only("zn_sort", ("a", ['lv = 1. "#EC NEEDED CI_SUBRC *', "DATA x TYPE i ##NO_TEXT ##ALPHA."]),
+                                       ("b", ["DATA y TYPE i ##alpha.", 'lv = 4. "#EC ci_x', 'lv = 5. "#EC *']))),
+        ("newsup_id_code_points", new_only("zn_cp", ("a", [f"DATA lv TYPE i ##X{_ASTRAL} ##X{_BMP_HIGH} ##X{_ASTRAL}A."]))),
+        ("newsup_chain", new_only("zn_chain", ("a", ["DATA: a TYPE i ##NEEDED, b TYPE i ##NO_TEXT."]))),
+        ("newsup_native_sql", new_only("zn_sql", ("a", ["EXEC SQL.\n    SELECT 1 FROM dual \"#EC CI_X\n  ENDEXEC.",
+                                                         "lv = 1."]))),
+        ("newsup_in_literal_and_comment", new_only("zn_lit", ("a", ["WRITE '##NEEDED #EC X'.", 'lv = 1. " ##NOT_AN_ID']))),
+        ("newsup_other_roles", new_only("zn_roles", ("a", body), **{"zn_roles.prog.screen_0100.abap": _lines("lv = 1. \"#EC X")})),
+    ]
+    for name, (o, n) in new_cases:
+        add(name, o, n)
+    ns_files = (clas_files("zcl_ns", "CLASS zcl_ns DEFINITION PUBLIC.\nENDCLASS.\nCLASS zcl_ns IMPLEMENTATION.\n  METHOD m.\n"
+                      "    lv = 1. \"#EC CI_SUBRC\n  ENDMETHOD.\nENDCLASS.",
+                      "CLASS lcl IMPLEMENTATION.\n  METHOD x.\n    lv = 2. \"#EC CI_SUBRC\n    DATA a TYPE i ##NEEDED.\n  ENDMETHOD.\nENDCLASS.",
+                      "CLASS ltc IMPLEMENTATION.\n  METHOD t.\n    DATA b TYPE i ##NEEDED.\n  ENDMETHOD.\nENDCLASS."))
+    add("newsup_class_files", st({}), st(dict(reversed(list(ns_files.items())))))
+
+    # --- DR-MET-001: metadata XML, children of asx:values -----------------------------------------------
+    def met(name: str, old_inner: str, new_inner: str, **kw: Any) -> tuple[dict[str, bytes], dict[str, bytes]]:
+        old_kw = {k[4:]: v for k, v in kw.items() if k.startswith("old_")}
+        new_kw = {k[4:]: v for k, v in kw.items() if k.startswith("new_")}
+        common = {k: v for k, v in kw.items() if not k.startswith(("old_", "new_"))}
+        return (_prog_meta(name, _meta_doc(old_inner, **{**common, **old_kw})),
+                _prog_meta(name, _meta_doc(new_inner, **{**common, **new_kw})))
+
+    a_old = "<NAME>Z</NAME><SUBC>1</SUBC>"
+    met_equal = [
+        ("zm_ws", a_old, "\n   <NAME>  Z\n</NAME>\n   <SUBC> 1 </SUBC>\n  "),
+        ("zm_attr_order", '<N a="1" b="2" c="3"/>', '<N c="3" b="2" a="1"/>'),
+        ("zm_prefix", a_old, a_old),
+        ("zm_comment", a_old, "<NAME>Z<!-- c --></NAME><!-- d --><SUBC>1</SUBC>"),
+        ("zm_cdata", a_old, "<NAME><![CDATA[Z]]></NAME><SUBC>1</SUBC>"),
+        ("zm_tail", "<P><C/>one</P><Q/>tail", "<P><C/>two</P><Q/>"),
+        ("zm_top_order", a_old, "<SUBC>1</SUBC><NAME>Z</NAME>"),
+        ("zm_nbsp_padding", "<NAME>Z</NAME>", f"<NAME>{nbsp}Z{nbsp}</NAME>"),
+        ("zm_fs_padding", "<NAME>Z</NAME>", "<NAME>\x1cZ\x1d</NAME>"),
+        ("zm_dup_last_wins", "<A>2</A>", "<A>1</A><A>2</A>"),
+        ("zm_functions_only", "<NAME>Z</NAME><FUNCTIONS><item>a</item></FUNCTIONS>", "<NAME>Z</NAME><FUNCTIONS><item>b</item></FUNCTIONS>"),
+        ("zm_empty_values", "", ""),
+        ("zm_text_after_child", "<P>a<C/>b</P>", "<P>a<C/>c</P>"),
+        ("zm_ns_element", '<p:X xmlns:p="urn:u">1</p:X>', '<q:X xmlns:q="urn:u">1</q:X>'),
+    ]
+    met_differ = [
+        ("zm_text", a_old, "<NAME>Y</NAME><SUBC>1</SUBC>"),
+        ("zm_text_feff", "<NAME>Z</NAME>", f"<NAME>{feff}Z</NAME>"),
+        ("zm_text_zero_width", "<NAME>Z</NAME>", f"<NAME>{chr(0x200B)}Z</NAME>"),
+        ("zm_attr_value", '<N a="1"/>', '<N a="2"/>'),
+        ("zm_attr_value_space", '<N a="1"/>', '<N a="1 "/>'),
+        ("zm_attr_added", '<N a="1"/>', '<N a="1" b="2"/>'),
+        ("zm_attr_removed", '<N a="1" b="2"/>', '<N a="1"/>'),
+        ("zm_nested_order", "<P><A/><B/></P>", "<P><B/><A/></P>"),
+        ("zm_nested_child_added", "<P><A/></P>", "<P><A/><A/></P>"),
+        ("zm_nested_child_removed", "<P><A/><B/></P>", "<P><A/></P>"),
+        ("zm_child_added", a_old, a_old + "<EXTRA>1</EXTRA>"),
+        ("zm_child_removed", a_old + "<EXTRA>1</EXTRA>", a_old),
+        ("zm_mixed_sorted", "<D>1</D><A>1</A><B>1</B><C>1</C><E>1</E>", "<D>2</D><A>1</A><C>1</C><F>1</F><B>1</B>"),
+        ("zm_dup_first_lost", "<A>1</A>", "<A>1</A><A>2</A>"),
+        ("zm_text_only_before_child", "<P>a<C/></P>", "<P>b<C/></P>"),
+        ("zm_text_empty_vs_missing", "<N/>", "<N></N>"),
+        ("zm_functions_ns", '<f:FUNCTIONS xmlns:f="urn:f">1</f:FUNCTIONS>', '<f:FUNCTIONS xmlns:f="urn:f">2</f:FUNCTIONS>'),
+        ("zm_ns_uri", '<p:X xmlns:p="urn:u">1</p:X>', '<p:X xmlns:p="urn:v">1</p:X>'),
+        ("zm_proto_names", "<constructor>1</constructor><__proto__>1</__proto__>", "<constructor>2</constructor><__proto__>1</__proto__>"),
+        ("zm_case", "<Name>Z</Name>", "<NAME>Z</NAME>"),
+    ]
+    old_files, new_files = [], []
+    for name, o, n in met_equal + met_differ:
+        kw: dict[str, Any] = {"new_prefix": "x"} if name in ("zm_prefix",) else {}
+        pair = met(name, o, n, **kw)
+        old_files.append(pair[0])
+        new_files.append(pair[1])
+    # split into three archives so that a case stays readable
+    chunk = 12
+    all_names = [n for n, _, _ in met_equal + met_differ]
+    for i in range(0, len(old_files), chunk):
+        add(f"met_set_{i // chunk + 1}", st(*old_files[i:i + chunk]), st(*new_files[i:i + chunk]))
+    assert len(all_names) == len(old_files)
+    # a metadata file on one side only: nothing to compare
+    add("met_one_side_missing",
+        st(_prog_meta("zm_os1", _meta_doc(a_old)), {"zm_os2.prog.abap": b"REPORT zm_os2.\n"}),
+        st({"zm_os1.prog.abap": b"REPORT zm_os1.\n"}, _prog_meta("zm_os2", _meta_doc(a_old + "<X/>"))))
+    # tags written {uri}name sort by code point: U+FFE0 before a character outside the BMP
+    uri = lambda ch, t: f'<p:X xmlns:p="urn:{ch}">{t}</p:X>'  # noqa: E731
+    add("met_uri_code_points",
+        st(_prog_meta("zm_uri", _meta_doc(uri(_ASTRAL, "1") + uri(_BMP_HIGH, "1") + uri("a", "1")))),
+        st(_prog_meta("zm_uri", _meta_doc(uri(_ASTRAL, "2") + uri(_BMP_HIGH, "2") + uri("a", "2")))))
+    # no asx:values at all, and the first <asx:values> in document order
+    no_values = _BOM_BYTES + b'<?xml version="1.0" encoding="utf-8"?>\n<abapGit><NAME>Z</NAME></abapGit>\n'
+    nested_values = (_BOM_BYTES + b'<?xml version="1.0" encoding="utf-8"?>\n<abapGit xmlns:asx="http://www.sap.com/abapxml">'
+                     b"<X><asx:values><INNER>1</INNER></asx:values></X><asx:abap><asx:values><OUTER>1</OUTER></asx:values>"
+                     b"</asx:abap></abapGit>\n")
+    nested_values2 = nested_values.replace(b"<INNER>1<", b"<INNER>2<")
+    other_values = _meta_doc("<NAME>Z</NAME>")
+    add("met_values_missing",
+        st(_prog_meta("zm_nv1", no_values), _prog_meta("zm_nv2", no_values), _prog_meta("zm_nv3", other_values),
+           _prog_meta("zm_nv4", no_values.replace(b"Z<", b"Y<"))),
+        st(_prog_meta("zm_nv1", no_values.replace(b"Z<", b"Q<")), _prog_meta("zm_nv2", other_values),
+           _prog_meta("zm_nv3", no_values), _prog_meta("zm_nv4", no_values)))
+    add("met_values_first_in_document", st(_prog_meta("zm_fv", nested_values)), st(_prog_meta("zm_fv", nested_values2)))
+    # deep nesting: below the depth where the reference's recursive _canon fails (see the build record)
+    deep = "<DEEP>" + "<A>" * 300 + "x" + "</A>" * 300 + "</DEEP>"
+    deep_other = deep.replace(">x<", ">y<")
+    deep_ws = deep.replace(">x<", "> x \n<")
+    deep_wide = "<DEEP>" + "<A>" * 300 + "x" + "</A>" * 300 + "</DEEP><SIDE>1</SIDE>"
+    add("met_deep",
+        st(*[_prog_meta(n, _meta_doc(deep)) for n in ("zm_d1", "zm_d2", "zm_d3", "zm_d4")]),
+        st(_prog_meta("zm_d1", _meta_doc(deep + " ")),
+           _prog_meta("zm_d2", _meta_doc(deep_other)), _prog_meta("zm_d3", _meta_doc(deep_ws)),
+           _prog_meta("zm_d4", _meta_doc(deep_wide))))
+    # malformed or empty documents: nothing is reported
+    bad = _meta_doc("<NAME>Z</NAME>").replace(b"</asx:values>", b"")
+    add("met_malformed",
+        st(*[_prog_meta(n, _meta_doc(a_old)) for n in ("zm_b1", "zm_b2", "zm_b3", "zm_b4", "zm_b5")]),
+        st(_prog_meta("zm_b1", bad), _prog_meta("zm_b2", _meta_doc(a_old + "<X>1</X>").replace(b"<X>", b"<X><")),
+           _prog_meta("zm_b3", b""), _prog_meta("zm_b4", _BOM_BYTES), _prog_meta("zm_b5", _meta_doc("<NAME>Q</NAME>"))))
+    add("met_malformed_old",
+        st(_prog_meta("zm_bo1", bad), _prog_meta("zm_bo2", b""), _prog_meta("zm_bo3", bad)),
+        st(_prog_meta("zm_bo1", _meta_doc(a_old)), _prog_meta("zm_bo2", _meta_doc(a_old)), _prog_meta("zm_bo3", bad + b" ")))
+    # the entity references of a document type are not read (and a DOCTYPE is a parse error in the port)
+    # two metadata files: the first by file name is read, and its name is the one reported
+    add("met_two_files",
+        st({"zm_two.prog.abap": b"REPORT zm_two.\n", "zm_two.prog.xml": _meta_doc("<NAME>Z</NAME>"),
+            "zm_two.prog.aaa.xml": _meta_doc("<NAME>A</NAME>")}),
+        st({"zm_two.prog.abap": b"REPORT zm_two.\n", "zm_two.prog.xml": _meta_doc("<NAME>Q</NAME>"),
+            "zm_two.prog.aaa.xml": _meta_doc("<NAME>B</NAME>")}))
+    add("met_two_files_first_equal",
+        st({"zm_two2.prog.abap": b"REPORT zm_two2.\n", "zm_two2.prog.xml": _meta_doc("<NAME>Z</NAME>"),
+            "zm_two2.prog.aaa.xml": _meta_doc("<NAME>A</NAME>")}),
+        st({"zm_two2.prog.abap": b"REPORT zm_two2.\n", "zm_two2.prog.xml": _meta_doc("<NAME>Q</NAME>"),
+            "zm_two2.prog.aaa.xml": _meta_doc("<NAME>A</NAME>", prefix="y")}))
+    # class and interface metadata, new and deleted objects
+    add("met_class",
+        st(clas_files("zcl_met", "CLASS zcl_met DEFINITION PUBLIC.\nENDCLASS.", description="Old")),
+        st(clas_files("zcl_met", "CLASS zcl_met DEFINITION PUBLIC.\nENDCLASS.", description="New")))
+    add("met_new_and_deleted", st(_prog_meta("zm_gone", _meta_doc(a_old))), st(_prog_meta("zm_born", _meta_doc(a_old))))
+
+    # --- DR-SIG-001: function module signatures --------------------------------------------------------
+    def fg(group: str, *items: str) -> dict[str, bytes]:
+        return _fugr(group, *items)
+
+    p = lambda n, t="", o=False, d=None: (n, t, o, d)  # noqa: E731 -- one parameter row
+    sig: list[tuple[str, tuple[dict[str, bytes], dict[str, bytes]]]] = [
+        ("sig_fm_removed", (fg("zgs1", _fm_item("Z_A"), _fm_item("Z_B")), fg("zgs1", _fm_item("Z_B")))),
+        ("sig_fm_added_and_same", (fg("zgs2", _fm_item("Z_A")), fg("zgs2", _fm_item("Z_A"), _fm_item("Z_NEW", imp=[p("IV_X")])))),
+        ("sig_param_removed_each_direction", (
+            fg("zgs3", _fm_item("Z_A", imp=[p("IV_A"), p("IV_K")], cha=[p("CV_A"), p("CV_K")], exp=[p("EV_A"), p("EV_K")],
+                                tbl=[p("T_A"), p("T_K")])),
+            fg("zgs3", _fm_item("Z_A", imp=[p("IV_K")], cha=[p("CV_K")], exp=[p("EV_K")], tbl=[p("T_K")])))),
+        ("sig_optional_to_mandatory", (
+            fg("zgs4", _fm_item("Z_A", imp=[p("A", "", True), p("B", "", True, "0"), p("C", "", True), p("D", "", False),
+                                            p("E", "", True), p("F", "", False, "1"), p("G", "", "x")],
+                                cha=[p("CA", "", True)], exp=[p("EA", "", True)], tbl=[p("TA", "", True)])),
+            fg("zgs4", _fm_item("Z_A", imp=[p("A", "", False), p("B", "", False, "0"), p("C", "", True), p("D", "", True),
+                                            p("E", "", False, ""), p("F", "", True), p("G", "", False)],
+                                cha=[p("CA", "", False)], exp=[p("EA", "", False)], tbl=[p("TA", "", False)])))),
+        ("sig_default_blank_is_truthy", (
+            fg("zgs5", _fm_item("Z_A", imp=[p("A", "", True)])),
+            fg("zgs5", _fm_item("Z_A", imp=[p("A", "", False, " ")])))),
+        ("sig_type_changed", (
+            fg("zgs6", _fm_item("Z_A", imp=[p("A", "I"), p("B", ""), p("C", "STRING"), p("D", "I")],
+                                cha=[p("CA", "I")], exp=[p("EA", "I")], tbl=[p("TA", "I")])),
+            fg("zgs6", _fm_item("Z_A", imp=[p("A", "STRING"), p("B", "I"), p("C", ""), p("D", "i")],
+                                cha=[p("CA", "STRING")], exp=[p("EA", "STRING")], tbl=[p("TA", "STRING")])))),
+        ("sig_new_params", (
+            fg("zgs7", _fm_item("Z_A", imp=[p("A")])),
+            fg("zgs7", _fm_item("Z_A", imp=[p("A"), p("N_OPT", "", True), p("N_DFT", "", False, "SY-DATUM"),
+                                            p("N_BOTH", "", True, "1"), p("N_MAND")],
+                                cha=[p("NC_OPT", "", True), p("NC_MAND")], exp=[p("NE_MAND"), p("NE_DFT", "", False, "''")],
+                                tbl=[p("NT_MAND"), p("NT_OPT", "", True)])))),
+        ("sig_exceptions", (
+            fg("zgs8", _fm_item("Z_A", exc=["NOT_FOUND", "ex_b", "EX_C", "EX_C"]), _fm_item("Z_B", exc=["E_X"]),
+               _fm_item("Z_C", exc=["DUP", "DUP", "KEEP"])),
+            fg("zgs8", _fm_item("Z_A", exc=["EX_C", "NEW_ONE"]), _fm_item("Z_B", exc=["E_X", "E_Y"]),
+               _fm_item("Z_C", exc=["KEEP"])))),
+        ("sig_finding_order", (
+            fg("zgs9", _fm_item("Z_B", imp=[p("I1"), p("I2", "", True)], cha=[p("C1")], exc=["X1"]),
+               _fm_item("Z_A", imp=[p("I1")], exp=[p("E1"), p("E2")], tbl=[p("T1")], exc=["Y1", "Y2"])),
+            fg("zgs9", _fm_item("Z_A", imp=[p("I0", "T"), p("I1", "T")], exp=[p("E2", "A")], tbl=[p("T0")]),
+               _fm_item("Z_B", imp=[p("I2"), p("I1", "X"), p("I3", "", True)], cha=[p("C0"), p("C1", "Q")])))),
+        ("sig_duplicate_param_names", (
+            fg("zgs10", _fm_item("Z_A", imp=[p("A", "I"), p("B"), p("A", "STRING")]),
+               _fm_item("Z_B", imp=[p("A"), p("A", "", True)])),
+            fg("zgs10", _fm_item("Z_A", imp=[p("B"), p("A", "STRING")]),
+               _fm_item("Z_B", imp=[p("A", "", True), p("A")])))),
+        ("sig_duplicate_function_names", (
+            fg("zgs11", _fm_item("Z_A", imp=[p("A")]), _fm_item("Z_B"), _fm_item("Z_A", imp=[p("B")])),
+            fg("zgs11", _fm_item("Z_A", imp=[p("B")]), _fm_item("Z_B", imp=[p("N")])))),
+        ("sig_lower_case_names", (
+            fg("zgs12", _fm_item("z_low", imp=[p("iv_a"), p("IV_B")], exc=["ex_a"])),
+            fg("zgs12", _fm_item("Z_LOW", imp=[p("IV_A"), p("iv_c")], exc=["EX_A"])))),
+        ("sig_prototype_names", (
+            fg("zgs13", _fm_item("constructor", imp=[p("__proto__"), p("constructor")], exc=["__proto__", "constructor"]),
+               _fm_item("__proto__")),
+            fg("zgs13", _fm_item("CONSTRUCTOR", imp=[p("CONSTRUCTOR")], exc=["constructor"])))),
+        ("sig_missing_names", (
+            fg("zgs14", _fm_item(None, imp=[p("A")]), _fm_item("", imp=[p("A")]),
+               _fm_item("Z_A", imp=[p(None), p("", "I"), p("B")], exc=["", "X"])),
+            fg("zgs14", _fm_item("Z_A", imp=[p("B"), p("", "J")], exc=["X"])))),
+        ("sig_direction_moved", (
+            fg("zgs15", _fm_item("Z_A", imp=[p("A", "I")])), fg("zgs15", _fm_item("Z_A", cha=[p("A", "I")])))),
+        ("sig_optional_flag_spelling", (
+            fg("zgs16", _fm_item("Z_A", imp=[p("A", "", "x"), p("B", "", "X")])),
+            fg("zgs16", _fm_item("Z_A", imp=[p("A", "", False), p("B", "", "x")])))),
+        ("sig_unchanged_signature", (
+            {**fg("zgs17", _fm_item("Z_A", imp=[p("A", "I", True, "1")])), "zgs17.fugr.z_a.abap": b"FUNCTION z_a.\nENDFUNCTION.\n"},
+            {**fg("zgs17", _fm_item("Z_A", imp=[p("A", "I", True, "1")])), "zgs17.fugr.z_a.abap": b"FUNCTION z_a.\n  lv = 1.\nENDFUNCTION.\n"})),
+    ]
+    for name, (o, n) in sig:
+        add(name, st(o), st(n))
+    # not a function group, malformed or empty metadata, a missing side
+    funcs_old = "<FUNCTIONS>" + _fm_item("Z_A", imp=[p("A")]) + "</FUNCTIONS>"
+    funcs_new = "<FUNCTIONS>" + _fm_item("Z_A") + "</FUNCTIONS>"
+    add("sig_not_a_function_group",
+        st(_prog_meta("zsp", _meta_doc(funcs_old))), st(_prog_meta("zsp", _meta_doc(funcs_new))))
+    ok_doc = _meta_doc(funcs_old, serializer="LCL_OBJECT_FUGR")
+    ok_doc2 = _meta_doc(funcs_new, serializer="LCL_OBJECT_FUGR")
+    broken = ok_doc2.replace(b"</asx:values>", b"")
+    add("sig_malformed",
+        st(_fugr("zgm1", doc=ok_doc), _fugr("zgm2", doc=ok_doc), _fugr("zgm3", doc=ok_doc), _fugr("zgm4", doc=ok_doc),
+           _fugr("zgm5", doc=broken), _fugr("zgm6", doc=ok_doc)),
+        st(_fugr("zgm1", doc=broken), _fugr("zgm2", doc=b""), _fugr("zgm3", doc=_BOM_BYTES), _fugr("zgm4", doc=ok_doc2),
+           _fugr("zgm5", doc=broken + b" "), _fugr("zgm6", doc=_meta_doc("<AREAT>x</AREAT>", serializer="LCL_OBJECT_FUGR"))))
+    add("sig_new_and_deleted_group", st(_fugr("zgdel", _fm_item("Z_A"))), st(_fugr("zgnew", _fm_item("Z_A"))))
+    # a group whose metadata file has no FUNCTIONS element on either side, and one function module among others
+    add("sig_no_functions",
+        st(_fugr("zgn", doc=_meta_doc("<AREAT>a</AREAT>", serializer="LCL_OBJECT_FUGR"))),
+        st(_fugr("zgn", doc=_meta_doc("<AREAT>b</AREAT>", serializer="LCL_OBJECT_FUGR"))))
+    return cases
+
+
+def structure_forged_cases() -> list[tuple[str, Any]]:
+    """(name, aligned object) for what no alignment of two archives can produce: a renamed container with
+    a side missing, a deleted or new object without its family, and families whose file keys differ from
+    the file names or whose files are in another order than their names."""
+    from app.engines.align import AlignedContainer, AlignedObject
+    from app.models.enums import ContainerMatchKind, FileRole, ObjectChange, ObjType
+    from app.models.lexcore import Container
+    from app.parsers.zip_reader import FileBlob, ObjectFamily
+
+    def blob(name: str, role: FileRole, data: bytes, **flags: bool) -> FileBlob:
+        had_bom = data.startswith(_BOM_BYTES)
+        text = (data[3:] if had_bom else data).decode("utf-8")
+        return FileBlob(name=name, role=role, raw=data, text=text, had_bom=had_bom,
+                        had_crlf="\r\n" in text, had_final_newline=text.endswith("\n") if text else True)
+
+    def fam(obj_type: ObjType, obj_name: str, files: list[tuple[str, FileBlob]]) -> ObjectFamily:
+        return ObjectFamily(obj_type=obj_type, obj_name=obj_name, files=dict(files))
+
+    def renamed(old: Container | None, new: Container | None) -> AlignedObject:
+        return AlignedObject(
+            obj_type=ObjType.CLAS, obj_name="ZCL_FORGED", change=ObjectChange.CHANGED, family_old=None, family_new=None,
+            containers=[AlignedContainer(name="X", kind="METHOD", match=ContainerMatchKind.RENAMED, old=old, new=new,
+                                         file="zcl_forged.clas.abap")])
+
+    container = lambda n: Container(kind="METHOD", name=n, statements=[], blocks=[])  # noqa: E731
+    xml = lambda inner: _meta_doc(inner)  # noqa: E731
+    sig_doc = lambda item: _meta_doc(f"<FUNCTIONS>{item}</FUNCTIONS>", serializer="LCL_OBJECT_FUGR")  # noqa: E731
+    two_meta = lambda a, b: [  # noqa: E731 -- two metadata blobs, the second key sorts first
+        ("zz.fugr.xml", blob("zz.fugr.xml", FileRole.METADATA_XML, a)),
+        ("aa.fugr.xml", blob("aa.fugr.xml", FileRole.METADATA_XML, b))]
+    item_old, item_new = _fm_item("Z_A", imp=[("A", "", False, "")]), _fm_item("Z_A")
+    return [
+        ("forged_renamed_no_old", renamed(None, container("NEW_NAME"))),
+        ("forged_renamed_no_new", renamed(container("OLD_NAME"), None)),
+        ("forged_renamed_neither", renamed(None, None)),
+        ("forged_deleted_without_family",
+         AlignedObject(obj_type=ObjType.PROG, obj_name="ZP", change=ObjectChange.DELETED, family_old=None, family_new=None)),
+        ("forged_new_without_family",
+         AlignedObject(obj_type=ObjType.PROG, obj_name="ZP", change=ObjectChange.NEW, family_old=None, family_new=None)),
+        # the key of a file and its name differ: the key orders and is reported, the name decides the check
+        ("forged_key_is_not_name",
+         AlignedObject(obj_type=ObjType.PROG, obj_name="ZP", change=ObjectChange.CHANGED, family_old=None,
+                       family_new=fam(ObjType.PROG, "ZP", [
+                           ("b.key", blob("x.prog.abap", FileRole.MAIN_ABAP, b"REPORT x.\r\n")),
+                           ("a.key", blob("y.prog.xml", FileRole.METADATA_XML, b"<a/>\n")),
+                           ("c.key", blob("z.txt", FileRole.OTHER, b"a\r\n"))]))),
+        # two metadata blobs: DR-MET-001 reads the first key in sorted order, DR-SIG-001 the first in file order
+        ("forged_met_first_sorted",
+         AlignedObject(obj_type=ObjType.PROG, obj_name="ZP", change=ObjectChange.CHANGED,
+                       family_old=fam(ObjType.PROG, "ZP", two_meta(xml("<N>1</N>"), xml("<N>2</N>"))),
+                       family_new=fam(ObjType.PROG, "ZP", two_meta(xml("<N>1</N>"), xml("<N>3</N>"))))),
+        ("forged_sig_first_inserted",
+         AlignedObject(obj_type=ObjType.FUGR, obj_name="ZG", change=ObjectChange.CHANGED,
+                       family_old=fam(ObjType.FUGR, "ZG", two_meta(sig_doc(item_old), sig_doc(item_new))),
+                       family_new=fam(ObjType.FUGR, "ZG", two_meta(sig_doc(item_new), sig_doc(item_old))))),
+        # the old and the new file of a rule have different names: the new one is named and reported
+        ("forged_tc_names_differ",
+         AlignedObject(obj_type=ObjType.CLAS, obj_name="ZCL_F", change=ObjectChange.CHANGED,
+                       family_old=fam(ObjType.CLAS, "ZCL_F", [
+                           ("old.testclasses.abap", blob("old.testclasses.abap", FileRole.TESTCLASSES, b"a\nb\nc\nd\n"))]),
+                       family_new=fam(ObjType.CLAS, "ZCL_F", [
+                           ("new.testclasses.abap", blob("new.testclasses.abap", FileRole.TESTCLASSES, b""))]))),
+        ("forged_tc_vanished_names",
+         AlignedObject(obj_type=ObjType.CLAS, obj_name="ZCL_F", change=ObjectChange.CHANGED,
+                       family_old=fam(ObjType.CLAS, "ZCL_F", [
+                           ("old.testclasses.abap", blob("old.testclasses.abap", FileRole.TESTCLASSES, b"a\nb\n"))]),
+                       family_new=fam(ObjType.CLAS, "ZCL_F", []))),
+        ("forged_met_names_differ",
+         AlignedObject(obj_type=ObjType.PROG, obj_name="ZP", change=ObjectChange.CHANGED,
+                       family_old=fam(ObjType.PROG, "ZP", [("old.xml", blob("old.xml", FileRole.METADATA_XML, xml("<N>1</N>")))]),
+                       family_new=fam(ObjType.PROG, "ZP", [("new.xml", blob("new.xml", FileRole.METADATA_XML, xml("<N>2</N>")))]))),
+        ("forged_sig_names_differ",
+         AlignedObject(obj_type=ObjType.FUGR, obj_name="ZG", change=ObjectChange.CHANGED,
+                       family_old=fam(ObjType.FUGR, "ZG", [("old.fugr.xml", blob("old.fugr.xml", FileRole.METADATA_XML, sig_doc(item_old)))]),
+                       family_new=fam(ObjType.FUGR, "ZG", [("new.fugr.xml", blob("new.fugr.xml", FileRole.METADATA_XML, sig_doc(item_new)))]))),
+        # two test-class blobs: the first key in sorted order is the one compared
+        ("forged_tc_first_sorted",
+         AlignedObject(obj_type=ObjType.CLAS, obj_name="ZCL_F", change=ObjectChange.CHANGED,
+                       family_old=fam(ObjType.CLAS, "ZCL_F", [
+                           ("z.testclasses.abap", blob("z.testclasses.abap", FileRole.TESTCLASSES, b"a\nb\nc\nd\n")),
+                           ("a.testclasses.abap", blob("a.testclasses.abap", FileRole.TESTCLASSES, b"a\nb\n"))]),
+                       family_new=fam(ObjType.CLAS, "ZCL_F", [
+                           ("z.testclasses.abap", blob("z.testclasses.abap", FileRole.TESTCLASSES, b"a\nb\nc\nd\n")),
+                           ("a.testclasses.abap", blob("a.testclasses.abap", FileRole.TESTCLASSES, b""))]))),
+    ]
+
+
+STRUCTURE_OUTCOMES: dict[str, list[str]] = {
+    'enc_abap_bom': [
+        'PROG ZR_ENC changed: DR-HYG-001 info zr_enc.prog.abap bom',
+    ],
+    'enc_abap_crlf': [
+        'PROG ZR_ENC changed: DR-HYG-001 info zr_enc.prog.abap crlf',
+    ],
+    'enc_abap_no_newline': [
+        'PROG ZR_ENC changed: DR-HYG-001 info zr_enc.prog.abap nonl',
+    ],
+    'enc_abap_all_three': [
+        'PROG ZR_ENC changed: DR-HYG-001 info zr_enc.prog.abap bom+crlf+nonl',
+    ],
+    'enc_abap_crlf_no_newline': [
+        'PROG ZR_ENC changed: DR-HYG-001 info zr_enc.prog.abap crlf+nonl',
+    ],
+    'enc_abap_double_bom': [
+        'PROG ZR_ENC changed: DR-HYG-001 info zr_enc.prog.abap bom',
+    ],
+    'enc_abap_undecodable': [
+        'PROG ZR_ENC changed: ',
+    ],
+    'enc_abap_undecodable_bom': [
+        'PROG ZR_ENC changed: DR-HYG-001 info zr_enc.prog.abap bom',
+    ],
+    'enc_abap_empty': [
+        'PROG ZR_ENC changed: ',
+    ],
+    'enc_abap_clean_other_change': [
+        'PROG ZR_ENC changed: ',
+    ],
+    'enc_xml_no_bom': [
+        'PROG ZR_ENC changed: DR-HYG-001 info zr_enc.prog.xml nobom',
+    ],
+    'enc_xml_crlf': [
+        'PROG ZR_ENC changed: DR-HYG-001 info zr_enc.prog.xml crlf',
+    ],
+    'enc_xml_no_bom_crlf': [
+        'PROG ZR_ENC changed: DR-HYG-001 info zr_enc.prog.xml crlf+nobom',
+    ],
+    'enc_xml_empty': [
+        'PROG ZR_ENC changed: DR-HYG-001 info zr_enc.prog.xml nobom',
+    ],
+    'enc_xml_bom_only': [
+        'PROG ZR_ENC changed: ',
+    ],
+    'enc_old_side_ignored': [
+        'PROG ZR_ENC changed: ',
+    ],
+    'enc_deleted_object': [
+        'PROG ZR_ENC deleted: DR-HYG-001 info zr_enc.prog.abap bom; '
+        'DR-HYG-001 info zr_enc.prog.xml crlf; '
+        'DR-OBJ-001 review none',
+    ],
+    'enc_new_object': [
+        'PROG ZR_ENC new: DR-HYG-001 info zr_enc.prog.abap nonl; '
+        'DR-HYG-001 info zr_enc.prog.xml nobom',
+    ],
+    'enc_other_files': [
+        'PROG ZR_ENC changed: DR-HYG-001 info zr_enc.prog.screen_0100.abap crlf',
+    ],
+    'enc_file_order': [
+        'CLAS ZCL_ENC changed: DR-HYG-001 info zcl_enc.clas.abap crlf; '
+        'DR-HYG-001 info zcl_enc.clas.locals_imp.abap crlf; '
+        'DR-HYG-001 info zcl_enc.clas.testclasses.abap crlf; '
+        'DR-HYG-001 info zcl_enc.clas.xml crlf',
+    ],
+    'enc_name_order': [
+        'FUGR ZG changed: DR-HYG-001 info zg.fugr.xml crlf; '
+        'DR-HYG-001 info zg.fugr.z_\\uffe0.abap crlf; '
+        'DR-HYG-001 info zg.fugr.z_\\U0001f600.abap crlf',
+    ],
+    'tc_threshold': [
+        'CLAS ZCL_FIVE_ABOVE changed: ',
+        'CLAS ZCL_FIVE_BELOW changed: DR-HYG-002 review zcl_five_below.clas.testclasses.abap 5>2',
+        'CLAS ZCL_FOUR_TO_ONE changed: DR-HYG-002 review zcl_four_to_one.clas.testclasses.abap 4>1',
+        'CLAS ZCL_FOUR_TO_TWO changed: ',
+        'CLAS ZCL_GROWN changed: ',
+        'CLAS ZCL_H100_49 changed: DR-HYG-002 review zcl_h100_49.clas.testclasses.abap 100>49',
+        'CLAS ZCL_H100_50 changed: ',
+        'CLAS ZCL_H99_49 changed: DR-HYG-002 review zcl_h99_49.clas.testclasses.abap 99>49',
+        'CLAS ZCL_H99_50 changed: ',
+        'CLAS ZCL_ONE_TO_ZERO changed: DR-HYG-002 review zcl_one_to_zero.clas.testclasses.abap 1>0',
+        'CLAS ZCL_TEN_ABOVE changed: ',
+        'CLAS ZCL_TEN_BELOW changed: DR-HYG-002 review zcl_ten_below.clas.testclasses.abap 10>4',
+        'CLAS ZCL_TEN_HALF changed: ',
+        'CLAS ZCL_THREE_ABOVE changed: ',
+        'CLAS ZCL_THREE_BELOW changed: DR-HYG-002 review zcl_three_below.clas.testclasses.abap 3>1',
+        'CLAS ZCL_TWO_TO_ONE changed: ',
+    ],
+    'tc_vanished_appeared': [
+        'CLAS ZCL_BORN changed: ',
+        'CLAS ZCL_GONE changed: DR-HYG-002 review zcl_gone.clas.testclasses.abap vanished',
+    ],
+    'tc_to_empty_file': [
+        'CLAS ZCL_E changed: DR-HYG-002 review zcl_e.clas.testclasses.abap 4>0',
+    ],
+    'tc_to_blank_lines': [
+        'CLAS ZCL_B changed: DR-HYG-002 review zcl_b.clas.testclasses.abap 8>3',
+    ],
+    'tc_old_blank': [
+        'CLAS ZCL_FEFF changed: DR-HYG-002 review zcl_feff.clas.testclasses.abap 1>0',
+        'CLAS ZCL_FS_GS changed: ',
+        'CLAS ZCL_LINE_SEP changed: ',
+        'CLAS ZCL_NBSP changed: ',
+        'CLAS ZCL_NEL changed: ',
+        'CLAS ZCL_SPACES changed: ',
+        'CLAS ZCL_ZERO_WIDTH changed: DR-HYG-002 review zcl_zero_width.clas.testclasses.abap 1>0',
+    ],
+    'tc_line_breaks': [
+        'CLAS ZCL_CR changed: DR-HYG-002 review zcl_cr.clas.testclasses.abap 2>0',
+        'CLAS ZCL_CRLF changed: DR-HYG-001 info zcl_crlf.clas.testclasses.abap nonl',
+        'CLAS ZCL_MIX changed: DR-HYG-002 review zcl_mix.clas.testclasses.abap 12>5',
+        'CLAS ZCL_MIX2 changed: ',
+        'CLAS ZCL_TRAIL changed: DR-HYG-002 review zcl_trail.clas.testclasses.abap 2>0',
+        'CLAS ZCL_TRAIL2 changed: DR-HYG-001 info zcl_trail2.clas.testclasses.abap nonl; '
+        'DR-HYG-002 review zcl_trail2.clas.testclasses.abap 3>1',
+    ],
+    'tc_undecodable': [
+        'CLAS ZCL_NEW_BAD changed: DR-HYG-002 review zcl_new_bad.clas.testclasses.abap 4>0',
+        'CLAS ZCL_OLD_BAD changed: ',
+    ],
+    'tc_new_and_deleted_object': [
+        'CLAS ZCL_DEL deleted: DR-OBJ-001 review none',
+        'CLAS ZCL_NEW new: ',
+    ],
+    'str_form_renamed': [
+        'PROG ZR_FORM changed: DR-STR-001 review FORM CALC_TOTAL>CALC_SUM zr_form.prog.abap container:CALC_SUM',
+    ],
+    'str_method_renamed': [
+        'CLAS ZCL_STR changed: DR-STR-001 review METHOD COMPUTE>EVALUATE zcl_str.clas.abap container:EVALUATE',
+    ],
+    'str_function_renamed': [
+        'FUGR ZGS changed: DR-STR-001 review FUNCTION Z_STR>Z_STR2 zgs.fugr.z_str.abap container:Z_STR2',
+    ],
+    'str_two_files': [
+        'CLAS ZCL_TWO changed: DR-STR-001 review METHOD FIRST>PREMIER zcl_two.clas.abap container:PREMIER; '
+        'DR-STR-001 review METHOD HELPER>ASSIST zcl_two.clas.locals_imp.abap container:ASSIST',
+    ],
+    'str_not_similar': [
+        'PROG ZR_NSIM changed: ',
+    ],
+    'str_matched_only': [
+        'PROG ZR_SAME changed: ',
+    ],
+    'del_none': [
+        'PROG ZD_NONE deleted: DR-OBJ-001 review none',
+    ],
+    'del_auth': [
+        'PROG ZD_AUTH deleted: DR-OBJ-001 review [AUTHORITY-CHECK] zd_auth.prog.abap:L4',
+    ],
+    'del_enqueue': [
+        'PROG ZD_ENQ deleted: DR-OBJ-001 review [ENQUEUE/DEQUEUE] zd_enq.prog.abap:L3',
+    ],
+    'del_dequeue_lower': [
+        'PROG ZD_DEQ deleted: DR-OBJ-001 review [ENQUEUE/DEQUEUE] zd_deq.prog.abap:L4',
+    ],
+    'del_commit': [
+        'PROG ZD_COM deleted: DR-OBJ-001 review [COMMIT WORK] zd_com.prog.abap:L4',
+    ],
+    'del_commit_lower': [
+        'PROG ZD_COML deleted: DR-OBJ-001 review [COMMIT WORK] zd_coml.prog.abap:L3',
+    ],
+    'del_all_three': [
+        'PROG ZD_ALL deleted: DR-OBJ-001 review [AUTHORITY-CHECK, COMMIT WORK, ENQUEUE/DEQUEUE] zd_all.prog.abap:L4',
+    ],
+    'del_two_categories': [
+        'PROG ZD_TWO deleted: DR-OBJ-001 review [COMMIT WORK, ENQUEUE/DEQUEUE] zd_two.prog.abap:L3',
+    ],
+    'del_text_in_literal': [
+        'PROG ZD_LIT deleted: DR-OBJ-001 review [ENQUEUE/DEQUEUE] zd_lit.prog.abap:L3',
+    ],
+    'del_text_in_comment': [
+        'PROG ZD_CMT deleted: DR-OBJ-001 review [ENQUEUE/DEQUEUE] zd_cmt.prog.abap:L3',
+    ],
+    'del_auth_with_lock_text': [
+        'PROG ZD_AU2 deleted: DR-OBJ-001 review [AUTHORITY-CHECK] zd_au2.prog.abap:L3',
+    ],
+    'del_commit_with_lock_text': [
+        'PROG ZD_CO2 deleted: DR-OBJ-001 review [ENQUEUE/DEQUEUE] zd_co2.prog.abap:L3',
+    ],
+    'del_native_sql': [
+        'PROG ZD_SQL deleted: DR-OBJ-001 review none',
+    ],
+    'del_first_match_cited': [
+        'PROG ZD_FIRST deleted: DR-OBJ-001 review [AUTHORITY-CHECK, COMMIT WORK] zd_first.prog.abap:L5',
+    ],
+    'del_long_statement': [
+        'PROG ZD_LONG deleted: DR-OBJ-001 review [AUTHORITY-CHECK] zd_long.prog.abap:L3',
+    ],
+    'del_multiline_statement': [
+        'PROG ZD_ML deleted: DR-OBJ-001 review [ENQUEUE/DEQUEUE] zd_ml.prog.abap:L3',
+    ],
+    'del_other_roles': [
+        'PROG ZD_ROLES deleted: DR-OBJ-001 review none',
+    ],
+    'del_empty_and_undecodable': [
+        'PROG ZD_BAD1 deleted: DR-OBJ-001 review none',
+        'PROG ZD_BAD2 deleted: DR-OBJ-001 review none',
+    ],
+    'del_class_roles': [
+        'CLAS ZCL_DEL deleted: DR-OBJ-001 review [AUTHORITY-CHECK, COMMIT WORK, ENQUEUE/DEQUEUE] zcl_del.clas.locals_def.abap:L1',
+    ],
+    'del_commit_variants': [
+        'PROG ZD_CV1 deleted: DR-OBJ-001 review [COMMIT WORK] zd_cv1.prog.abap:L3',
+        'PROG ZD_CV2 deleted: DR-OBJ-001 review [COMMIT WORK] zd_cv2.prog.abap:L3',
+        'PROG ZD_CV3 deleted: DR-OBJ-001 review [COMMIT WORK] zd_cv3.prog.abap:L3',
+        'PROG ZD_CV4 deleted: DR-OBJ-001 review [COMMIT WORK] zd_cv4.prog.abap:L3',
+    ],
+    'del_xml_not_scanned': [
+        'PROG ZD_XML deleted: DR-OBJ-001 review none',
+    ],
+    'newsup_xml_not_scanned': [
+        'PROG ZN_XML new: ',
+    ],
+    'del_each_role': [
+        'CLAS ZCL_R1 deleted: DR-OBJ-001 review [COMMIT WORK] zcl_r1.clas.macros.abap:L1',
+        'CLAS ZCL_R2 deleted: DR-OBJ-001 review [AUTHORITY-CHECK] zcl_r2.clas.locals_def.abap:L1',
+        'CLAS ZCL_R3 deleted: DR-OBJ-001 review [ENQUEUE/DEQUEUE] zcl_r3.clas.locals_imp.abap:L1',
+        'CLAS ZCL_R4 deleted: DR-OBJ-001 review [COMMIT WORK] zcl_r4.clas.testclasses.abap:L1',
+        'CLAS ZCL_R5 deleted: DR-OBJ-001 review [AUTHORITY-CHECK] zcl_r5.clas.abap:L3',
+        'FUGR ZGR6 deleted: DR-OBJ-001 review [COMMIT WORK] zgr6.fugr.z_r6.abap:L2',
+        'FUGR ZGR7 deleted: DR-OBJ-001 review [AUTHORITY-CHECK] zgr7.fugr.lzgr7u01.abap:L1',
+    ],
+    'del_function_group': [
+        'FUGR ZGD deleted: DR-OBJ-001 review [AUTHORITY-CHECK, COMMIT WORK] zgd.fugr.lzgdu01.abap:L1',
+    ],
+    'newsup_none': [
+        'PROG ZN_NONE new: ',
+    ],
+    'newsup_pragma_and_pseudo': [
+        'PROG ZN_BOTH new: DR-SUP-001 review sup:CI_NOORDER zn_both.prog.abap:L4; '
+        'DR-SUP-001 review sup:NEEDED zn_both.prog.abap:L3',
+    ],
+    'newsup_first_seen': [
+        'PROG ZN_FIRST new: DR-SUP-001 review sup:CI_SUBRC zn_first.prog.abap:L3',
+    ],
+    'newsup_ids_sorted': [
+        'PROG ZN_SORT new: DR-SUP-001 review sup:* zn_sort.prog.abap:L9; '
+        'DR-SUP-001 review sup:ALPHA zn_sort.prog.abap:L4; '
+        'DR-SUP-001 review sup:CI_X zn_sort.prog.abap:L8; '
+        'DR-SUP-001 review sup:NEEDED zn_sort.prog.abap:L3; '
+        'DR-SUP-001 review sup:NO_TEXT zn_sort.prog.abap:L4',
+    ],
+    'newsup_id_code_points': [
+        'PROG ZN_CP new: DR-SUP-001 review sup:X\\uffe0 zn_cp.prog.abap:L3; '
+        'DR-SUP-001 review sup:X\\U0001f600 zn_cp.prog.abap:L3; '
+        'DR-SUP-001 review sup:X\\U0001f600A zn_cp.prog.abap:L3',
+    ],
+    'newsup_chain': [
+        'PROG ZN_CHAIN new: DR-SUP-001 review sup:NEEDED zn_chain.prog.abap:L3; '
+        'DR-SUP-001 review sup:NO_TEXT zn_chain.prog.abap:L3',
+    ],
+    'newsup_native_sql': [
+        'PROG ZN_SQL new: ',
+    ],
+    'newsup_in_literal_and_comment': [
+        'PROG ZN_LIT new: ',
+    ],
+    'newsup_other_roles': [
+        'PROG ZN_ROLES new: ',
+    ],
+    'newsup_class_files': [
+        'CLAS ZCL_NS new: DR-SUP-001 review sup:CI_SUBRC zcl_ns.clas.abap:L5; '
+        'DR-SUP-001 review sup:NEEDED zcl_ns.clas.locals_imp.abap:L4',
+    ],
+    'met_set_1': [
+        'PROG ZM_ATTR_ORDER changed: ',
+        'PROG ZM_CDATA changed: ',
+        'PROG ZM_COMMENT changed: ',
+        'PROG ZM_DUP_LAST_WINS changed: ',
+        'PROG ZM_FS_PADDING changed: ',
+        'PROG ZM_FUNCTIONS_ONLY changed: ',
+        'PROG ZM_NBSP_PADDING changed: ',
+        'PROG ZM_PREFIX changed: ',
+        'PROG ZM_TAIL changed: ',
+        'PROG ZM_TOP_ORDER changed: ',
+        'PROG ZM_WS changed: ',
+    ],
+    'met_set_2': [
+        'PROG ZM_ATTR_ADDED changed: DR-MET-001 info [N] zm_attr_added.prog.xml',
+        'PROG ZM_ATTR_REMOVED changed: DR-MET-001 info [N] zm_attr_removed.prog.xml',
+        'PROG ZM_ATTR_VALUE changed: DR-MET-001 info [N] zm_attr_value.prog.xml',
+        'PROG ZM_ATTR_VALUE_SPACE changed: DR-MET-001 info [N] zm_attr_value_space.prog.xml',
+        'PROG ZM_NESTED_CHILD_ADDED changed: DR-MET-001 info [P] zm_nested_child_added.prog.xml',
+        'PROG ZM_NESTED_CHILD_REMOVED changed: DR-MET-001 info [P] zm_nested_child_removed.prog.xml',
+        'PROG ZM_NESTED_ORDER changed: DR-MET-001 info [P] zm_nested_order.prog.xml',
+        'PROG ZM_NS_ELEMENT changed: ',
+        'PROG ZM_TEXT changed: DR-MET-001 info [NAME] zm_text.prog.xml',
+        'PROG ZM_TEXT_AFTER_CHILD changed: ',
+        'PROG ZM_TEXT_FEFF changed: DR-MET-001 info [NAME] zm_text_feff.prog.xml',
+        'PROG ZM_TEXT_ZERO_WIDTH changed: DR-MET-001 info [NAME] zm_text_zero_width.prog.xml',
+    ],
+    'met_set_3': [
+        'PROG ZM_CASE changed: DR-MET-001 info [NAME, Name] zm_case.prog.xml',
+        'PROG ZM_CHILD_ADDED changed: DR-MET-001 info [EXTRA] zm_child_added.prog.xml',
+        'PROG ZM_CHILD_REMOVED changed: DR-MET-001 info [EXTRA] zm_child_removed.prog.xml',
+        'PROG ZM_DUP_FIRST_LOST changed: DR-MET-001 info [A] zm_dup_first_lost.prog.xml',
+        'PROG ZM_FUNCTIONS_NS changed: DR-MET-001 info [{urn:f}FUNCTIONS] zm_functions_ns.prog.xml',
+        'PROG ZM_MIXED_SORTED changed: DR-MET-001 info [D, E, F] zm_mixed_sorted.prog.xml',
+        'PROG ZM_NS_URI changed: DR-MET-001 info [{urn:u}X, {urn:v}X] zm_ns_uri.prog.xml',
+        'PROG ZM_PROTO_NAMES changed: DR-MET-001 info [constructor] zm_proto_names.prog.xml',
+        'PROG ZM_TEXT_EMPTY_VS_MISSING changed: ',
+        'PROG ZM_TEXT_ONLY_BEFORE_CHILD changed: DR-MET-001 info [P] zm_text_only_before_child.prog.xml',
+    ],
+    'met_one_side_missing': [
+        'PROG ZM_OS1 changed: ',
+        'PROG ZM_OS2 changed: ',
+    ],
+    'met_uri_code_points': [
+        'PROG ZM_URI changed: DR-MET-001 info [{urn:a}X, {urn:\\uffe0}X, {urn:\\U0001f600}X] zm_uri.prog.xml',
+    ],
+    'met_values_missing': [
+        'PROG ZM_NV1 changed: ',
+        'PROG ZM_NV2 changed: DR-MET-001 info [NAME] zm_nv2.prog.xml',
+        'PROG ZM_NV3 changed: DR-MET-001 info [NAME] zm_nv3.prog.xml',
+        'PROG ZM_NV4 changed: ',
+    ],
+    'met_values_first_in_document': [
+        'PROG ZM_FV changed: DR-MET-001 info [INNER] zm_fv.prog.xml',
+    ],
+    'met_deep': [
+        'PROG ZM_D1 changed: ',
+        'PROG ZM_D2 changed: DR-MET-001 info [DEEP] zm_d2.prog.xml',
+        'PROG ZM_D3 changed: ',
+        'PROG ZM_D4 changed: DR-MET-001 info [SIDE] zm_d4.prog.xml',
+    ],
+    'met_malformed': [
+        'PROG ZM_B1 changed: ',
+        'PROG ZM_B2 changed: ',
+        'PROG ZM_B3 changed: DR-HYG-001 info zm_b3.prog.xml nobom',
+        'PROG ZM_B4 changed: ',
+        'PROG ZM_B5 changed: DR-MET-001 info [NAME, SUBC] zm_b5.prog.xml',
+    ],
+    'met_malformed_old': [
+        'PROG ZM_BO1 changed: ',
+        'PROG ZM_BO2 changed: ',
+        'PROG ZM_BO3 changed: ',
+    ],
+    'met_two_files': [
+        'PROG ZM_TWO changed: DR-MET-001 info [NAME] zm_two.prog.aaa.xml',
+    ],
+    'met_two_files_first_equal': [
+        'PROG ZM_TWO2 changed: ',
+    ],
+    'met_class': [
+        'CLAS ZCL_MET changed: DR-MET-001 info [VSEOCLASS] zcl_met.clas.xml',
+    ],
+    'met_new_and_deleted': [
+        'PROG ZM_BORN new: ',
+        'PROG ZM_GONE deleted: DR-OBJ-001 review none',
+    ],
+    'sig_fm_removed': [
+        'FUGR ZGS1 changed: DR-SIG-001 review removed-fm Z_A',
+    ],
+    'sig_fm_added_and_same': [
+        'FUGR ZGS2 changed: ',
+    ],
+    'sig_param_removed_each_direction': [
+        'FUGR ZGS3 changed: DR-SIG-001 fail removed-param Z_A IMPORTING IV_A; '
+        'DR-SIG-001 fail removed-param Z_A CHANGING CV_A; '
+        'DR-SIG-001 fail removed-param Z_A EXPORTING EV_A; '
+        'DR-SIG-001 fail removed-param Z_A TABLES T_A',
+    ],
+    'sig_optional_to_mandatory': [
+        'FUGR ZGS4 changed: DR-SIG-001 fail opt>mand Z_A IMPORTING A; '
+        'DR-SIG-001 fail opt>mand Z_A IMPORTING E; '
+        'DR-SIG-001 fail opt>mand Z_A CHANGING CA; '
+        'DR-SIG-001 fail opt>mand Z_A EXPORTING EA; '
+        'DR-SIG-001 fail opt>mand Z_A TABLES TA',
+    ],
+    'sig_default_blank_is_truthy': [
+        'FUGR ZGS5 changed: ',
+    ],
+    'sig_type_changed': [
+        'FUGR ZGS6 changed: DR-SIG-001 review type Z_A IMPORTING A I STRING; '
+        'DR-SIG-001 review type Z_A IMPORTING B  I; '
+        'DR-SIG-001 review type Z_A IMPORTING C STRING; '
+        'DR-SIG-001 review type Z_A IMPORTING D I i; '
+        'DR-SIG-001 review type Z_A CHANGING CA I STRING; '
+        'DR-SIG-001 review type Z_A EXPORTING EA I STRING; '
+        'DR-SIG-001 review type Z_A TABLES TA I STRING',
+    ],
+    'sig_new_params': [
+        'FUGR ZGS7 changed: DR-SIG-001 review new-optional Z_A IMPORTING N_OPT; '
+        'DR-SIG-001 review new-optional Z_A IMPORTING N_DFT; '
+        'DR-SIG-001 review new-optional Z_A IMPORTING N_BOTH; '
+        'DR-SIG-001 fail new-mandatory Z_A IMPORTING N_MAND; '
+        'DR-SIG-001 review new-optional Z_A CHANGING NC_OPT; '
+        'DR-SIG-001 fail new-mandatory Z_A CHANGING NC_MAND; '
+        'DR-SIG-001 fail new-mandatory Z_A EXPORTING NE_MAND; '
+        'DR-SIG-001 review new-optional Z_A EXPORTING NE_DFT; '
+        'DR-SIG-001 fail new-mandatory Z_A TABLES NT_MAND; '
+        'DR-SIG-001 review new-optional Z_A TABLES NT_OPT',
+    ],
+    'sig_exceptions': [
+        'FUGR ZGS8 changed: DR-SIG-001 fail removed-exc Z_A EX_B; '
+        'DR-SIG-001 fail removed-exc Z_A NOT_FOUND; '
+        'DR-SIG-001 fail removed-exc Z_C DUP',
+    ],
+    'sig_finding_order': [
+        'FUGR ZGS9 changed: DR-SIG-001 review type Z_B IMPORTING I1  X; '
+        'DR-SIG-001 fail opt>mand Z_B IMPORTING I2; '
+        'DR-SIG-001 review new-optional Z_B IMPORTING I3; '
+        'DR-SIG-001 review type Z_B CHANGING C1  Q; '
+        'DR-SIG-001 fail new-mandatory Z_B CHANGING C0; '
+        'DR-SIG-001 fail removed-exc Z_B X1; '
+        'DR-SIG-001 review type Z_A IMPORTING I1  T; '
+        'DR-SIG-001 fail new-mandatory Z_A IMPORTING I0; '
+        'DR-SIG-001 fail removed-param Z_A EXPORTING E1; '
+        'DR-SIG-001 review type Z_A EXPORTING E2  A; '
+        'DR-SIG-001 fail removed-param Z_A TABLES T1; '
+        'DR-SIG-001 fail new-mandatory Z_A TABLES T0; '
+        'DR-SIG-001 fail removed-exc Z_A Y1; '
+        'DR-SIG-001 fail removed-exc Z_A Y2',
+    ],
+    'sig_duplicate_param_names': [
+        'FUGR ZGS10 changed: DR-SIG-001 fail opt>mand Z_B IMPORTING A',
+    ],
+    'sig_duplicate_function_names': [
+        'FUGR ZGS11 changed: DR-SIG-001 fail new-mandatory Z_B IMPORTING N',
+    ],
+    'sig_lower_case_names': [
+        'FUGR ZGS12 changed: DR-SIG-001 fail removed-param Z_LOW IMPORTING IV_B; '
+        'DR-SIG-001 fail new-mandatory Z_LOW IMPORTING IV_C',
+    ],
+    'sig_prototype_names': [
+        'FUGR ZGS13 changed: DR-SIG-001 fail removed-param CONSTRUCTOR IMPORTING __PROTO__; '
+        'DR-SIG-001 fail removed-exc CONSTRUCTOR __PROTO__; '
+        'DR-SIG-001 review removed-fm __PROTO__',
+    ],
+    'sig_missing_names': [
+        'FUGR ZGS14 changed: DR-SIG-001 review type Z_A  I J; '
+        'DR-SIG-001 fail removed-exc Z_A',
+    ],
+    'sig_direction_moved': [
+        'FUGR ZGS15 changed: DR-SIG-001 fail removed-param Z_A IMPORTING A; '
+        'DR-SIG-001 fail new-mandatory Z_A CHANGING A',
+    ],
+    'sig_optional_flag_spelling': [
+        'FUGR ZGS16 changed: DR-SIG-001 fail opt>mand Z_A IMPORTING B',
+    ],
+    'sig_unchanged_signature': [
+        'FUGR ZGS17 changed: ',
+    ],
+    'sig_not_a_function_group': [
+        'PROG ZSP changed: ',
+    ],
+    'sig_malformed': [
+        'FUGR ZGM1 changed: ',
+        'FUGR ZGM2 changed: DR-HYG-001 info zgm2.fugr.xml nobom',
+        'FUGR ZGM3 changed: ',
+        'FUGR ZGM4 changed: DR-SIG-001 fail removed-param Z_A IMPORTING A',
+        'FUGR ZGM5 changed: ',
+        'FUGR ZGM6 changed: DR-MET-001 info [AREAT] zgm6.fugr.xml; '
+        'DR-SIG-001 review removed-fm Z_A',
+    ],
+    'sig_new_and_deleted_group': [
+        'FUGR ZGDEL deleted: DR-OBJ-001 review none',
+        'FUGR ZGNEW new: ',
+    ],
+    'sig_no_functions': [
+        'FUGR ZGN changed: DR-MET-001 info [AREAT] zgn.fugr.xml',
+    ],
+    'forged_renamed_no_old': [
+        'CLAS ZCL_FORGED changed: DR-STR-001 review METHOD ?>NEW_NAME zcl_forged.clas.abap container:NEW_NAME',
+    ],
+    'forged_renamed_no_new': [
+        'CLAS ZCL_FORGED changed: DR-STR-001 review METHOD OLD_NAME>? zcl_forged.clas.abap container:?',
+    ],
+    'forged_renamed_neither': [
+        'CLAS ZCL_FORGED changed: DR-STR-001 review METHOD ?>? zcl_forged.clas.abap container:?',
+    ],
+    'forged_deleted_without_family': [
+        'PROG ZP deleted: ',
+    ],
+    'forged_new_without_family': [
+        'PROG ZP new: ',
+    ],
+    'forged_key_is_not_name': [
+        'PROG ZP changed: DR-HYG-001 info a.key nobom; '
+        'DR-HYG-001 info b.key crlf',
+    ],
+    'forged_met_first_sorted': [
+        'PROG ZP changed: DR-MET-001 info [N] aa.fugr.xml',
+    ],
+    'forged_sig_first_inserted': [
+        'FUGR ZG changed: DR-SIG-001 fail removed-param Z_A IMPORTING A',
+    ],
+    'forged_tc_names_differ': [
+        'CLAS ZCL_F changed: DR-HYG-002 review new.testclasses.abap 4>0',
+    ],
+    'forged_tc_vanished_names': [
+        'CLAS ZCL_F changed: DR-HYG-002 review old.testclasses.abap vanished',
+    ],
+    'forged_met_names_differ': [
+        'PROG ZP changed: DR-MET-001 info [N] new.xml',
+    ],
+    'forged_sig_names_differ': [
+        'FUGR ZG changed: DR-SIG-001 fail removed-param Z_A IMPORTING A',
+    ],
+    'forged_tc_first_sorted': [
+        'CLAS ZCL_F changed: DR-HYG-002 review a.testclasses.abap 2>0',
+    ],
+}
+
+
+def _structure_label(finding: Any) -> str:
+    """One finding as its rule, severity and the facts its text states (printable ASCII)."""
+    return _structure_label_text(finding).encode("ascii", "backslashreplace").decode("ascii")
+
+
+def _structure_label_text(finding: Any) -> str:
+    d, rule, ev = finding.detail_en, finding.rule_id, finding.evidence
+    sev = finding.severity.value
+    if rule == "DR-HYG-001":
+        codes = [code for phrase, code in (("carries a byte-order mark", "bom"), ("uses CRLF", "crlf"),
+                                           ("missing the final newline", "nonl"),
+                                           ("missing the required UTF-8 BOM", "nobom")) if phrase in d]
+        return f"{rule} {sev} {ev.file} {'+'.join(codes)}"
+    if rule == "DR-HYG-002":
+        m = re.search(r"from (\d+) to (\d+) lines", d)
+        return f"{rule} {sev} {ev.file} " + (f"{m.group(1)}>{m.group(2)}" if m else "vanished")
+    if rule == "DR-STR-001":
+        m = re.match(r"(\w+) (\S+) in \S+ was paired with old \w+ (\S+) by", d)
+        return f"{rule} {sev} {m.group(1)} {m.group(3)}>{m.group(2)} {ev.file} {finding.tags[0]}"
+    if rule == "DR-OBJ-001":
+        m = re.search(r"contained (.*?) statement\(s\)", d)
+        return f"{rule} {sev} " + (f"[{m.group(1)}] {ev.file}:L{ev.line_start}" if m else "none")
+    if rule == "DR-SUP-001":
+        return f"{rule} {sev} {finding.tags[0]} {ev.file}:L{ev.line_start}"
+    if rule == "DR-MET-001":
+        return f"{rule} {sev} [{re.search(r'differs in: (.*)[.]$', d).group(1)}] {ev.file}"
+    fm = re.match(r"Function module (\S+?)(?::| removed)", d).group(1)
+    label = "removed-fm" if "removed from function group" in d else (
+        "removed-param" if "was removed" in d and "parameter" in d else
+        "opt>mand" if "optional to mandatory" in d else "type" if "changed type" in d else
+        "new-optional" if "new optional" in d else "new-mandatory" if "new mandatory" in d else "removed-exc")
+    detail = (re.search(r"(IMPORTING|CHANGING|EXPORTING|TABLES) parameter (\S+)", d) or re.search(r"exception (\S*) was", d))
+    what = " ".join(g for g in (detail.groups() if detail else ()) if g is not None)
+    if label == "type":
+        what += " " + " ".join(re.findall(r"'([^']*)'", d))
+    return f"{rule} {sev} {label} {fm} {what}".rstrip()
+
+
+STRUCTURE_KEYS = ("hyg_encoding", "hyg_family", "str_renamed", "side_deleted", "met_changed", "sig_fugr")
+
+
+def structure_outcome(name: str, old_zip: bytes, new_zip: bytes, rec: golden_recorder.Recorder | None) -> list[str]:
+    """Builds the wave context, aligns every object that is not unchanged as `run_audit` does, runs the six
+    detectors on it (recorded when `rec` is given) and names each object's findings."""
+    from app.engines import align, object_matcher
+    from app.engines.detectors import DETECTOR_REGISTRY
+    from app.engines.moved_index import MovedIndex
+    from app.models.enums import ObjectChange
+    from app.parsers import zip_reader
+
+    old_side, new_side = zip_reader.parse_zip(old_zip), zip_reader.parse_zip(new_zip)
+    ctx = align.WaveContext(moved_index=MovedIndex.build(new_side), moved_index_old=MovedIndex.build(old_side))
+    outcome = []
+    for obj_type, obj_name, change, fam_old, fam_new in object_matcher.match_objects(old_side, new_side):
+        if change is ObjectChange.UNCHANGED:
+            continue
+        aligned = align.align_object(obj_type, obj_name, change, fam_old, fam_new)
+        if rec is not None:
+            rec.tag = f"extra:structure:{name}"
+        findings = [f for key in STRUCTURE_KEYS for f in DETECTOR_REGISTRY[key](aligned, ctx)]
+        if rec is not None:
+            rec.tag = None
+        outcome.append(f"{obj_type.value} {obj_name} {change.value}: " + "; ".join(_structure_label(f) for f in findings))
+    return outcome
+
+
+def record_structure(rec: golden_recorder.Recorder) -> None:
+    """The six structure detectors on `structure_cases` and `structure_forged_cases`; only the six detector
+    calls are recorded. An outcome other than the one `STRUCTURE_OUTCOMES` names ends the run."""
+    from app.engines import align
+    from app.engines.detectors import DETECTOR_REGISTRY
+
+    cases, forged = structure_cases(), structure_forged_cases()
+    if sorted([name for name, _, _ in cases] + [name for name, _ in forged]) != sorted(STRUCTURE_OUTCOMES):
+        raise SystemExit("extra_cases: structure_cases, structure_forged_cases and STRUCTURE_OUTCOMES name different cases")
+    rec.tag = None
+    for name, old_zip, new_zip in cases:
+        outcome = structure_outcome(name, old_zip, new_zip, rec)
+        if outcome != STRUCTURE_OUTCOMES[name]:
+            raise SystemExit(f"extra_cases: structure case {name} gave {outcome}, expected {STRUCTURE_OUTCOMES[name]}")
+    for name, aligned in forged:
+        rec.tag = f"extra:structure:{name}"
+        findings = [f for key in STRUCTURE_KEYS for f in DETECTOR_REGISTRY[key](aligned, align.WaveContext())]
+        rec.tag = None
+        outcome = [f"{aligned.obj_type.value} {aligned.obj_name} {aligned.change.value}: "
+                   + "; ".join(_structure_label(f) for f in findings)]
+        if outcome != STRUCTURE_OUTCOMES[name]:
+            raise SystemExit(f"extra_cases: structure case {name} gave {outcome}, expected {STRUCTURE_OUTCOMES[name]}")
+
+
 def write_manifest(out_dir: Path) -> None:
     import app
     from app.rules.drift_rules import CATALOG_VERSION
@@ -2136,6 +3352,7 @@ def main() -> None:
     record_align(rec)
     record_db(rec)
     record_rules(rec)
+    record_structure(rec)
     rec.tag = None
     write_manifest(out_dir)
     print(f"golden: extra cases wrote {rec.written} records")

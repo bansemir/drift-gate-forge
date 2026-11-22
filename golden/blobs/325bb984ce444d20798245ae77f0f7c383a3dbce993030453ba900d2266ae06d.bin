@@ -1,0 +1,10 @@
+REPORT zn_sort.
+FORM a.
+  lv = 1. "#EC NEEDED CI_SUBRC *
+  DATA x TYPE i ##NO_TEXT ##ALPHA.
+ENDFORM.
+FORM b.
+  DATA y TYPE i ##alpha.
+  lv = 4. "#EC ci_x
+  lv = 5. "#EC *
+ENDFORM.

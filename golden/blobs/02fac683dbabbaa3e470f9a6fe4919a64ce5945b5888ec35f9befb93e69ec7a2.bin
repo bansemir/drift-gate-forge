@@ -1,0 +1,5 @@
+REPORT zn_both.
+FORM calc.
+  DATA lv_a TYPE i ##NEEDED.
+  SELECT * FROM vbak INTO TABLE lt_o. "#EC CI_NOORDER
+ENDFORM.

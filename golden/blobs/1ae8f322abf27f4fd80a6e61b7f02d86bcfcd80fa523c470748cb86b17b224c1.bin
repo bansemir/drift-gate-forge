@@ -1,0 +1,12 @@
+CLASS zcl_str DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    METHODS compute.
+ENDCLASS.
+CLASS zcl_str IMPLEMENTATION.
+  METHOD compute.
+    lv_a = 1.
+    lv_b = lv_a + 2.
+    WRITE: / lv_a, lv_b.
+    CLEAR lv_a.
+  ENDMETHOD.
+ENDCLASS.

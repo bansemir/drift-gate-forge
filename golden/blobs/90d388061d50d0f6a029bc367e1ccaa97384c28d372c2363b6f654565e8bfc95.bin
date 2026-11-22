@@ -1,0 +1,6 @@
+REPORT zd_auth.
+FORM calc.
+  lv = 1.
+  AUTHORITY-CHECK OBJECT 'Z_OBJ' ID 'ACTVT' FIELD '03'.
+  lv = 2.
+ENDFORM.

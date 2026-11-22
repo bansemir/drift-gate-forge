@@ -1,0 +1,2 @@
+REPORT zm_dup_first_lost.
+WRITE 'x'.

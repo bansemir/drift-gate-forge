@@ -1,0 +1,7 @@
+REPORT zd_ml.
+FORM calc.
+  CALL FUNCTION 'ENQUEUE_EZ'
+      EXPORTING
+        mode_vbak = 'E'
+        vbeln = lv.
+ENDFORM.

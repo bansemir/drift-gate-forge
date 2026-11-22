@@ -1,0 +1,7 @@
+REPORT zr_nsim.
+FORM show_list.
+  SELECT * FROM vbak INTO TABLE lt_o.
+  LOOP AT lt_o INTO ls.
+  WRITE ls-vbeln.
+  ENDLOOP.
+ENDFORM.

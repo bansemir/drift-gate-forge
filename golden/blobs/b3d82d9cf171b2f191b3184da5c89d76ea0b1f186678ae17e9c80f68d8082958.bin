@@ -1,0 +1,4 @@
+REPORT zd_long.
+FORM calc.
+  AUTHORITY-CHECK OBJECT 'Z_OBJ' ID 'ACTVT' FIELD '03' ID 'WERKS' FIELD 'aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee ffffffffff gggggggggg hhhhhhhhhh iiiiiiiiii jjjjjjjjjj'.
+ENDFORM.

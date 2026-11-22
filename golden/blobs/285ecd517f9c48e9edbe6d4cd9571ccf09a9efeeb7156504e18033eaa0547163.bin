@@ -1,0 +1,12 @@
+CLASS zcl_two DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    METHODS premier.
+ENDCLASS.
+CLASS zcl_two IMPLEMENTATION.
+  METHOD premier.
+    lv_a = 1.
+    lv_b = lv_a + 2.
+    WRITE: / lv_a, lv_b.
+    CLEAR lv_a.
+  ENDMETHOD.
+ENDCLASS.

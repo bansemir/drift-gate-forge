@@ -1,0 +1,7 @@
+REPORT zn_sql.
+FORM a.
+  EXEC SQL.
+    SELECT 1 FROM dual "#EC CI_X
+  ENDEXEC.
+  lv = 1.
+ENDFORM.

@@ -1,0 +1,2 @@
+REPORT zm_text_empty_vs_missing.
+WRITE 'x'.

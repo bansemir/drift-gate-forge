@@ -1,0 +1,8 @@
+REPORT zn_first.
+FORM a.
+  lv = 1. "#EC CI_SUBRC
+  lv = 2. "#EC CI_SUBRC
+ENDFORM.
+FORM b.
+  lv = 3. "#EC CI_SUBRC
+ENDFORM.

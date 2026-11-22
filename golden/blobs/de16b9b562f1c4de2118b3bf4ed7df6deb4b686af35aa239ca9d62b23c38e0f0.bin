@@ -1,0 +1,9 @@
+REPORT zd_all.
+FORM a.
+  lv = 1.
+  COMMIT WORK.
+ENDFORM.
+FORM b.
+  call function 'dequeue_ez' exporting vbeln = lv.
+  AUTHORITY-CHECK OBJECT 'Z_OBJ' ID 'ACTVT' FIELD '03'.
+ENDFORM.

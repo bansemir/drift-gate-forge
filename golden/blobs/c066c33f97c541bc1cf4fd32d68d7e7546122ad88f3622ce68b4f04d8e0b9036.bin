@@ -1,0 +1,2 @@
+REPORT zsp.
+WRITE 'x'.

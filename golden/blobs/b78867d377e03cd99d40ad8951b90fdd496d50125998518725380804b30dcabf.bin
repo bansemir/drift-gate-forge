@@ -1,0 +1,4 @@
+REPORT zd_coml.
+FORM calc.
+  commit work.
+ENDFORM.

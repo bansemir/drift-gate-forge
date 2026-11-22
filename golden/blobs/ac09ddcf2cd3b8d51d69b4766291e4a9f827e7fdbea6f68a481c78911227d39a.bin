@@ -1,0 +1,2 @@
+REPORT zm_attr_value_space.
+WRITE 'x'.

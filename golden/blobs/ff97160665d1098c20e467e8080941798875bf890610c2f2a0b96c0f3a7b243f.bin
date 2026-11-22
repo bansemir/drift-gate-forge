@@ -1,0 +1,4 @@
+REPORT zn_cp.
+FORM a.
+  DATA lv TYPE i ##X😀 ##X￠ ##X😀A.
+ENDFORM.

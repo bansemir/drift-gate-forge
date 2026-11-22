@@ -1,0 +1,2 @@
+REPORT zm_attr_order.
+WRITE 'x'.

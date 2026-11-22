@@ -1,0 +1,9 @@
+REPORT zd_sql.
+FORM calc.
+  EXEC SQL.
+    SELECT 1 FROM dual WHERE n = 'ENQUEUE_X'
+  ENDEXEC.
+  EXEC SQL.
+    COMMIT
+  ENDEXEC.
+ENDFORM.

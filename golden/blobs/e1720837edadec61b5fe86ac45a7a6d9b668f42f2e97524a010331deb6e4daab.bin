@@ -1,0 +1,4 @@
+REPORT zn_chain.
+FORM a.
+  DATA: a TYPE i ##NEEDED, b TYPE i ##NO_TEXT.
+ENDFORM.

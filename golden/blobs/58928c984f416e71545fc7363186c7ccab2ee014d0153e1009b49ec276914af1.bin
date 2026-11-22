@@ -1,0 +1,5 @@
+REPORT zn_lit.
+FORM a.
+  WRITE '##NEEDED #EC X'.
+  lv = 1. " ##NOT_AN_ID
+ENDFORM.

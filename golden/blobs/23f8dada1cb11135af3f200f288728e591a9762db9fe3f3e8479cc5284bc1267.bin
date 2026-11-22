@@ -1,0 +1,6 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<abapGit version="v1.0.0" serializer="LCL_OBJECT_FUGR" serializer_version="v1.0.0">
+ <asx:abap xmlns:asx="http://www.sap.com/abapxml" version="1.0">
+  <asx:values><AREAT>Demo</AREAT><FUNCTIONS><item><SHORT_TEXT>demo</SHORT_TEXT><IMPORT><RSIMP><PARAMETER>A</PARAMETER></RSIMP></IMPORT><EXCEPTION></EXCEPTION></item><item><FUNCNAME></FUNCNAME><SHORT_TEXT>demo</SHORT_TEXT><IMPORT><RSIMP><PARAMETER>A</PARAMETER></RSIMP></IMPORT><EXCEPTION></EXCEPTION></item><item><FUNCNAME>Z_A</FUNCNAME><SHORT_TEXT>demo</SHORT_TEXT><IMPORT><RSIMP></RSIMP><RSIMP><PARAMETER></PARAMETER><TYP>I</TYP></RSIMP><RSIMP><PARAMETER>B</PARAMETER></RSIMP></IMPORT><EXCEPTION><RSEXC><EXCEPTION></EXCEPTION></RSEXC><RSEXC><EXCEPTION>X</EXCEPTION></RSEXC></EXCEPTION></item></FUNCTIONS></asx:values>
+ </asx:abap>
+</abapGit>
