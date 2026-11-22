@@ -1,0 +1,4 @@
+REPORT zpol_a.
+DATA lv TYPE i.
+lv = 1.
+WRITE lv.

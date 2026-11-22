@@ -1,0 +1,3 @@
+FUNCTION z_le_y.
+  WRITE 1.
+ENDFUNCTION.

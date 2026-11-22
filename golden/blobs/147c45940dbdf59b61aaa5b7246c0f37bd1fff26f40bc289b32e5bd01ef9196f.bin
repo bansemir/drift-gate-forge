@@ -1,0 +1,7 @@
+REPORT zpol_a.
+DATA lv TYPE i.
+DATA lv_n TYPE i ##NEEDED.
+lv = 1.
+WRITE 'x' ##NO_TEXT.
+lv = 2. "#EC CI_NOORDER
+WRITE lv.

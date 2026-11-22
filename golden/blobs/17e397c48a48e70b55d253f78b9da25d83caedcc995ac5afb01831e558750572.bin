@@ -1,0 +1,7 @@
+REPORT zrc_rev.
+FORM run.
+  SELECT * FROM vbak INTO ls WHERE vbeln = lv.
+    WRITE ls.
+    COMMIT WORK.
+  ENDSELECT.
+ENDFORM.

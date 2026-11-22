@@ -1,0 +1,13 @@
+CLASS zcl_fd IMPLEMENTATION.
+  METHOD check.
+    AUTHORITY-CHECK OBJECT 'Z_AUTH' ID 'ACTVT' FIELD '03'.
+    AUTHORITY-CHECK OBJECT 'Z_AUTH2' ID 'ACTVT' FIELD '02'.
+    SELECT matnr FROM mara INTO @ls WHERE matnr = @lv AND werks = @lw.
+  ENDMETHOD.
+  METHOD old_name.
+    lv_a = 1.
+    lv_b = 2.
+    lv_c = 3.
+    lv_d = 4.
+  ENDMETHOD.
+ENDCLASS.

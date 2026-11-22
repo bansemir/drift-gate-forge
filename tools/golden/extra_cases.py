@@ -5,7 +5,7 @@ under the recorder plugin. It installs the same wrappers (`golden_recorder.insta
 records land in the same files, de-duplicated against the test-run records, and are tagged
 `extra:text:<n>`, `extra:archive:<name>`, `extra:wave:<name>`, `extra:stage:<name>[:...]`,
 `extra:xml:<name>`, `extra:fugr:<name>`, `extra:align:<name>`, `extra:db:<name>`,
-`extra:rules:<name>` and `extra:structure:<name>`. At the end
+`extra:rules:<name>`, `extra:structure:<name>` and `extra:policy:<name>`. At the end
 it completes `MANIFEST.json`.
 
 The archive hazards come in two lists. `hazard_archives` (recorded early) is built with
@@ -80,6 +80,26 @@ names). For each case the run builds the wave context and aligns every object th
 `STRUCTURE_OUTCOMES` names the findings the reference must produce for each case (rule, severity, file, branch,
 the facts the texts state), and the run fails if it produces others. The deepest nesting is 300 levels: the
 reference's `_canon` raises `RecursionError` from about 498, which would end the run.
+
+`pipeline_cases` (recorded after `structure_cases`, so that adding them only appended records) are small old/new
+archive pairs with a WaveConfig, aimed at what only `run_audit` in `app/engines/pipeline.py` sees, written by
+`_stored` and `_raw_files` with stored members: the order degradation, format-drift downgrade, policy (a FAIL in
+a file the old export could not decode on an object whose serializer version changed); the downgrade and the
+notes that do not downgrade (serializer and AFF switches) next to FAIL and REVIEW findings of several detectors in
+one object, in catalog order; warnings from both sides and notes from two objects in the footer; findings the
+default profile drops under an unknown and an empty profile name, with other wave names, producers, releases and
+languages; both degradation reasons on one object, several missing files, a lost test-class include, an INFO
+finding in a degraded file and an object whose only findings are INFO; every parity role lost, a renamed
+function-module include, include names whose UTF-16 order is the reverse of their code-point order; undecodable
+files on either side, on both, and in an unchanged object; removal-class findings (DR-LCK-001, DR-HYG-002) and
+REVIEW findings in undelivered files (a method renamed from one file into another, two metadata files of one
+object); unknown object types on one side, both sides, listed twice, in a sub-folder;
+and waves without objects. Each `run_audit` call is recorded with every inner call the recorder wraps.
+`policy_forged_cases` add `apply_policy` on findings with several tags (`extra:policy:<name>`). `PIPELINE_OUTCOMES`
+and `POLICY_OUTCOMES` name what the reference must produce for each case (per object: change, verdict, the kind
+of not-audited reason and its files, the format-drift notes, every finding as rule, severity, file and the note
+appended to it; the dropped findings; the first word of each footer warning), and the run fails if it produces
+other results.
 """
 from __future__ import annotations
 
@@ -3318,6 +3338,415 @@ def record_structure(rec: golden_recorder.Recorder) -> None:
             raise SystemExit(f"extra_cases: structure case {name} gave {outcome}, expected {STRUCTURE_OUTCOMES[name]}")
 
 
+#: Characters outside the BMP and just below it, for file names whose UTF-16 order is the reverse of their code-point order.
+_PL_HIGH, _PL_ASTRAL = "\uffe0", "\U0001f600"
+_PL_AUTH = "    AUTHORITY-CHECK OBJECT 'Z_AUTH' ID 'ACTVT' FIELD '03'.\n"
+
+
+def _raw_files(dot: bytes | None, files: list[tuple[str, bytes]]) -> bytes:
+    """`.abapgit.xml` (when given) and the files under the exact paths given, stored, in this order; a path
+    outside ASCII is written as UTF-8 with flag bit 11."""
+    members: list[dict[str, Any]] = [] if dot is None else [{"name": b".abapgit.xml", "data": dot}]
+    for path, data in files:
+        member: dict[str, Any] = {"name": path.encode(), "data": data}
+        if not path.isascii():
+            member["flags"] = 0x800
+        members.append(member)
+    return _raw_zip(members)
+
+
+def pipeline_cases() -> list[tuple[str, bytes, bytes, Any]]:
+    """(name, old archive, new archive, config) for what only `run_audit` sees, see `PIPELINE_OUTCOMES`."""
+    from app.models.enums import Language, Producer, TargetRelease
+    from app.models.request import WaveConfig
+    from tests.fixture_builder import BOM, DOT_ABAPGIT, clas_files, fugr_files, intf_files, prog_files
+
+    bad = b"\xff\xfe\x00"                                     # not UTF-8
+    cases: list[tuple[str, bytes, bytes, Any]] = []
+
+    # A FAIL anchored in a file the old export could not decode, on an object whose serializer version
+    # changed: degradation runs first (capped with its own note), the format-drift downgrade only reaches
+    # the FAIL in the intact main source. The new side lists its files out of name order.
+    main = "CLASS zcl_pd IMPLEMENTATION.\n  METHOD check.\n" + _PL_AUTH + "    rv = 1.\n  ENDMETHOD.\nENDCLASS."
+    imp = "CLASS lcl_h IMPLEMENTATION.\n  METHOD help.\n    rv = 2.\n  ENDMETHOD.\nENDCLASS."
+    old = clas_files("zcl_pd", main, locals_imp=imp)
+    old["zcl_pd.clas.locals_imp.abap"] = bad + old["zcl_pd.clas.locals_imp.abap"]
+    new = clas_files("zcl_pd", main.replace(_PL_AUTH, ""), locals_imp=imp.replace("    rv = 2.", '    rv = 2. "#EC CI_NOORDER'),
+                     serializer_version="v1.0.1")
+    cases.append(("pipe_downgrade_after_degradation", _stored(old), _stored(new), WaveConfig()))
+
+    # Format drift: a class whose serializer and serializer version both changed (two notes, one of them
+    # downgrading) holding a database FAIL, two AUTHORITY-CHECK FAILs and a renamed method (REVIEW); a program
+    # that switched to AFF metadata (a note that does not downgrade) holding an AUTHORITY-CHECK FAIL.
+    sel_old = "    SELECT matnr FROM mara INTO @ls WHERE matnr = @lv AND werks = @lw.\n"
+    sel_new = "    SELECT matnr FROM mara INTO @ls WHERE matnr = @lv.\n"
+    auth2 = "    AUTHORITY-CHECK OBJECT 'Z_AUTH2' ID 'ACTVT' FIELD '02'.\n"
+    renamed = "  METHOD {}.\n    lv_a = 1.\n    lv_b = 2.\n    lv_c = 3.\n    lv_d = 4.\n  ENDMETHOD.\n"
+    fd_old = ("CLASS zcl_fd IMPLEMENTATION.\n  METHOD check.\n" + _PL_AUTH + auth2 + sel_old + "  ENDMETHOD.\n"
+              + renamed.format("old_name") + "ENDCLASS.")
+    fd_new = ("CLASS zcl_fd IMPLEMENTATION.\n  METHOD check.\n" + sel_new + "  ENDMETHOD.\n"
+              + renamed.format("new_name") + "ENDCLASS.")
+    fd_new_files = clas_files("zcl_fd", fd_new, serializer_version="v2.0.0")
+    fd_new_files["zcl_fd.clas.xml"] = fd_new_files["zcl_fd.clas.xml"].replace(b'serializer="LCL_OBJECT_CLAS"',
+                                                                              b'serializer="LCL_OBJECT_CLAS_V2"')
+    aff_src = "REPORT zfd_aff.\nSTART-OF-SELECTION.\n" + _PL_AUTH + "  WRITE 'x'."
+    aff_new = dict(prog_files("zfd_aff", aff_src.replace(_PL_AUTH, "")))
+    aff_new["zfd_aff.prog.json"] = b'{\n  "formatVersion": "1"\n}\n'
+    cases.append(("pipe_format_drift",
+                  _stored(clas_files("zcl_fd", fd_old), prog_files("zfd_aff", aff_src)),
+                  _stored(fd_new_files, aff_new), WaveConfig()))
+
+    # Warnings from both sides and format-drift notes from two objects, in the footer's order: the old side
+    # has no .abapgit.xml and an object file outside the starting folder; the new side has one outside the
+    # folder, an undecodable file, a serializer-version change and an AFF switch.
+    sw_a_old, sw_a_new = prog_files("zsw_a", "REPORT zsw_a.\nWRITE 1."), prog_files("zsw_a", "REPORT zsw_a.\nWRITE 2.", "v1.0.1")
+    sw_b = prog_files("zsw_b", "REPORT zsw_b.\nWRITE 1.")
+    sw_c_old = clas_files("zcl_sw_c", "CLASS zcl_sw_c IMPLEMENTATION.\nENDCLASS.")
+    sw_c_new = dict(sw_c_old)
+    sw_c_new["zcl_sw_c.clas.json"] = b'{"formatVersion": "1"}\n'
+    old_files = [(f"src/{n}", d) for n, d in [*sw_a_old.items(), *sw_b.items(), *sw_c_old.items()]]
+    new_files = [(f"src/{n}", d) for n, d in [*sw_a_new.items(), *sw_b.items(), *sw_c_new.items()]]
+    new_files[2] = (new_files[2][0], bad + new_files[2][1])     # zsw_b.prog.abap
+    cases.append(("pipe_side_warnings",
+                  _raw_files(None, old_files + [("docs/zcl_doc.clas.abap", b"CLASS zcl_doc IMPLEMENTATION.\nENDCLASS.\n")]),
+                  _raw_files(DOT_ABAPGIT, [("other/zif_out.intf.abap", b"INTERFACE zif_out.\nENDINTERFACE.\n")] + new_files),
+                  WaveConfig()))
+
+    # Policy: suppressions the default profile allows (dropped, tagged with the object) next to one it does
+    # not, in a changed program and a new class; under an unknown and under an empty profile name, with
+    # other wave names, producers, releases and languages.
+    pol_old = prog_files("zpol_a", "REPORT zpol_a.\nDATA lv TYPE i.\nlv = 1.\nWRITE lv.")
+    pol_new = prog_files("zpol_a", "REPORT zpol_a.\nDATA lv TYPE i.\nDATA lv_n TYPE i ##NEEDED.\nlv = 1.\n"
+                                   "WRITE 'x' ##NO_TEXT.\nlv = 2. \"#EC CI_NOORDER\nWRITE lv.")
+    pol_cls = clas_files("zcl_pol_b", "CLASS zcl_pol_b IMPLEMENTATION.\n  METHOD run.\n    DATA lv TYPE i ##NEEDED.\n"
+                                      "  ENDMETHOD.\nENDCLASS.")
+    pol_old_zip, pol_new_zip = _stored(pol_old), _stored(pol_new, pol_cls)
+    cases.append(("pipe_policy_unknown_profile", pol_old_zip, pol_new_zip,
+                  WaveConfig(wave_name="W\u00e4ve \u2014 7", producer=Producer.JOULE_ABAP_AI,
+                             target_release=TargetRelease.BTP, policy_profile="totally_unknown",
+                             language=Language.DE)))
+    cases.append(("pipe_policy_empty_profile", pol_old_zip, pol_new_zip,
+                  WaveConfig(wave_name="", producer=Producer.PANAYA, target_release=TargetRelease.PRE_2022_OR_ECC,
+                             policy_profile="")))
+
+    # Both degradation reasons on one object, several missing files (stored out of name order) and a lost
+    # test-class include that is not a reason; an undecodable main source that starts with a BOM (an INFO
+    # anchored in it); a program whose only findings are INFO, degraded by an undecodable metadata file.
+    dg_main = "CLASS zcl_dg IMPLEMENTATION.\n  METHOD check.\n" + _PL_AUTH + "  ENDMETHOD.\nENDCLASS."
+    dg_old = clas_files("zcl_dg", dg_main)
+    dg_old_list = [("zcl_dg.clas.abap", dg_old["zcl_dg.clas.abap"]), ("zcl_dg.clas.xml", dg_old["zcl_dg.clas.xml"]),
+                   ("zcl_dg.clas.locals_imp.abap", b"CLASS lcl_i IMPLEMENTATION.\nENDCLASS.\n"),
+                   ("zcl_dg.clas.macros.abap", b"DEFINE m1.\n  WRITE 1.\nEND-OF-DEFINITION.\n"),
+                   ("zcl_dg.clas.locals_def.abap", b"CLASS lcl_i DEFINITION.\nENDCLASS.\n"),
+                   ("zcl_dg.clas.testclasses.abap", b"CLASS ltc DEFINITION FOR TESTING.\nENDCLASS.\n")]
+    dg_new_list = [("zcl_dg.clas.abap", BOM + bad + dg_old["zcl_dg.clas.abap"]), ("zcl_dg.clas.xml", dg_old["zcl_dg.clas.xml"])]
+    info_old = prog_files("zdg_info", "REPORT zdg_info.\nWRITE 1.")
+    info_new = {"zdg_info.prog.abap": b"REPORT zdg_info.\r\nWRITE 1.\r\n", "zdg_info.prog.xml": bad}
+    cases.append(("pipe_degraded_reasons", _stored(dg_old_list, info_old), _stored(dg_new_list, info_new), WaveConfig()))
+
+    # A new side that lost every file of one parity role, one role per object; a function group whose function
+    # module include was renamed (the role is still there); two function-module includes named Z+U+FFE0 and
+    # Z+U+1F600 (stored in UTF-16 order) lost together; a lost test-class include alone; an unchanged interface.
+    def_old = dict(clas_files("zcl_le_def", "CLASS zcl_le_def IMPLEMENTATION.\nENDCLASS."))
+    def_old["zcl_le_def.clas.locals_def.abap"] = b"CLASS lcl_d DEFINITION.\nENDCLASS.\n"
+    mac_old = dict(clas_files("zcl_le_mac", "CLASS zcl_le_mac IMPLEMENTATION.\nENDCLASS."))
+    mac_old["zcl_le_mac.clas.macros.abap"] = b"DEFINE m2.\n  WRITE 2.\nEND-OF-DEFINITION.\n"
+    tc_old = clas_files("zcl_le_tc", "CLASS zcl_le_tc IMPLEMENTATION.\nENDCLASS.",
+                        testclasses="CLASS ltc DEFINITION FOR TESTING.\nENDCLASS.\nCLASS ltc IMPLEMENTATION.\nENDCLASS.")
+    fm_old = fugr_files("zle_fm", {"Z_LE_A": {}}, {"Z_LE_A": "FUNCTION z_le_a.\n  WRITE 1.\nENDFUNCTION."})
+    inc_old = fugr_files("zle_inc", {"Z_LE_B": {}}, {"Z_LE_B": "FUNCTION z_le_b.\n  WRITE 1.\nENDFUNCTION."})
+    ren_old = fugr_files("zle_ren", {"Z_LE_X": {}}, {"Z_LE_X": "FUNCTION z_le_x.\n  WRITE 1.\nENDFUNCTION."})
+    ren_new = fugr_files("zle_ren", {"Z_LE_X": {}}, {"Z_LE_Y": "FUNCTION z_le_y.\n  WRITE 1.\nENDFUNCTION."})
+    uni_old = fugr_files("zle_uni", {}, {"Z" + _PL_ASTRAL: "FUNCTION z1.\nENDFUNCTION.", "Z" + _PL_HIGH: "FUNCTION z2.\nENDFUNCTION."})
+    main_old = prog_files("zle_main", "REPORT zle_main.\nWRITE 1.")
+    intf = intf_files("zif_le", "INTERFACE zif_le PUBLIC.\nENDINTERFACE.")
+
+    def without(files: dict[str, bytes], *drop: str) -> dict[str, bytes]:
+        return {n: d for n, d in files.items() if n not in drop}
+
+    cases.append(("pipe_lost_roles",
+                  _stored(def_old, mac_old, tc_old, fm_old, inc_old, ren_old, uni_old, main_old, intf),
+                  _stored(without(def_old, "zcl_le_def.clas.locals_def.abap"), without(mac_old, "zcl_le_mac.clas.macros.abap"),
+                          without(tc_old, "zcl_le_tc.clas.testclasses.abap"), without(fm_old, "zle_fm.fugr.z_le_a.abap"),
+                          without(inc_old, "zle_inc.fugr.lzle_inctop.abap", "zle_inc.fugr.saplzle_inc.abap"), ren_new,
+                          {n: d for n, d in uni_old.items() if n.isascii()}, without(main_old, "zle_main.prog.abap"), intf),
+                  WaveConfig()))
+
+    # Undecodable files: one on each side of one program (two names), the same name on both sides of another
+    # (one name), and an unchanged class with an undecodable file (unchanged objects are not degraded).
+    two_old = dict(prog_files("zud_two", "REPORT zud_two.\nWRITE 1."))
+    two_new = dict(prog_files("zud_two", "REPORT zud_two.\nWRITE 2."))
+    two_old["zud_two.prog.abap"] = bad + two_old["zud_two.prog.abap"]
+    two_new["zud_two.prog.xml"] = bad
+    both_old = dict(prog_files("zud_both", "REPORT zud_both.\nWRITE 1."))
+    both_old["zud_both.prog.abap"] = bad + b"one"
+    both_new = dict(both_old)
+    both_new["zud_both.prog.xml"] = both_old["zud_both.prog.xml"].replace(b"<SUBC>1</SUBC>", b"<SUBC>M</SUBC>")
+    same = dict(clas_files("zcl_ud_same", "CLASS zcl_ud_same IMPLEMENTATION.\nENDCLASS."))
+    same["zcl_ud_same.clas.abap"] = bad + same["zcl_ud_same.clas.abap"]
+    cases.append(("pipe_undecodable", _stored(two_old, both_old, same), _stored(two_new, both_new, same), WaveConfig()))
+
+    # Removal-class findings anchored in undelivered files are dropped: a lock call in a lost locals_imp
+    # (DR-LCK-001), a test-class include that the new export could not decode (DR-HYG-002); and a REVIEW
+    # finding that is not removal-class in a degraded file (a COMMIT WORK in a SELECT loop in a program
+    # whose old source could not be decoded).
+    lck_old = clas_files("zcl_rc_lck", "CLASS zcl_rc_lck IMPLEMENTATION.\n  METHOD run.\n    rv = 1.\n  ENDMETHOD.\nENDCLASS.",
+                         locals_imp="CLASS lcl_l IMPLEMENTATION.\n  METHOD lock.\n"
+                                    "    CALL FUNCTION 'ENQUEUE_EZ_RC' EXPORTING mode_x = 'E'.\n  ENDMETHOD.\nENDCLASS.")
+    tc_lines = "\n".join(["CLASS ltc DEFINITION FOR TESTING.", "  PRIVATE SECTION.", "    METHODS t1 FOR TESTING.",
+                          "ENDCLASS.", "CLASS ltc IMPLEMENTATION.", "  METHOD t1.", "  ENDMETHOD.", "ENDCLASS."])
+    rtc_old = clas_files("zcl_rc_tc", "CLASS zcl_rc_tc IMPLEMENTATION.\nENDCLASS.", testclasses=tc_lines)
+    rtc_new = dict(rtc_old)
+    rtc_new["zcl_rc_tc.clas.testclasses.abap"] = bad + rtc_new["zcl_rc_tc.clas.testclasses.abap"]
+    rev_src = "REPORT zrc_rev.\nFORM run.\n  SELECT * FROM vbak INTO ls WHERE vbeln = lv.\n    WRITE ls.\n  ENDSELECT.\nENDFORM."
+    rev_old = dict(prog_files("zrc_rev", rev_src))
+    rev_old["zrc_rev.prog.abap"] = bad + rev_old["zrc_rev.prog.abap"]
+    rev_new = prog_files("zrc_rev", rev_src.replace("    WRITE ls.", "    WRITE ls.\n    COMMIT WORK."))
+    cases.append(("pipe_removal_class", _stored(lck_old, rtc_old, rev_old),
+                  _stored(clas_files("zcl_rc_lck", "CLASS zcl_rc_lck IMPLEMENTATION.\n  METHOD run.\n    rv = 1.\n"
+                                                   "  ENDMETHOD.\nENDCLASS."), rtc_new, rev_new), WaveConfig()))
+
+    # A method of the old locals_imp renamed into the main source, which the old export could not decode: the
+    # rename pass pairs containers across files, so findings that are not removal-class (database rules and
+    # the rename itself, REVIEW in a renamed container) are anchored in the undelivered file and kept.
+    xr_body = "    lv_a = 1.\n    lv_b = 2.\n    lv_c = 3.\n"
+    xr_old = dict(clas_files("zcl_xr", "CLASS zcl_xr IMPLEMENTATION.\n  METHOD keep.\n    rv = 0.\n  ENDMETHOD.\nENDCLASS.",
+                             locals_imp="CLASS lcl_x IMPLEMENTATION.\n  METHOD read_old.\n    SELECT matnr FROM mara INTO "
+                                        "TABLE @lt WHERE matnr = @lv AND werks = @lw ORDER BY matnr.\n" + xr_body
+                                        + "  ENDMETHOD.\nENDCLASS."))
+    xr_old["zcl_xr.clas.abap"] = bad + xr_old["zcl_xr.clas.abap"]
+    xr_new = clas_files("zcl_xr", "CLASS zcl_xr IMPLEMENTATION.\n  METHOD read_new.\n    SELECT matnr FROM mara INTO TABLE "
+                                  "@lt WHERE matnr = @lv.\n" + xr_body + "  ENDMETHOD.\nENDCLASS.",
+                        locals_imp="CLASS lcl_x IMPLEMENTATION.\nENDCLASS.")
+    cases.append(("pipe_renamed_into_undelivered_file", _stored(xr_old), _stored(xr_new), WaveConfig()))
+
+    # Two metadata files of one object (`#ns#` and `(ns)` name the same /NS/ object), the `(ns)` one undecodable on
+    # the old side only: the function-group signatures are read from the old side's first metadata file and the
+    # new side's, so a DR-SIG-001 FAIL is anchored in the undelivered file (dropped, removal-class); the program's
+    # DR-MET-001 INFO likewise (kept).
+    fg_old = fugr_files("zfg", {"Z_FM": {"import": [("P1", "I", False, ""), ("P2", "I", False, "")]}}, {})["zfg.fugr.xml"]
+    fg_new = fugr_files("zfg", {"Z_FM": {"import": [("P2", "I", False, "")]}}, {})["zfg.fugr.xml"]
+    pm_old = prog_files("zp", "REPORT zp.")["zp.prog.xml"]
+    cases.append(("pipe_two_metadata_names",
+                  _stored([("#ns#zfg.fugr.xml", fg_old), ("(ns)zfg.fugr.xml", bad + fg_old),
+                           ("#ns#zp.prog.xml", pm_old), ("(ns)zp.prog.xml", bad)]),
+                  _stored([("(ns)zfg.fugr.xml", fg_new), ("(ns)zp.prog.xml", pm_old.replace(b"<SUBC>1</SUBC>", b"<SUBC>M</SUBC>"))]),
+                  WaveConfig()))
+
+    # Unknown object types: a path listed twice on one side, on one side only (each side), on both sides with
+    # other bytes, in a sub-folder, without a type, and two names whose UTF-16 order is the reverse of their
+    # code-point order; none is stored in name order. One unchanged program beside them.
+    prog = prog_files("zuk_p", "REPORT zuk_p.\nWRITE 1.")
+    unk_old = [("src/zz.dtel.xml", b"<A/>"), ("src/package.devc.xml", b"<DEVC/>"), ("src/z" + _PL_ASTRAL + ".tabl.xml", b"<T/>"),
+               ("src/zz.dtel.xml", b"<B/>"), ("src/sub/zsub.dtel.xml", b"<S/>"), ("src/z" + _PL_HIGH + ".tabl.xml", b"<T/>"),
+               ("src/zonly_old.ddls.asddls", b"define view")]
+    unk_new = [("src/zonly_new.msag.xml", b"<M/>"), ("src/package.devc.xml", b"<DEVC2/>"), ("src/zz.dtel.xml", b"<A/>"),
+               ("src/z" + _PL_HIGH + ".tabl.xml", b"<T/>"), ("src/readme", b"text")]
+    progs = [(f"src/{n}", d) for n, d in prog.items()]
+    cases.append(("pipe_unknown_files", _raw_files(DOT_ABAPGIT, unk_old + progs), _raw_files(DOT_ABAPGIT, progs + unk_new),
+                  WaveConfig()))
+
+    # Waves without objects: two archives that hold only .abapgit.xml, and one archive without any member
+    # given as both sides.
+    cases.append(("pipe_empty_wave", _stored(), _stored(), WaveConfig(policy_profile="default", producer=Producer.OTHER)))
+    empty = _raw_zip([])
+    cases.append(("pipe_no_members", empty, empty, WaveConfig(wave_name="no members", language=Language.DE)))
+    return cases
+
+
+def _pipeline_label(finding: Any) -> str:
+    marks = [m for phrase, m in (("[downgraded: this finding's source file", "capped"),
+                                 ("[downgraded: serializer format drift", "drift")) if phrase in finding.detail_en]
+    return " ".join([finding.rule_id, finding.severity.value, finding.evidence.file, *marks])
+
+
+def pipeline_outcome(audit: Any) -> list[str]:
+    """The facts of one WaveAudit that the cases are aimed at, as printable ASCII lines."""
+    s = audit.stats
+    out = [f"wave {audit.wave_name!a} {audit.producer_declared} {audit.policy_result.profile_name!a} "
+           f"{audit.wave_verdict.value} total={s.objects_total} changed={s.objects_changed} new={s.objects_new} "
+           f"deleted={s.objects_deleted} unchanged={s.objects_unchanged} not_audited={s.objects_not_audited} "
+           f"fail={s.findings_fail} review={s.findings_review} info={s.findings_info}"]
+    for o in audit.objects:
+        reason = o.not_audited_reason_en
+        kind = ("unknown" if o.obj_type.value == "UNKNOWN" else
+                "+".join(k for phrase, k in (("does not contain source file", "missing"),
+                                             ("could not be decoded", "undecodable")) if phrase in reason) or "-")
+        files = re.findall(r"(?:had|UTF-8) \((.*?)\) \u2014", reason)
+        drift = ",".join(("down" if n.downgrade else "note") for n in o.format_drift)
+        line = (f"{o.obj_type.value} {o.obj_name} {o.change.value} {o.verdict.value} reason={kind}"
+                + (f" [{' | '.join(files)}]" if files else "") + (f" drift={drift}" if drift else "")
+                + ": " + "; ".join(_pipeline_label(f) for f in o.findings))
+        out.append(line.encode("ascii", "backslashreplace").decode("ascii"))
+    out.append("dropped: " + "; ".join(f"{d.obj_name} {d.rule_id} {d.tag}" for d in audit.policy_result.dropped))
+    warnings = [w.split(" ")[0] for w in audit.footer.serializer_warnings_en]
+    out.append(("warnings: " + " | ".join(warnings)).encode("ascii", "backslashreplace").decode("ascii"))
+    return out
+
+
+def policy_forged_cases() -> list[tuple[str, Any, str]]:
+    """(name, findings, profile) for `apply_policy` on findings no detector builds: several tags on one finding
+    (the first allowed one is the drop tag), and a tag that differs from an allowed one only in case."""
+    from app.models.audit import Finding
+    from app.models.enums import FindingSeverity
+
+    def finding(rule_id: str, severity: Any, tags: list[str]) -> Any:
+        return Finding(rule_id=rule_id, severity=severity, title_en="t", title_de="t", tags=tags)
+
+    return [
+        ("several_tags", [finding("DR-SUP-001", FindingSeverity.REVIEW, ["container:X", "sup:NO_TEXT", "sup:NEEDED"]),
+                          finding("DR-SUP-001", FindingSeverity.FAIL, ["sup:CI_NOORDER", "sup:NEEDED", "sup:NO_TEXT"]),
+                          finding("DR-SUP-001", FindingSeverity.REVIEW, ["sup:needed"]),
+                          finding("DR-STR-001", FindingSeverity.REVIEW, ["container:Y"])], "default"),
+    ]
+
+
+PIPELINE_OUTCOMES: dict[str, list[str]] = {
+    'pipe_downgrade_after_degradation': [
+        "wave 'wave' unknown 'default' review total=1 changed=1 new=0 deleted=0 unchanged=0 not_audited=1 fail=0 review=2 info=0",
+        'CLAS ZCL_PD changed review reason=undecodable [zcl_pd.clas.locals_imp.abap] drift=down: DR-AUTH-001 review zcl_pd.clas.abap drift; DR-SUP-001 review zcl_pd.clas.locals_imp.abap capped',
+        'dropped: ',
+        'warnings: Could | Serializer',
+    ],
+    'pipe_format_drift': [
+        "wave 'wave' unknown 'default' fail total=2 changed=2 new=0 deleted=0 unchanged=0 not_audited=0 fail=1 review=4 info=0",
+        'CLAS ZCL_FD changed review reason=- drift=down,note: DR-DB-002 review zcl_fd.clas.abap drift; DR-AUTH-001 review zcl_fd.clas.abap drift; DR-AUTH-001 review zcl_fd.clas.abap drift; DR-STR-001 review zcl_fd.clas.abap',
+        'PROG ZFD_AFF changed fail reason=- drift=note: DR-AUTH-001 fail zfd_aff.prog.abap',
+        'dropped: ',
+        'warnings: Serializer | Serializer | Serialization',
+    ],
+    'pipe_side_warnings': [
+        "wave 'wave' unknown 'default' review total=3 changed=3 new=0 deleted=0 unchanged=0 not_audited=1 fail=0 review=0 info=0",
+        'CLAS ZCL_SW_C changed pass reason=- drift=note: ',
+        'PROG ZSW_A changed pass reason=- drift=down: ',
+        'PROG ZSW_B changed review reason=undecodable [zsw_b.prog.abap]: ',
+        'dropped: ',
+        'warnings: No | docs/zcl_doc.clas.abap | other/zif_out.intf.abap | Could | Serialization | Serializer',
+    ],
+    'pipe_policy_unknown_profile': [
+        "wave 'W\\xe4ve \\u2014 7' joule_abap_ai 'totally_unknown' fail total=2 changed=1 new=1 deleted=0 unchanged=0 not_audited=0 fail=1 review=0 info=0",
+        'CLAS ZCL_POL_B new pass reason=-: ',
+        'PROG ZPOL_A changed fail reason=-: DR-SUP-001 fail zpol_a.prog.abap',
+        'dropped: ZCL_POL_B DR-SUP-001 sup:NEEDED; ZPOL_A DR-SUP-001 sup:NEEDED; ZPOL_A DR-SUP-001 sup:NO_TEXT',
+        'warnings: ',
+    ],
+    'pipe_policy_empty_profile': [
+        "wave '' panaya '' fail total=2 changed=1 new=1 deleted=0 unchanged=0 not_audited=0 fail=1 review=0 info=0",
+        'CLAS ZCL_POL_B new pass reason=-: ',
+        'PROG ZPOL_A changed fail reason=-: DR-SUP-001 fail zpol_a.prog.abap',
+        'dropped: ZCL_POL_B DR-SUP-001 sup:NEEDED; ZPOL_A DR-SUP-001 sup:NEEDED; ZPOL_A DR-SUP-001 sup:NO_TEXT',
+        'warnings: ',
+    ],
+    'pipe_degraded_reasons': [
+        "wave 'wave' unknown 'default' review total=2 changed=2 new=0 deleted=0 unchanged=0 not_audited=2 fail=0 review=1 info=3",
+        'CLAS ZCL_DG changed review reason=missing+undecodable [zcl_dg.clas.locals_def.abap, zcl_dg.clas.locals_imp.abap, zcl_dg.clas.macros.abap | zcl_dg.clas.abap]: DR-HYG-001 info zcl_dg.clas.abap; DR-HYG-002 review zcl_dg.clas.testclasses.abap',
+        'PROG ZDG_INFO changed review reason=undecodable [zdg_info.prog.xml] drift=down: DR-HYG-001 info zdg_info.prog.abap; DR-HYG-001 info zdg_info.prog.xml',
+        'dropped: ',
+        'warnings: Could | Could | Serializer',
+    ],
+    'pipe_lost_roles': [
+        "wave 'wave' unknown 'default' review total=9 changed=8 new=0 deleted=0 unchanged=1 not_audited=6 fail=0 review=2 info=0",
+        'CLAS ZCL_LE_DEF changed review reason=missing [zcl_le_def.clas.locals_def.abap]: ',
+        'CLAS ZCL_LE_MAC changed review reason=missing [zcl_le_mac.clas.macros.abap]: ',
+        'CLAS ZCL_LE_TC changed review reason=-: DR-HYG-002 review zcl_le_tc.clas.testclasses.abap',
+        'FUGR ZLE_FM changed review reason=missing [zle_fm.fugr.z_le_a.abap]: ',
+        'FUGR ZLE_INC changed review reason=missing [zle_inc.fugr.lzle_inctop.abap, zle_inc.fugr.saplzle_inc.abap]: ',
+        'FUGR ZLE_REN changed review reason=-: DR-STR-001 review zle_ren.fugr.z_le_y.abap',
+        'FUGR ZLE_UNI changed review reason=missing [zle_uni.fugr.z\\uffe0.abap, zle_uni.fugr.z\\U0001f600.abap]: ',
+        'INTF ZIF_LE unchanged pass reason=-: ',
+        'PROG ZLE_MAIN changed review reason=missing [zle_main.prog.abap]: ',
+        'dropped: ',
+        'warnings: ',
+    ],
+    'pipe_undecodable': [
+        "wave 'wave' unknown 'default' review total=3 changed=2 new=0 deleted=0 unchanged=1 not_audited=2 fail=0 review=0 info=2",
+        'CLAS ZCL_UD_SAME unchanged pass reason=-: ',
+        'PROG ZUD_BOTH changed review reason=undecodable [zud_both.prog.abap]: DR-MET-001 info zud_both.prog.xml',
+        'PROG ZUD_TWO changed review reason=undecodable [zud_two.prog.abap, zud_two.prog.xml] drift=down: DR-HYG-001 info zud_two.prog.xml',
+        'dropped: ',
+        'warnings: Could | Could | Could | Could | Could | Could | Serializer',
+    ],
+    'pipe_removal_class': [
+        "wave 'wave' unknown 'default' review total=3 changed=3 new=0 deleted=0 unchanged=0 not_audited=3 fail=0 review=1 info=0",
+        'CLAS ZCL_RC_LCK changed review reason=missing [zcl_rc_lck.clas.locals_imp.abap]: ',
+        'CLAS ZCL_RC_TC changed review reason=undecodable [zcl_rc_tc.clas.testclasses.abap]: ',
+        'PROG ZRC_REV changed review reason=undecodable [zrc_rev.prog.abap]: DR-TXN-001A review zrc_rev.prog.abap',
+        'dropped: ',
+        'warnings: Could | Could',
+    ],
+    'pipe_renamed_into_undelivered_file': [
+        "wave 'wave' unknown 'default' review total=1 changed=1 new=0 deleted=0 unchanged=0 not_audited=1 fail=0 review=3 info=0",
+        'CLAS ZCL_XR changed review reason=undecodable [zcl_xr.clas.abap]: DR-DB-001 review zcl_xr.clas.abap; DR-DB-002 review zcl_xr.clas.abap; DR-STR-001 review zcl_xr.clas.abap',
+        'dropped: ',
+        'warnings: Could',
+    ],
+    'pipe_two_metadata_names': [
+        "wave 'wave' unknown 'default' review total=2 changed=2 new=0 deleted=0 unchanged=0 not_audited=2 fail=0 review=0 info=1",
+        'FUGR /NS/ZFG changed review reason=undecodable [(ns)zfg.fugr.xml]: ',
+        'PROG /NS/ZP changed review reason=undecodable [(ns)zp.prog.xml]: DR-MET-001 info (ns)zp.prog.xml',
+        'dropped: ',
+        'warnings: Could | Could',
+    ],
+    'pipe_unknown_files': [
+        "wave 'wave' unknown 'default' pass total=9 changed=0 new=2 deleted=3 unchanged=4 not_audited=8 fail=0 review=0 info=0",
+        'PROG ZUK_P unchanged pass reason=-: ',
+        'UNKNOWN src/package.devc.xml unchanged pass reason=unknown: ',
+        'UNKNOWN src/readme new pass reason=unknown: ',
+        'UNKNOWN src/sub/zsub.dtel.xml deleted pass reason=unknown: ',
+        'UNKNOWN src/zonly_new.msag.xml new pass reason=unknown: ',
+        'UNKNOWN src/zonly_old.ddls.asddls deleted pass reason=unknown: ',
+        'UNKNOWN src/zz.dtel.xml unchanged pass reason=unknown: ',
+        'UNKNOWN src/z\\uffe0.tabl.xml unchanged pass reason=unknown: ',
+        'UNKNOWN src/z\\U0001f600.tabl.xml deleted pass reason=unknown: ',
+        'dropped: ',
+        'warnings: ',
+    ],
+    'pipe_empty_wave': [
+        "wave 'wave' other 'default' pass total=0 changed=0 new=0 deleted=0 unchanged=0 not_audited=0 fail=0 review=0 info=0",
+        'dropped: ',
+        'warnings: ',
+    ],
+    'pipe_no_members': [
+        "wave 'no members' unknown 'default' pass total=0 changed=0 new=0 deleted=0 unchanged=0 not_audited=0 fail=0 review=0 info=0",
+        'dropped: ',
+        'warnings: No | No',
+    ],
+}
+
+POLICY_OUTCOMES: dict[str, list[str]] = {
+    "several_tags": ["kept: DR-SUP-001 ['sup:needed']; DR-STR-001 ['container:Y']",
+                     "dropped: DR-SUP-001 sup:NO_TEXT; DR-SUP-001 sup:NEEDED"],
+}
+
+
+def record_pipeline(rec: golden_recorder.Recorder) -> None:
+    """`run_audit` on `pipeline_cases` (with every inner call the recorder wraps) and `apply_policy` on
+    `policy_forged_cases`. An outcome other than the one `PIPELINE_OUTCOMES` or `POLICY_OUTCOMES` names ends
+    the run."""
+    from app.engines import pipeline, policy
+
+    cases, forged = pipeline_cases(), policy_forged_cases()
+    if sorted(name for name, _, _, _ in cases) != sorted(PIPELINE_OUTCOMES):
+        raise SystemExit("extra_cases: pipeline_cases and PIPELINE_OUTCOMES name different cases")
+    if sorted(name for name, _, _ in forged) != sorted(POLICY_OUTCOMES):
+        raise SystemExit("extra_cases: policy_forged_cases and POLICY_OUTCOMES name different cases")
+    for name, old_zip, new_zip, config in cases:
+        rec.tag = f"extra:wave:{name}"
+        audit = pipeline.run_audit(old_zip, new_zip, config)
+        rec.tag = None
+        outcome = pipeline_outcome(audit)
+        if outcome != PIPELINE_OUTCOMES[name]:
+            raise SystemExit(f"extra_cases: pipeline case {name} gave {outcome}, expected {PIPELINE_OUTCOMES[name]}")
+    for name, findings, profile in forged:
+        rec.tag = f"extra:policy:{name}"
+        kept, dropped = policy.apply_policy(findings, profile)
+        rec.tag = None
+        outcome = ["kept: " + "; ".join(f"{f.rule_id} {f.tags}" for f in kept),
+                   "dropped: " + "; ".join(f"{d.rule_id} {d.tag}" for d in dropped)]
+        if outcome != POLICY_OUTCOMES[name]:
+            raise SystemExit(f"extra_cases: policy case {name} gave {outcome}, expected {POLICY_OUTCOMES[name]}")
+
+
 def write_manifest(out_dir: Path) -> None:
     import app
     from app.rules.drift_rules import CATALOG_VERSION
@@ -3353,6 +3782,7 @@ def main() -> None:
     record_db(rec)
     record_rules(rec)
     record_structure(rec)
+    record_pipeline(rec)
     rec.tag = None
     write_manifest(out_dir)
     print(f"golden: extra cases wrote {rec.written} records")

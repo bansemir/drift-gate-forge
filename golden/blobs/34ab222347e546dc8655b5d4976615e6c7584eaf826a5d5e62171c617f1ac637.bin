@@ -1,0 +1,8 @@
+CLASS lcl_x IMPLEMENTATION.
+  METHOD read_old.
+    SELECT matnr FROM mara INTO TABLE @lt WHERE matnr = @lv AND werks = @lw ORDER BY matnr.
+    lv_a = 1.
+    lv_b = 2.
+    lv_c = 3.
+  ENDMETHOD.
+ENDCLASS.

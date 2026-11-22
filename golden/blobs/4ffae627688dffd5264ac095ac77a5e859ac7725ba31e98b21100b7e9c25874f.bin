@@ -1,0 +1,5 @@
+CLASS zcl_rc_lck IMPLEMENTATION.
+  METHOD run.
+    rv = 1.
+  ENDMETHOD.
+ENDCLASS.
