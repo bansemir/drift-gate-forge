@@ -212,12 +212,17 @@ test("pyRstrip follows str.rstrip() over every code point and strips the right e
 // The functions used to build their result one code point at a time (one string node per code point:
 // pyUpper of 20,000,000 characters took 2.4 s and 730 MB). The private functions below are the
 // implementations before that change, kept verbatim as the reference for a property test: the new
-// pyUpper, pyLower and pyStrip(s, chars) must give the same string on every input.
+// pyUpper, pyLower and pyStrip(s, chars) must give the same string on every input. The two pin sets
+// also hold the Unicode 18.0 code points pinned later (plan 2, Task 0), so that both sides pin the same.
+const UNICODE_18_UPPER = [0x0277, 0x027c, 0xab4b, 0xab4c, 0x1df41, 0x1df49, 0x1df4b, 0x1df4e, 0x1df52, 0x1df69,
+  0x1df6b, 0x1df6d, 0x1df6f, 0x1df73, 0x1df75, 0x1df77, 0x1df79, 0x1df7b, 0x1df7d, 0x1df7f, 0x1df95];
+const UNICODE_18_LOWER = [0xa7dd, 0xa7e2, 0xab6c, 0xab6d, 0x1df40, 0x1df48, 0x1df4a, 0x1df4d, 0x1df51, 0x1df68,
+  0x1df6a, 0x1df6c, 0x1df6e, 0x1df72, 0x1df74, 0x1df76, 0x1df78, 0x1df7a, 0x1df7c, 0x1df7e];
 const OLD_PY_UPPER_UNCHANGED: ReadonlySet<number> = (() => {
   const cps = [0x019b, 0x0264, 0x1c8a, 0xa7cd, 0xa7cf, 0xa7d3, 0xa7d5, 0xa7db];
   for (let c = 0x10d70; c <= 0x10d85; c++) cps.push(c);
   for (let c = 0x16ebb; c <= 0x16ed3; c++) cps.push(c);
-  return new Set(cps);
+  return new Set([...cps, ...UNICODE_18_UPPER]);
 })();
 
 function oldPyUpper(s: string): string {
@@ -230,7 +235,7 @@ const OLD_PY_LOWER_UNCHANGED: ReadonlySet<number> = (() => {
   const cps = [0x1c89, 0xa7cb, 0xa7cc, 0xa7ce, 0xa7d2, 0xa7d4, 0xa7da, 0xa7dc];
   for (let c = 0x10d50; c <= 0x10d65; c++) cps.push(c);
   for (let c = 0x16ea0; c <= 0x16eb8; c++) cps.push(c);
-  return new Set(cps);
+  return new Set([...cps, ...UNICODE_18_LOWER]);
 })();
 
 // The two tables of the old final-sigma rule, copied from the implementation before the change.

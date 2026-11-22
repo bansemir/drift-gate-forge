@@ -151,11 +151,15 @@ export function sortedStr(xs: Iterable<string>): string[] {
 
 // Code points that CPython 3.12 (Unicode 15.0) leaves unchanged under str.upper() but newer Unicode
 // data upper-cases. toUpperCase() follows the ICU data of the running Node (Unicode 17.0 under
-// Node 26), so without this list the result would depend on the runtime.
+// Node 26.8; Unicode 18.0 under the Homebrew builds of Node 24.22.3 and 26.13.1, which use ICU 79.1),
+// so without this list the result would depend on the runtime.
 const PY_UPPER_UNCHANGED_LIST: readonly number[] = (() => {
   const cps = [0x019b, 0x0264, 0x1c8a, 0xa7cd, 0xa7cf, 0xa7d3, 0xa7d5, 0xa7db];
   for (let c = 0x10d70; c <= 0x10d85; c++) cps.push(c);
   for (let c = 0x16ebb; c <= 0x16ed3; c++) cps.push(c);
+  // Unicode 18.0
+  cps.push(0x0277, 0x027c, 0xab4b, 0xab4c, 0x1df41, 0x1df49, 0x1df4b, 0x1df4e, 0x1df52, 0x1df69, 0x1df6b,
+    0x1df6d, 0x1df6f, 0x1df73, 0x1df75, 0x1df77, 0x1df79, 0x1df7b, 0x1df7d, 0x1df7f, 0x1df95);
   return cps;
 })();
 const PY_UPPER_UNCHANGED: ReadonlySet<number> = new Set(PY_UPPER_UNCHANGED_LIST);
@@ -210,12 +214,15 @@ export function codePointSet(spec: string): (c: number) => boolean {
 }
 
 // Code points that CPython 3.12 (Unicode 15.0) leaves unchanged under str.lower() but newer Unicode
-// data lower-cases (Unicode 16.0 and 17.0 added these capitals). Unicode never re-targets an existing
-// case pair, so the same list is right for every Node from Unicode 15.0 to 17.0.
+// data lower-cases (Unicode 16.0, 17.0 and 18.0 added these capitals). Unicode never re-targets an
+// existing case pair, so the same list is right for every Node from Unicode 15.0 to 18.0.
 const PY_LOWER_UNCHANGED_LIST: readonly number[] = (() => {
   const cps = [0x1c89, 0xa7cb, 0xa7cc, 0xa7ce, 0xa7d2, 0xa7d4, 0xa7da, 0xa7dc];
   for (let c = 0x10d50; c <= 0x10d65; c++) cps.push(c);
   for (let c = 0x16ea0; c <= 0x16eb8; c++) cps.push(c);
+  // Unicode 18.0
+  cps.push(0xa7dd, 0xa7e2, 0xab6c, 0xab6d, 0x1df40, 0x1df48, 0x1df4a, 0x1df4d, 0x1df51, 0x1df68, 0x1df6a,
+    0x1df6c, 0x1df6e, 0x1df72, 0x1df74, 0x1df76, 0x1df78, 0x1df7a, 0x1df7c, 0x1df7e);
   return cps;
 })();
 const PY_LOWER_UNCHANGED: ReadonlySet<number> = new Set(PY_LOWER_UNCHANGED_LIST);
