@@ -1,5 +1,5 @@
 app:
-  id: ari:cloud:ecosystem::app/REPLACED-BY-FORGE-REGISTER
+  id: ari:cloud:ecosystem::app/27292065-3eeb-4fe6-b8ef-c22818f9ccb4
   runtime:
     name: nodejs24.x
 modules:
