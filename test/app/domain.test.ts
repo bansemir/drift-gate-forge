@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { checkDecide, waveAckTarget } from "../../src/app/domain/decisions";
-import { auditedSomething, computeGate, effectiveRun, latestDecisions, objectKey, WAVE_ACK_KEY } from "../../src/app/domain/gate";
-import { buildWaveConfig, checkStart, MAX_WAVE_NAME, MAX_ZIP_BYTES, PRODUCERS, STALE_RUN_MS } from "../../src/app/domain/inputs";
+import { auditedSomething, computeGate, effectiveRun, latestDecisions, objectKey, staleRunCode, WAVE_ACK_KEY } from "../../src/app/domain/gate";
+import { buildWaveConfig, checkMayStart, checkStart, MAX_WAVE_NAME, MAX_ZIP_BYTES, PRODUCERS, STALE_RUN_MS, staleBefore } from "../../src/app/domain/inputs";
 import { RUN_ERROR_ACTIONS, validatorMessage } from "../../src/app/domain/messages";
 import type { Actor, Decision, ObjectRow, Run, Settings } from "../../src/app/domain/types";
 import { checkObjectPair, DEFAULT_LIMITS, defaultWaveConfig } from "../../src/engine";
@@ -9,7 +9,9 @@ import type { Language } from "../../src/engine";
 
 // The brief's tests (plan 2, Task 4), with two changes forced by rulings: `run()` carries `demoStep`
 // (F4b) and the em dash of the blocked validator message is an escape (F19). Everything after the
-// brief's tests comes from the rulings F1, F2, F6, F7 and F29.
+// brief's tests comes from the rulings F1, F2, F6, F7 and F29. Plan 2, Task 6 (ledger ruling P12) changed
+// one of them: a queued run older than STALE_RUN_MS is no longer left as it is (see "a run that never
+// reports back" below); it added the tests of checkMayStart, staleRunCode and staleBefore.
 
 const run = (over: Partial<Run> = {}): Run => ({
   id: "r1", issueId: "10001", issueKey: "SAP-1", projectId: "10000", status: "done", isDemo: false, demoStep: null,
@@ -275,11 +277,11 @@ describe("a run that never reports back is not accepted (ruling F2)", () => {
     expect(effectiveRun(run({ status: "running", startedAt: "2026-12-01T11:00:00.000Z", claimedAt: null }), now).status).toBe("failed");
     expect(effectiveRun(run({ status: "running", startedAt: "2026-12-01T11:00:00.000Z", claimedAt: "2026-12-01T11:50:00.000Z" }), now).status).toBe("running");
   });
-  test("a fresh running run, a queued run, a finished run and no run are left as they are", () => {
+  test("a fresh running run, a fresh queued run, a finished run and no run are left as they are", () => {
     const fresh = running("2026-12-01T11:45:00.000Z");
     expect(effectiveRun(fresh, now)).toBe(fresh);
     expect(computeGate(effectiveRun(fresh, now), [], [])).toMatchObject({ reason: "run_in_progress" });
-    const queued = run({ status: "queued", startedAt: "2026-12-01T09:00:00.000Z", claimedAt: null });
+    const queued = run({ status: "queued", startedAt: "2026-12-01T11:45:00.000Z", claimedAt: null });
     expect(effectiveRun(queued, now)).toBe(queued);
     const done = run({ claimedAt: "2026-12-01T09:00:00.000Z" });
     expect(effectiveRun(done, now)).toBe(done);
@@ -289,6 +291,35 @@ describe("a run that never reports back is not accepted (ruling F2)", () => {
     expect(effectiveRun(running("not a time"), now).status).toBe("running");
     expect(effectiveRun(running("2026-12-01T09:00:00.000Z"), "not a time").status).toBe("running");
   });
+  test("a queued run older than STALE_RUN_MS never started: it counts as failed with run_not_started (ledger P12)", () => {
+    const queued = (startedAt: string): Run => run({ status: "queued", startedAt, claimedAt: null, finishedAt: null, waveVerdict: null });
+    const stale = queued("2026-12-01T11:44:59.999Z");
+    const eff = effectiveRun(stale, now);
+    expect(eff).toEqual({ ...stale, status: "failed", errorCode: "run_not_started", errorEn: RUN_ERROR_ACTIONS.run_not_started.en, errorDe: RUN_ERROR_ACTIONS.run_not_started.de });
+    expect(stale.status).toBe("queued");
+    expect(computeGate(eff, [], [])).toMatchObject({ status: "blocked", reason: "run_failed" });
+    const boundary = queued("2026-12-01T11:45:00.000Z");
+    expect(effectiveRun(boundary, now)).toBe(boundary);
+    expect(effectiveRun(queued("not a time"), now).status).toBe("queued");
+  });
+  test("the code a stale run fails with, and the time before which a run is stale", () => {
+    expect(staleRunCode("running")).toBe("run_interrupted");
+    expect(staleRunCode("queued")).toBe("run_not_started");
+    expect(staleBefore(now)).toBe("2026-12-01T11:45:00.000Z");
+  });
+});
+
+describe("whether a run may start now (checkMayStart, plan 2 Task 6)", () => {
+  const now = "2026-12-01T12:00:00.000Z";
+  test("permission first, then a run in progress unless it is stale", () => {
+    expect(checkMayStart({ ...alice, canEdit: false }, run({ status: "running", claimedAt: "2026-12-01T11:59:00.000Z" }), now)).toEqual({ ok: false, reason: "not_permitted" });
+    expect(checkMayStart({ ...alice, canTransition: false }, null, now)).toEqual({ ok: false, reason: "not_permitted" });
+    expect(checkMayStart(alice, run({ status: "queued", startedAt: "2026-12-01T11:59:00.000Z", claimedAt: null }), now)).toEqual({ ok: false, reason: "run_in_progress" });
+    expect(checkMayStart(alice, run({ status: "running", claimedAt: "2026-12-01T11:44:59.999Z" }), now)).toEqual({ ok: true });
+    expect(checkMayStart(alice, run({ status: "failed" }), now)).toEqual({ ok: true });
+    expect(checkMayStart(alice, run(), now)).toEqual({ ok: true });
+    expect(checkMayStart(alice, null, now)).toEqual({ ok: true });
+  });
 });
 
 describe("run error texts (ruling F6)", () => {
@@ -296,7 +327,7 @@ describe("run error texts (ruling F6)", () => {
   test("every code has an English and a German text", () => {
     expect(Object.keys(RUN_ERROR_ACTIONS).sort()).toEqual([
       "attachment_unavailable", "decompressed_too_large", "internal_error", "invalid_config", "invalid_object_name", "invalid_source",
-      "invalid_zip", "result_too_large", "run_interrupted", "too_many_members", "unsupported_object_type", "upload_too_large", "xml_doctype",
+      "invalid_zip", "result_too_large", "run_interrupted", "run_not_started", "too_many_members", "unsupported_object_type", "upload_too_large", "xml_doctype",
     ]);
     for (const [code, t] of Object.entries(RUN_ERROR_ACTIONS)) {
       expect(Object.keys(t).sort(), code).toEqual(["de", "en"]);
@@ -310,6 +341,7 @@ describe("run error texts (ruling F6)", () => {
   test("the texts that the plan and the rulings fix", () => {
     expect(RUN_ERROR_ACTIONS.xml_doctype.en.startsWith("abapGit does not write DOCTYPE declarations. Export the package again with abapGit, attach it and start a new run.")).toBe(true);
     expect(RUN_ERROR_ACTIONS.run_interrupted.en).toBe("The run did not finish, probably because the archives exceeded the platform's time or memory limit. It is not accepted. Check the archives and start a new run.");
+    expect(RUN_ERROR_ACTIONS.run_not_started.en).toBe("The platform never started the run, so nothing was audited. It is not accepted. Start a new run.");
     expect(RUN_ERROR_ACTIONS.attachment_unavailable).toEqual({
       en: "An attachment could not be read. It may have been deleted or replaced. Choose the attachments again and start a new run.",
       de: "Ein Anhang konnte nicht gelesen werden. Er wurde m\u00f6glicherweise gel\u00f6scht oder ersetzt. W\u00e4hle die Anh\u00e4nge erneut und starte einen neuen Lauf.",

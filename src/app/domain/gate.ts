@@ -5,7 +5,7 @@
 import type { ObjType } from "../../engine";
 import { runIsStale } from "./inputs";
 import { RUN_ERROR_ACTIONS } from "./messages";
-import type { Decision, GateReason, GateState, ObjectRow, Run } from "./types";
+import type { Decision, GateReason, GateState, ObjectRow, Run, RunStatus } from "./types";
 
 export function objectKey(objType: ObjType, objName: string): string {
   return `${objType}:${objName}`;
@@ -82,16 +82,27 @@ export function computeGate(run: Run | null, objects: readonly ObjectRow[], deci
 }
 
 /**
+ * The code a stale active run fails with: a running run was interrupted (a platform limit ended it),
+ * a queued run never started (its job was lost or could not be queued; ledger ruling P12).
+ */
+export function staleRunCode(status: Extract<RunStatus, "queued" | "running">): "run_interrupted" | "run_not_started" {
+  return status === "running" ? "run_interrupted" : "run_not_started";
+}
+
+/**
  * The run as the gate and the panel must see it at `nowIso` (handoff 8.2 rule 2, ruling F2): a run
  * still `running` whose claim is older than STALE_RUN_MS never reported back (a platform time limit or
- * an out-of-memory abort, which cannot be caught) and counts as failed with `run_interrupted`, so the
- * gate stays closed and the panel offers a new start. Every other run is returned as it is. The stored
- * run is not changed here; the store marks it failed once (Task 6).
+ * an out-of-memory abort, which cannot be caught) and counts as failed with `run_interrupted`; a run
+ * still `queued` that old never started and counts as failed with `run_not_started` (ledger ruling
+ * P12). So the gate stays closed and the panel offers a new start, and both agree with the store,
+ * whose failStaleRun fails exactly these runs. Every other run is returned as it is. The stored run is
+ * not changed here; the use cases mark it failed once (startRun, executeRun).
  */
 export function effectiveRun(run: Run, nowIso: string): Run;
 export function effectiveRun(run: Run | null, nowIso: string): Run | null;
 export function effectiveRun(run: Run | null, nowIso: string): Run | null {
-  if (!run || run.status !== "running" || !runIsStale(run, nowIso)) return run;
-  const text = RUN_ERROR_ACTIONS.run_interrupted;
-  return { ...run, status: "failed", errorCode: "run_interrupted", errorEn: text.en, errorDe: text.de };
+  if (!run || (run.status !== "running" && run.status !== "queued") || !runIsStale(run, nowIso)) return run;
+  const code = staleRunCode(run.status);
+  const text = RUN_ERROR_ACTIONS[code];
+  return { ...run, status: "failed", errorCode: code, errorEn: text.en, errorDe: text.de };
 }

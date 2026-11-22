@@ -3,8 +3,9 @@
 import type { EngineInputErrorCode } from "../../engine";
 import type { GateState } from "./types";
 
-/** Every code a failed run can carry: the engine's input errors and the app's own four. */
-export type RunErrorCode = EngineInputErrorCode | "attachment_unavailable" | "internal_error" | "run_interrupted" | "result_too_large";
+/** Every code a failed run can carry: the engine's input errors and the app's own five. */
+export type RunErrorCode =
+  | EngineInputErrorCode | "attachment_unavailable" | "internal_error" | "run_interrupted" | "run_not_started" | "result_too_large";
 
 const ARCHIVE_PARTS = { en: " ('old' is the before archive, 'new' the after archive.)", de: " ('old' ist das Vorher-Archiv, 'new' das Nachher-Archiv.)" };
 const SMALLER = {
@@ -17,7 +18,8 @@ const SMALLER = {
  * so the compiler reports a code without a text. For an engine code the text follows the engine's own
  * message, which says what is wrong (executeRun stores `message_en + " " + en`, the same in German);
  * the engine names the archives 'old' and 'new', so the archive texts say which is which. For the
- * app's four codes there is no engine message: the text is the whole message.
+ * app's five codes there is no engine message: the text is the whole message. `run_not_started` is a
+ * queued run whose job never began (ledger ruling P12): its job was lost, or could not be queued.
  */
 export const RUN_ERROR_ACTIONS: Readonly<Record<RunErrorCode, Readonly<{ en: string; de: string }>>> = {
   invalid_zip: {
@@ -58,6 +60,10 @@ export const RUN_ERROR_ACTIONS: Readonly<Record<RunErrorCode, Readonly<{ en: str
   run_interrupted: {
     en: "The run did not finish, probably because the archives exceeded the platform's time or memory limit. It is not accepted. Check the archives and start a new run.",
     de: "Der Lauf wurde nicht abgeschlossen, vermutlich weil die Archive das Zeit- oder Speicherlimit der Plattform \u00fcberschritten haben. Er gilt nicht als abgenommen. Pr\u00fcfe die Archive und starte einen neuen Lauf.",
+  },
+  run_not_started: {
+    en: "The platform never started the run, so nothing was audited. It is not accepted. Start a new run.",
+    de: "Die Plattform hat den Lauf nie gestartet, daher wurde nichts gepr\u00fcft. Er gilt nicht als abgenommen. Starte einen neuen Lauf.",
   },
   result_too_large: {
     en: "The result of one object is too large to store, even with every code excerpt left out, because the object has very many findings. The run is not accepted. Split the change into smaller steps, attach the before and after archives of each step to this work item and audit each step in its own run.",

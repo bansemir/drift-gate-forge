@@ -117,4 +117,12 @@ export interface Ids { next(): string }
 /** The bundled demo archives (ruling F4a): demo step 1 audits `old` against `new`, step 2 `old` against `fixed`, the "corrected code" wave. */
 export interface DemoArchives { old: Uint8Array; new: Uint8Array; fixed: Uint8Array }
 
-export interface Deps { store: Store; jira: JiraGateway; queue: JobQueue; clock: Clock; ids: Ids; demo: DemoArchives }
+/**
+ * Where the use cases report what went wrong (ruling F18, added in plan 2, Task 6): an event name and
+ * string fields that name the error (its name, message and stack) and the run or the work item. Never
+ * archive content: no source text, no excerpt, no audit. The Forge adapter writes one line to the
+ * function's log.
+ */
+export interface Logger { error(event: string, fields: Readonly<Record<string, string>>): void }
+
+export interface Deps { store: Store; jira: JiraGateway; queue: JobQueue; clock: Clock; ids: Ids; demo: DemoArchives; log: Logger }

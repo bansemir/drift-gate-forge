@@ -5,7 +5,7 @@
 import type { Language } from "../../engine";
 import { DEMO_FIXED, DEMO_NEW, DEMO_OLD } from "../demo/demoWave";
 import type { AttachmentInfo, GateState } from "../domain/types";
-import type { Clock, Deps, Ids, JiraGateway, JobQueue } from "../ports";
+import type { Clock, Deps, Ids, JiraGateway, JobQueue, Logger } from "../ports";
 import { MemoryStore } from "./memoryStore";
 
 export interface FakeJira extends JiraGateway {
@@ -89,9 +89,28 @@ export function counterIds(): Ids {
   return { next: () => (n += 1).toString(16).padStart(32, "0") };
 }
 
-export interface TestDeps extends Deps { store: MemoryStore; jira: FakeJira; queue: FakeQueue; clock: FixedClock }
+export interface FakeLog extends Logger {
+  /** Every error logged, in order. */
+  readonly entries: { event: string; fields: Record<string, string> }[];
+}
 
-/** A MemoryStore, a Jira without attachments, an empty queue, a clock at 2026-12-01T10:00:00.000Z, counter ids and the bundled demo; `over` replaces any of them. */
+/** A log that keeps what it is given and writes nothing. */
+export function fakeLog(): FakeLog {
+  const entries: FakeLog["entries"] = [];
+  return {
+    entries,
+    error(event, fields) {
+      entries.push({ event, fields: { ...fields } });
+    },
+  };
+}
+
+export interface TestDeps extends Deps { store: MemoryStore; jira: FakeJira; queue: FakeQueue; clock: FixedClock; log: FakeLog }
+
+/**
+ * A MemoryStore, a Jira without attachments, an empty queue, a clock at 2026-12-01T10:00:00.000Z,
+ * counter ids, the bundled demo and a log that keeps its entries; `over` replaces any of them.
+ */
 export function makeDeps(over: Partial<TestDeps> = {}): TestDeps {
   return {
     store: new MemoryStore(),
@@ -100,6 +119,7 @@ export function makeDeps(over: Partial<TestDeps> = {}): TestDeps {
     clock: fixedClock(),
     ids: counterIds(),
     demo: { old: DEMO_OLD, new: DEMO_NEW, fixed: DEMO_FIXED },
+    log: fakeLog(),
     ...over,
   };
 }

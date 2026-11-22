@@ -6,12 +6,17 @@ import type { Actor, AttachmentInfo, Run } from "./types";
 
 /** The engine's own upload limit (ruling F29: one value, not a second constant). */
 export const MAX_ZIP_BYTES = DEFAULT_LIMITS.max_zip_bytes;
-/** A queued or running run older than this no longer blocks a new start, and a running one counts as interrupted (domain/gate.ts). */
+/**
+ * A queued or running run older than this no longer blocks a new start and counts as failed: a running
+ * one as interrupted, a queued one as never started (domain/gate.ts effectiveRun).
+ */
 export const STALE_RUN_MS = 15 * 60 * 1000;
 /** The longest wave name a user may give, in characters (code points). */
 export const MAX_WAVE_NAME = 120;
 
 export type StartRefusal = "not_permitted" | "run_in_progress" | "attachment_not_on_issue" | "not_a_zip" | "too_large";
+/** What can refuse a start that needs no attachment (the bundled demo): the first two of StartRefusal. */
+export type MayStartRefusal = Extract<StartRefusal, "not_permitted" | "run_in_progress">;
 
 /**
  * True when the run's last sign of life (its claim, or its start before a claim) lies more than
@@ -21,12 +26,33 @@ export function runIsStale(run: Pick<Run, "claimedAt" | "startedAt">, nowIso: st
   return Date.parse(nowIso) - Date.parse(run.claimedAt ?? run.startedAt) > STALE_RUN_MS;
 }
 
+/**
+ * The time before which a run's last sign of life makes it stale at `nowIso`: the bound the store's
+ * failStaleRun compares with (strictly before), the same rule as runIsStale. `nowIso` must parse.
+ */
+export function staleBefore(nowIso: string): string {
+  return new Date(Date.parse(nowIso) - STALE_RUN_MS).toISOString();
+}
+
 const isZipName = (filename: string): boolean => filename.toLowerCase().endsWith(".zip");
 
 /**
+ * Whether `actor` may start a run now, over the issue's latest run: the first two rules of every start,
+ * and all that the bundled demo needs. Starting needs the permission to edit and to transition the work
+ * item (spec 5.3 item 4); a queued or running run blocks a new one until it is stale.
+ */
+export function checkMayStart(actor: Actor, latestRun: Run | null, nowIso: string): { ok: true } | { ok: false; reason: MayStartRefusal } {
+  if (!actor.canEdit || !actor.canTransition) return { ok: false, reason: "not_permitted" };
+  if (latestRun && (latestRun.status === "queued" || latestRun.status === "running") && !runIsStale(latestRun, nowIso)) {
+    return { ok: false, reason: "run_in_progress" };
+  }
+  return { ok: true };
+}
+
+/**
  * Whether `actor` may start a run on the attachments `oldId` and `newId` of the work item. Refusals in
- * the order of StartRefusal. Starting needs the permission to edit and to transition the work item
- * (spec 5.3 item 4). The two ids may be the same attachment (identical inputs are a valid run).
+ * the order of StartRefusal, the first two by checkMayStart. The two ids may be the same attachment
+ * (identical inputs are a valid run).
  */
 export function checkStart(
   actor: Actor,
@@ -36,10 +62,8 @@ export function checkStart(
   oldId: string,
   newId: string,
 ): { ok: true; old: AttachmentInfo; new: AttachmentInfo } | { ok: false; reason: StartRefusal } {
-  if (!actor.canEdit || !actor.canTransition) return { ok: false, reason: "not_permitted" };
-  if (latestRun && (latestRun.status === "queued" || latestRun.status === "running") && !runIsStale(latestRun, nowIso)) {
-    return { ok: false, reason: "run_in_progress" };
-  }
+  const may = checkMayStart(actor, latestRun, nowIso);
+  if (!may.ok) return may;
   const oldAtt = attachments.find((a) => a.id === oldId);
   const newAtt = attachments.find((a) => a.id === newId);
   if (!oldAtt || !newAtt) return { ok: false, reason: "attachment_not_on_issue" };

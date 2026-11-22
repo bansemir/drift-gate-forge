@@ -1,0 +1,180 @@
+// Executing an audit run (plan 2, Task 6; spec 5.3 item 2): the job of the run queue, working as the
+// app. It claims the queued run, so that the run is marked as started before the engine is called
+// (the engine call is synchronous and may never return: README "What the caller must do", handoff 8.2
+// rule 2); obtains both archives; runs the engine; stores one result per entry of the audit; finishes
+// the run; and mirrors the gate. A redelivered event never runs the engine again (ruling F2): a run
+// that is already running is left to its worker, or failed when it is stale. No Forge import
+// (test/app/layering.test.ts).
+import { EngineInputError, objectFileHashes, runAudit } from "../../engine";
+import type { FindingSeverity, ObjectAudit, WaveAudit } from "../../engine";
+import { objectKey } from "../domain/gate";
+import { runIsStale } from "../domain/inputs";
+import { RUN_ERROR_ACTIONS } from "../domain/messages";
+import type { RunErrorCode } from "../domain/messages";
+import { fitForStorage, fitHeaderForStorage } from "../domain/storageFit";
+import type { ObjectFit } from "../domain/storageFit";
+import type { AuditHeader, ObjectResult, Run } from "../domain/types";
+import type { Deps, FinishPatch } from "../ports";
+import { errorFields, failIfStale, failPatch, mirrorIssueGate } from "./common";
+
+/** `done` and `failed`: how this call ended the run; `skipped`: it changed nothing. */
+export type ExecuteResult = "done" | "failed" | "skipped";
+
+/** What the audit of a claimed run comes to: the patch to finish it with, and the results to store first (none for a failure). */
+interface Outcome { patch: FinishPatch; results: ObjectResult[] }
+
+/**
+ * Executes the run `runId`. In order:
+ * - a missing run, or one that is done or failed, is skipped (a redelivered event);
+ * - a running run belongs to the worker that claimed it: it is skipped while fresh, and failed as
+ *   `run_interrupted` once stale (that worker died in a platform limit); the engine is not called;
+ * - a queued run whose event comes when it is already stale is failed as `run_not_started` (the gate
+ *   and the panel show it so since it went stale; ledger ruling P12);
+ * - otherwise the run is claimed (a claim that fails: another worker has it, skipped) and audited.
+ * The audit ends the run `done`, or `failed` with an actionable text: `attachment_unavailable`, an
+ * engine input error (its message followed by what to do, ruling F6), `result_too_large` (ruling F8),
+ * or `internal_error` for anything else, which is logged and not rethrown. A run that was failed
+ * while it was audited (as stale) keeps that end (ruling F23). The gate is mirrored after every end,
+ * best effort (ruling F3).
+ */
+export async function executeRun(deps: Deps, runId: string): Promise<ExecuteResult> {
+  const run = await deps.store.getRun(runId);
+  if (!run) return "skipped";
+  const now = deps.clock.now();
+  if (run.status === "running" || (run.status === "queued" && runIsStale(run, now))) {
+    if (!(await failIfStale(deps, run, now))) return "skipped";
+    await mirrorIssueGate(deps, { id: run.issueId, key: run.issueKey }, run.id);
+    return "failed";
+  }
+  if (run.status !== "queued") return "skipped";
+  if (!(await deps.store.claimRun(run.id, now))) return "skipped";
+
+  let status: "done" | "failed";
+  let finished: boolean;
+  try {
+    const outcome = await auditClaimed(deps, run);
+    // the results first: a done run must never be seen without them, as the gate reads them
+    if (outcome.results.length > 0) await deps.store.replaceObjectResults(run.id, outcome.results);
+    status = outcome.patch.status;
+    finished = await deps.store.finishRun(run.id, outcome.patch);
+  } catch (err) {
+    deps.log.error("run_failed_unexpectedly", { runId: run.id, issueKey: run.issueKey, ...errorFields(err) });
+    status = "failed";
+    try {
+      finished = await deps.store.finishRun(run.id, failedFinish("internal_error", deps.clock.now()));
+    } catch (finishErr) {
+      // the run stays running until it is stale, and the gate shows it as interrupted then
+      deps.log.error("run_finish_failed", { runId: run.id, issueKey: run.issueKey, ...errorFields(finishErr) });
+      throw finishErr;
+    }
+  }
+  if (!finished) {
+    // failed meanwhile as stale, by a new start or a redelivered event: that end stands (ruling F23)
+    deps.log.error("run_ended_meanwhile", { runId: run.id, issueKey: run.issueKey });
+    status = "failed";
+  }
+  await mirrorIssueGate(deps, { id: run.issueId, key: run.issueKey }, run.id);
+  return status;
+}
+
+/** A finish patch that fails the run with `code`; `en` and `de` default to the code's texts. */
+function failedFinish(code: RunErrorCode, finishedAt: string, en?: string, de?: string): FinishPatch {
+  const p = failPatch(code, finishedAt);
+  return {
+    status: "failed", finishedAt, sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null,
+    errorCode: p.errorCode, errorEn: en ?? p.errorEn, errorDe: de ?? p.errorDe,
+  };
+}
+
+const failed = (patch: FinishPatch): Outcome => ({ patch, results: [] });
+
+/** The engine's message, then what to do (ruling F6). */
+function engineFailure(err: EngineInputError, finishedAt: string): FinishPatch {
+  const action = Object.hasOwn(RUN_ERROR_ACTIONS, err.code) ? RUN_ERROR_ACTIONS[err.code] : null;
+  const en = action ? `${err.message_en} ${action.en}` : err.message_en;
+  const de = action ? `${err.message_de} ${action.de}` : err.message_de;
+  return failedFinish(err.code, finishedAt, en, de);
+}
+
+/** The run's two archives: the bundled demo's, or the two attachments; null when an attachment cannot be read (logged). */
+async function obtainArchives(deps: Deps, run: Run): Promise<{ old: Uint8Array; new: Uint8Array } | null> {
+  if (run.isDemo) {
+    if (run.demoStep !== 1 && run.demoStep !== 2) throw new Error(`the demo run ${run.id} has no demo step`);
+    return { old: deps.demo.old, new: run.demoStep === 2 ? deps.demo.fixed : deps.demo.new };
+  }
+  if (run.oldAttachmentId === null || run.newAttachmentId === null) throw new Error(`the run ${run.id} names no attachment`);
+  let attachmentId = run.oldAttachmentId;
+  try {
+    const oldBytes = await deps.jira.downloadAttachment(attachmentId);
+    attachmentId = run.newAttachmentId;
+    const newBytes = await deps.jira.downloadAttachment(attachmentId);
+    return { old: oldBytes, new: newBytes };
+  } catch (err) {
+    deps.log.error("attachment_unavailable", { runId: run.id, issueKey: run.issueKey, attachmentId, ...errorFields(err) });
+    return null;
+  }
+}
+
+function headerOf(wave: WaveAudit, finishedAt: string): AuditHeader {
+  return {
+    wave_name: wave.wave_name, producer_declared: wave.producer_declared, wave_verdict: wave.wave_verdict,
+    stats: wave.stats, policy_result: wave.policy_result,
+    // the engine leaves the time to the caller; the run's finish time (ruling F22)
+    footer: { ...wave.footer, timestamp_utc: finishedAt },
+  };
+}
+
+function objectResult(runId: string, seq: number, o: ObjectAudit, fitted: ObjectFit, hashesOld: Map<string, string>, hashesNew: Map<string, string>): ObjectResult {
+  const counts: Record<FindingSeverity, number> = { fail: 0, review: 0, info: 0 };
+  for (const f of o.findings) counts[f.severity] += 1;
+  // objectFileHashes keys an object as objectKey does; an unknown file and a side without the object have no hash
+  const key = objectKey(o.obj_type, o.obj_name);
+  return {
+    runId, seq, objType: o.obj_type, objName: o.obj_name, change: o.change, verdict: o.verdict,
+    fails: counts.fail, reviews: counts.review, infos: counts.info, notAudited: o.not_audited_reason_en !== "",
+    fileHashOld: hashesOld.get(key) ?? "", fileHashNew: hashesNew.get(key) ?? "",
+    audit: fitted.audit, truncated: fitted.truncated,
+  };
+}
+
+/** The audit of a claimed run. Throws only for what is not an input error (the caller's internal_error). */
+async function auditClaimed(deps: Deps, run: Run): Promise<Outcome> {
+  const archives = await obtainArchives(deps, run);
+  if (!archives) return failed(failedFinish("attachment_unavailable", deps.clock.now()));
+  let wave: WaveAudit;
+  let hashesOld: Map<string, string>;
+  let hashesNew: Map<string, string>;
+  try {
+    // runAudit validates the config, then the old and the new archive (validateArchive with
+    // DEFAULT_LIMITS), before it reads anything; so both archives are validated, as objectFileHashes
+    // requires, without a second pass of the archive guard
+    wave = runAudit(archives.old, archives.new, run.config);
+    hashesOld = objectFileHashes(archives.old);
+    hashesNew = objectFileHashes(archives.new);
+  } catch (err) {
+    if (err instanceof EngineInputError) return failed(engineFailure(err, deps.clock.now()));
+    throw err;
+  }
+  const finishedAt = deps.clock.now();
+  // every entry of the audit, inventory entries of unknown types included (ruling F29), in the engine's order
+  const results: ObjectResult[] = [];
+  for (const [seq, o] of wave.objects.entries()) {
+    const fitted = fitForStorage(o);
+    if (!fitted.fits) {
+      const text = RUN_ERROR_ACTIONS.result_too_large;
+      return failed(failedFinish("result_too_large", finishedAt, `${text.en} Object: ${o.obj_type} ${o.obj_name}.`, `${text.de} Objekt: ${o.obj_type} ${o.obj_name}.`));
+    }
+    results.push(objectResult(run.id, seq, o, fitted, hashesOld, hashesNew));
+  }
+  const header = fitHeaderForStorage(headerOf(wave, finishedAt));
+  if (!header.fits) return failed(failedFinish("result_too_large", finishedAt));
+  const sha256Old = wave.footer.input_sha256_old;
+  const sha256New = wave.footer.input_sha256_new;
+  return {
+    patch: {
+      status: "done", finishedAt, sha256Old, sha256New, identicalInputs: sha256Old === sha256New, waveVerdict: wave.wave_verdict,
+      auditHeader: header.header, errorCode: null, errorEn: "", errorDe: "",
+    },
+    results,
+  };
+}
