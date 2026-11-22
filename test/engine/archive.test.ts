@@ -5,7 +5,7 @@ import type { FormatDriftNote } from "../../src/engine/models/audit";
 import type { ObjType } from "../../src/engine/models/enums";
 import type { ObjectFamily } from "../../src/engine/models/parsed";
 import {
-  crc32, DEFAULT_LIMITS, inflateRaw, readCentralDirectory, readMember, validateArchive,
+  crc32, DEFAULT_LIMITS, readCentralDirectory, readMember, validateArchive,
 } from "../../src/engine/parsers/archiveGuard";
 import { guardFamilies } from "../../src/engine/parsers/serializerGuard";
 import { decodeUtf8, parseZip } from "../../src/engine/parsers/zipReader";
@@ -194,49 +194,6 @@ describe("deviations: archives the reference reads and the port refuses", () => 
   }
 });
 
-describe("every check zlib makes on a deflate stream", () => {
-  // Hand-assembled raw-deflate streams, each malformed in one way, with the message zlib (the
-  // reference interpreter's, through zipfile's decompressobj(-15)) rejects it with. Each is
-  // refused for every declared size, so dropping any one check makes some size acceptable.
-  const DYN = "05e15b9024499224cbfeffffffffffffffff7fe2ffffffffffffffffffffffffffffff2f220a";
-  test("the control stream, assembled the same way, inflates to 'a'", () => {
-    expect(inflateRaw(hex(DYN), 1)).toEqual(enc.encode("a"));
-  });
-  const rejected: [string, string][] = [
-    ["invalid block type", "07"],
-    ["invalid stored block lengths", "010500000068656c6c6f"],
-    ["too many length or distance symbols (287 lengths)",
-      "f5e15b9024499224cbfeffffffffffffffff7fe2ffffffffffffffffffffffffffffff2ffeffff230a"],
-    ["too many length or distance symbols (31 distances)",
-      "05fe5b9024499224cbfeffffffffffffffff7fe2ffffffffffffffffffffffffffffff2f22feff7f0b"],
-    ["invalid code lengths set (over-subscribed)", "05e1db9224499224cbfeffffffffffffffff7fe2ffffffffffffffffffffffffffffff2f220a"],
-    ["invalid code lengths set (incomplete)", "05e15b90244992244bbcbfbfbfbfbfbfbfbf3fe2fbfbfbfbfbfbfbfbfbfbfbfbfbfbfb2b220a"],
-    ["invalid bit length repeat (no previous length)",
-      "05e15b9024499224cb3efeffffffffffffffff7ff0ffffffffffffffffffffffffffffff171105"],
-    ["invalid bit length repeat (past the last length)",
-      "05e15b9024499224cbfeffffffffffffffff7fe2ffffffffffffffffffffffffffffff2fe2bf"],
-    ["invalid code -- missing end-of-block", "05e15b9024499224cbfeffffffffffffffff7f22feffffffffffffffffffffffffffffff22aa02"],
-    ["invalid literal/lengths set (over-subscribed)",
-      "05e15b9024499224cbfeffffffffffffffff7f22feffffffffffffffffffffffffffff7f2222"],
-    ["invalid literal/lengths set (incomplete)", "05e15b9024499224cbfeffffffffffffffff7fd2ffffffffffffffffffffffffffffff2f2122"],
-    ["invalid distances set (over-subscribed)", "05e25b9024499224cbfeffffffffffffffff7fe2ffffffffffffffffffffffffffffff2f22a2"],
-    ["invalid distances set (incomplete)", "05e15b9024499224cbfeffffffffffffffff7fe2ffffffffffffffffffffffffffffff2f1209"],
-    ["invalid literal/length code (unused pattern of a one-code code)",
-      "05e15b9024499224cbfeffffffffffffffffffffffffffffffffffffffffffffffffff21e23f"],
-    ["invalid distance code (unused pattern of a one-code code)",
-      "0de05b9024499224cbfeffffffffffffffff7fd2ffffffffffffffffffffffffffffff2f1276"],
-    ["invalid distance code (no distance codes)", "0de05b9024499224cbfeffffffffffffffff7fd2ffffffffffffffffffffffffffffff2f123400"],
-    ["invalid literal/length code (fixed symbol 286)", "4b1c0300"],
-    ["invalid distance code (fixed symbol 30)", "4b043e00"],
-    ["invalid distance too far back", "4b044200"],
-  ];
-  for (const [message, stream] of rejected) {
-    test(message, () => {
-      for (let n = 0; n <= 300; n++) expect(code(() => inflateRaw(hex(stream), n)), `size ${n}`).toBe("invalid_zip");
-    });
-  }
-});
-
 describe("inflation is bounded by the declared size", () => {
   const zeros = new Uint8Array(64 * 1024 * 1024);
   const bombStream = deflateSync(zeros, { level: 9 });
@@ -246,13 +203,6 @@ describe("inflation is bounded by the declared size", () => {
     const [, member] = readCentralDirectory(zip);
     expect(code(() => readMember(zip, member!))).toBe("invalid_zip");
     expect(code(() => parseZip(zip))).toBe("invalid_zip");
-  });
-  test("inflateRaw yields exactly the declared size or throws", () => {
-    const stream = deflateSync(SRC);
-    expect(inflateRaw(stream, SRC.length)).toEqual(SRC);
-    expect(code(() => inflateRaw(stream, SRC.length - 1))).toBe("invalid_zip");
-    expect(code(() => inflateRaw(stream, SRC.length + 1))).toBe("invalid_zip");
-    expect(code(() => inflateRaw(bombStream, 0))).toBe("invalid_zip");
   });
 });
 

@@ -11,4 +11,5 @@ cd "$REF"
 GOLDEN_OUT="$REPO/golden" PYTHONPATH="$HERE:$REF" .venv/bin/python -m pytest -p golden_recorder -p no:cacheprovider -q
 GOLDEN_OUT="$REPO/golden" PYTHONPATH="$HERE:$REF" .venv/bin/python "$HERE/extra_cases.py"
 PYTHONPATH="$HERE:$REF" .venv/bin/python "$HERE/export_catalogs.py" "$REPO/src/engine/rules/data"
+.venv/bin/python "$HERE/inflate_vectors.py" "$REPO/test/engine/data/inflate-vectors.json"
 test -z "$(git -C "$REF" status --short)" || { echo "reference working tree changed" >&2; exit 1; }
