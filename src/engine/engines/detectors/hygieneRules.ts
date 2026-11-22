@@ -40,7 +40,8 @@
 //   nested metadata, which aborts the whole audit. `canonEqual` compares the same fingerprints
 //   with an explicit stack, so that it returns its answer at any depth (see its comment);
 // - xml.ts reads a document with a DOCTYPE as a parse error, where ElementTree parses it: such a
-//   metadata file yields no finding here (a parse error returns an empty list).
+//   metadata file yields no finding here (a parse error returns an empty list). Through runAudit
+//   none arrives: validateArchive refuses an archive with a DOCTYPE in any XML file ("xml_doctype").
 
 import { lex } from "../../lang/lexer";
 import { newEvidence, newFinding, type Finding } from "../../models/audit";

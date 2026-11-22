@@ -5,6 +5,7 @@ export type EngineInputErrorCode =
   | "upload_too_large"
   | "decompressed_too_large"
   | "too_many_members"
+  | "xml_doctype"
   | "unsupported_object_type"
   | "invalid_config"
   | "invalid_object_name"

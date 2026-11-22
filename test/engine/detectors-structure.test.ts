@@ -204,6 +204,7 @@ describe("detectMetadataChanged compares metadata of any nesting depth", () => {
 
   // The reference's `ET.fromstring` accepts any DOCTYPE; the port's XML reader refuses one (xml.ts), so a
   // metadata file that has one is unparseable here and yields nothing, where the reference compares it.
+  // (Through runAudit such a file never reaches the detector: validateArchive refuses the archive.)
   // Printed by the reference for this pair: one DR-MET-001 finding, "differs in: NAME.".
   test("a metadata file with a DOCTYPE yields no finding (documented deviation)", () => {
     const withDoctype = (text: string): string => `<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE abapGit>\n${text}`;

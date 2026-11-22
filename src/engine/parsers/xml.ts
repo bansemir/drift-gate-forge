@@ -27,7 +27,9 @@
 //
 // Deviations from the reference, both documented in docs/build-record/progress.md:
 // - any DOCTYPE declaration is an XmlParseError (expat would read an internal subset and expand
-//   its entities); abapGit never writes one;
+//   its entities); abapGit never writes one. An archive with a DOCTYPE in any XML file is refused
+//   earlier, by validateArchive (EngineInputError "xml_doctype"), so runAudit never reaches this
+//   error; it stays as a defensive guard for any caller that parses without that check;
 // - a lone surrogate is an XmlParseError, where ET.fromstring raises UnicodeEncodeError (which the
 //   reference's callers do not catch).
 
@@ -291,6 +293,7 @@ export function parseXml(text: string): XmlElement {
   };
 
   parser.on("doctype", () => {
+    // Defensive: validateArchive refuses an archive whose XML has a DOCTYPE before anything is parsed.
     throw new XmlParseError("DOCTYPE declarations are not supported");
   });
   parser.on("processinginstruction", (pi) => {

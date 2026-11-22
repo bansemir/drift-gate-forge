@@ -259,8 +259,9 @@ export function auditMatchedObject(match: ObjectMatch, ctx: WaveContext, config:
  * the reference's route does with `WaveConfig.model_validate_json`) and an invalid one ends the call
  * with EngineInputError("invalid_config"); then both archives are checked by validateArchive, the
  * old one first, with `limits` (DEFAULT_LIMITS unless given), and an archive it refuses ends the call
- * with its EngineInputError (`invalid_zip`, `upload_too_large`, `decompressed_too_large` or
- * `too_many_members`, the text naming the part 'old' or 'new'); nothing is parsed before both pass.
+ * with its EngineInputError (`invalid_zip`, `upload_too_large`, `decompressed_too_large`,
+ * `too_many_members` or `xml_doctype`, the text naming the part 'old' or 'new'); nothing is parsed
+ * before both pass.
  * The reference does this in its HTTP route (`_ensure_readable_zip`) and its run_audit assumes
  * validated input; parseZip applies no limits itself. For every pair of archives the guard accepts,
  * the result is what the reference's run_audit returns, except `footer.app_version`, which is

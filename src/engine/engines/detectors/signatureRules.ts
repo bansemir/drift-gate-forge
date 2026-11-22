@@ -25,7 +25,8 @@
 // - `_fugr_metadata` takes the first metadata blob in the family's file order (insertion order of
 //   the archive), not in sorted order, unlike the other module's `_find_role`;
 // - `except ET.ParseError` is `XmlParseError`; a document with a DOCTYPE is one in the port (xml.ts),
-//   so such a function group yields no finding, where ElementTree would parse it;
+//   so such a function group would yield no finding, where ElementTree parses it; through runAudit
+//   none arrives, because validateArchive refuses such an archive ("xml_doctype");
 // - lookup tables are `Map`/`Set`: a parameter or function module named `constructor` or
 //   `__proto__` hits no prototype key.
 

@@ -12,7 +12,8 @@
 //   same place as Python's code-point length;
 // - `if sf:`, `if serializer:` and `... and text` are false for None and for "".
 // Known difference inherited from xml.ts: a document with a DOCTYPE is an XmlParseError, so its
-// metadata is read here as unparsable (see the Task 7 build record).
+// metadata would be read here as unparsable (see the Task 7 build record). runAudit never gets that
+// far with one: validateArchive refuses an archive with a DOCTYPE in any XML file ("xml_doctype").
 
 import type { FileRole, ObjType } from "../models/enums";
 import { familyKey, type FileBlob, type ParsedSide } from "../models/parsed";

@@ -16,8 +16,8 @@
 // (BadZipFile, RuntimeError, NotImplementedError, zlib.error, EOFError, ValueError,
 // UnicodeDecodeError).
 //
-// Deviations from the reference, all of them refusals of archives the reference reads (the five
-// classes of the build record, Task 8 fix round 1):
+// Deviations from the reference, all of them refusals of archives the reference reads (six classes:
+// the five of the build record, Task 8 fix round 1, and the DOCTYPE refusal of plan 2, Task 0):
 // - ZIP64: an end record preceded by a ZIP64 locator, or a central-directory entry whose ZIP64
 //   extra field zipfile would apply;
 // - compression methods 12 (bzip2) and 14 (LZMA) when such a member is read (zipfile reads them;
@@ -29,9 +29,16 @@
 //   member that only validateArchive reads (testzip() stops reading there; parse_zip, which reads
 //   all of it, raises too);
 // - the work budget: the members read by one validateArchive or parseZip call hand more compressed
-//   bytes to the inflater than the archive is long (ReadBudget).
+//   bytes to the inflater than the archive is long (ReadBudget);
+// - a DOCTYPE declaration in an XML file (validateArchive only, after every other check; the user's
+//   decision of 2026-11-22): the reference parses such a file and expands its internal entities, and
+//   the port refuses the whole archive (EngineInputError "xml_doctype") instead, so that no entity
+//   expansion happens and a crafted DOCTYPE can neither lower a FAIL nor empty a wave. See
+//   hasDoctype and isXmlFile for what is scanned and why that covers every document the engine
+//   parses.
 
 import { EngineInputError } from "../util/errors";
+import { pyLower } from "../util/pycompat";
 import { inflateRaw } from "./inflate";
 
 export interface ZipMember {
@@ -372,13 +379,60 @@ function readable<T>(part: string, fn: () => T): T {
 const megabytes = (bytes: number): number => Math.floor(bytes / (1024 * 1024));
 
 /**
+ * Whether the archive reader treats the member `name` as an XML file, or might: its base name (the
+ * text after the last "/"), lower-cased as zipReader lower-cases it (pyLower), ends in ".xml". That is
+ * a superset of the members the engine parses as XML: `.abapgit.xml` (zipReader looks it up by that
+ * exact name) and the files classifyFilename gives the role metadata_xml or include_xml (the last
+ * dot-separated part of the lower-cased base name is "xml"). It also holds XML files the audit never
+ * parses (outside the starting folder, of an unknown object type, any other "*.xml").
+ */
+function isXmlFile(name: string): boolean {
+  return pyLower(name.slice(name.lastIndexOf("/") + 1)).endsWith(".xml");
+}
+
+/**
+ * Whether the bytes contain "<!DOCTYPE" (3C 21 44 4F 43 54 59 50 45). The bytes are a member as
+ * readMember returns it, which is the text the XML reader is given after zipReader's decodeUtf8: one
+ * leading UTF-8 byte order mark removed and the rest decoded strictly as UTF-8 (xml.ts reads the
+ * declaration's encoding for its syntax only and decodes nothing itself). In UTF-8 an ASCII
+ * character is exactly its own byte and every byte of a longer sequence is above 0x7F, so the decoded
+ * text contains "<!DOCTYPE" only where these nine bytes are; a member that is not valid UTF-8 is
+ * never parsed (and is still scanned). saxes enters its DOCTYPE state only on that exact text (upper
+ * case, nothing between the characters), so a document the XML reader would stop at a DOCTYPE always
+ * contains it. The text inside a comment or a CDATA section counts too: a false positive on the safe
+ * side.
+ *
+ * One pass, at most nine byte comparisons per position: about 1 ns per byte, whatever the content (a
+ * search by indexOf for "<" or "!" is faster on plain text but several times slower on XML that is
+ * dense in that character).
+ */
+function hasDoctype(b: Uint8Array): boolean {
+  const last = b.length - 9;
+  for (let i = 0; i <= last; i++) {
+    if (
+      b[i] === 0x3c && b[i + 1] === 0x21 && b[i + 2] === 0x44 && b[i + 3] === 0x4f && b[i + 4] === 0x43 &&
+      b[i + 5] === 0x54 && b[i + 6] === 0x59 && b[i + 7] === 0x50 && b[i + 8] === 0x45
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * The reference's _ensure_readable_zip with _ensure_decompressed_size, plus the spec's limits on
- * the upload size and the member count: throws EngineInputError, or returns when parseZip(data)
- * will not throw. The limits are checked from the central directory before anything is inflated.
- * Like testzip(), every member is opened by its name, so of several members with one name only
- * the last is read (parse_zip never reads the others either). testzip() reads that member once per
- * duplicate; a read is deterministic, so here it is read once, which keeps the work linear in the
- * archive (a few kilobytes of duplicate entries would otherwise repeat a large inflation).
+ * the upload size and the member count, plus the DOCTYPE refusal: throws EngineInputError, or
+ * returns when parseZip(data) will not throw. The limits are checked from the central directory
+ * before anything is inflated. Like testzip(), every member is opened by its name, so of several
+ * members with one name only the last is read (parse_zip never reads the others either). testzip()
+ * reads that member once per duplicate; a read is deterministic, so here it is read once, which
+ * keeps the work linear in the archive (a few kilobytes of duplicate entries would otherwise repeat
+ * a large inflation).
+ *
+ * The DOCTYPE check scans the bytes of each XML file (isXmlFile) in the same pass, as the member is
+ * read, and throws "xml_doctype" only after every member has been read, so that an unreadable member
+ * anywhere in the archive is still "invalid_zip". The members read here are the ones parseZip reads
+ * (the last entry of each name), so every document runAudit parses has been scanned.
  */
 export function validateArchive(
   data: Uint8Array,
@@ -414,8 +468,18 @@ export function validateArchive(
   }
   const read = new Set<ZipMember>();
   const budget = readBudget(data);
+  let doctype = false;
   for (const target of indexByName(members).values()) {
-    if (!read.has(target)) readable(part, () => readMember(data, target, budget));
+    if (read.has(target)) continue;
     read.add(target);
+    const bytes = readable(part, () => readMember(data, target, budget));
+    if (!doctype && isXmlFile(target.name) && hasDoctype(bytes)) doctype = true;
+  }
+  if (doctype) {
+    throw new EngineInputError(
+      "xml_doctype",
+      `The '${part}' archive contains an XML file with a DOCTYPE declaration \u2014 refusing to read it.`,
+      `Das Archiv '${part}' enth\u00e4lt eine XML-Datei mit DOCTYPE-Deklaration \u2014 es wird nicht gelesen.`,
+    );
   }
 }

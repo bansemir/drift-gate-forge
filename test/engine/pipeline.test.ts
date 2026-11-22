@@ -1,3 +1,4 @@
+import { zipSync } from "fflate";
 import { describe, expect, test } from "vitest";
 import type { WaveContext } from "../../src/engine/engines/align";
 import { buildMovedIndex } from "../../src/engine/engines/movedIndex";
@@ -21,7 +22,7 @@ import { defaultWaveConfig, type WaveConfig } from "../../src/engine/models/requ
 import { type ArchiveLimits, DEFAULT_LIMITS, readCentralDirectory } from "../../src/engine/parsers/archiveGuard";
 import { parseZip } from "../../src/engine/parsers/zipReader";
 import { EngineInputError } from "../../src/engine/util/errors";
-import { buildZip, progFiles } from "./helpers/fixtureBuilder";
+import { buildZip, DOT_ABAPGIT, progFiles } from "./helpers/fixtureBuilder";
 import { canon, loadCalls, replay } from "./helpers/golden";
 
 describe("apply_policy", () => replay("apply_policy", applyPolicy));
@@ -155,6 +156,53 @@ describe("runAudit validates both archives before it parses them", () => {
     expect(cd).toBeGreaterThan(0);
     new DataView(zip.buffer).setUint32(cd + 24, 0xfffffff0, true);
     expectRefusal(auditError(GOOD_OLD, zip), "decompressed_too_large", "new");
+  });
+});
+
+// --- runAudit refuses an archive whose XML carries a DOCTYPE (xml_doctype; the user's decision of 2026-11-22) ---
+
+describe("runAudit refuses an archive whose XML carries a DOCTYPE", () => {
+  const BOM_BYTES = [0xef, 0xbb, 0xbf];
+  const utf8 = new TextEncoder();
+  const body = (xmlFile: Uint8Array): string => new TextDecoder("utf-8", { ignoreBOM: true }).decode(xmlFile.subarray(3));
+  /** A fixture XML file (BOM, declaration, document) with `insert` right behind its declaration. */
+  const behindDecl = (xmlFile: Uint8Array, insert: string): Uint8Array => {
+    const text = body(xmlFile);
+    const at = text.indexOf("?>\n") + 3;
+    return Uint8Array.from([...BOM_BYTES, ...utf8.encode(text.slice(0, at) + insert + text.slice(at))]);
+  };
+  const DECL = "<!DOCTYPE x>\n";
+  // the new side drops an AUTHORITY-CHECK that appears nowhere else in it: DR-AUTH-001 FAIL
+  const OLD = progFiles("ZX", "REPORT zx.\nAUTHORITY-CHECK OBJECT 'Z_OBJ' ID 'ACTVT' FIELD '03'.\nWRITE 'x'.\n");
+  const NEW = progFiles("ZX", "REPORT zx.\nWRITE 'x'.\n");
+  const metaDoctype = (files: Record<string, Uint8Array>): Record<string, Uint8Array> =>
+    ({ ...files, "zx.prog.xml": behindDecl(files["zx.prog.xml"]!, DECL) });
+
+  test("in the old side's metadata XML, in the new side's (formerly FAIL lowered to REVIEW), in both", () => {
+    expect(runAudit(buildZip(OLD), buildZip(NEW), defaultWaveConfig()).wave_verdict).toBe("fail");
+    expectRefusal(auditError(buildZip(metaDoctype(OLD)), buildZip(NEW)), "xml_doctype", "old");
+    expectRefusal(auditError(buildZip(OLD), buildZip(metaDoctype(NEW))), "xml_doctype", "new");
+    expectRefusal(auditError(buildZip(metaDoctype(OLD)), buildZip(metaDoctype(NEW))), "xml_doctype", "old");
+  });
+
+  test("the old archive is validated completely before the new one, and the earlier checks come first", () => {
+    expectRefusal(auditError(buildZip(metaDoctype(OLD)), NOT_A_ZIP), "xml_doctype", "old");
+    expectRefusal(auditError(NOT_A_ZIP, buildZip(metaDoctype(NEW))), "invalid_zip", "old");
+    expectRefusal(auditError(buildZip(metaDoctype(OLD)), buildZip(NEW), { max_members: 2 }), "too_many_members", "old");
+    expectRefusal(auditError(buildZip(OLD), buildZip(metaDoctype(NEW)), { max_members: 2 }), "too_many_members", "old");
+  });
+
+  test("in .abapgit.xml that declares another starting folder (formerly PASS with 0 objects)", () => {
+    // final review of plan 1, finding I6: the sources under /code/, declared in .abapgit.xml
+    const dotAbapgit = (insert: string): Uint8Array =>
+      behindDecl(Uint8Array.from([...BOM_BYTES, ...utf8.encode(body(DOT_ABAPGIT).replace("/src/", "/code/"))]), insert);
+    const wave = (files: Record<string, Uint8Array>, insert: string): Uint8Array => zipSync(
+      { ".abapgit.xml": dotAbapgit(insert), ...Object.fromEntries(Object.entries(files).map(([n, d]) => [`code/${n}`, d])) },
+      { level: 6, mtime: new Date(1980, 0, 1, 0, 0, 0) });
+    const plain = runAudit(wave(OLD, ""), wave(NEW, ""), defaultWaveConfig());
+    expect([plain.wave_verdict, plain.stats.objects_total]).toEqual(["fail", 1]);
+    expectRefusal(auditError(wave(OLD, DECL), wave(NEW, DECL)), "xml_doctype", "old");
+    expectRefusal(auditError(wave(OLD, ""), wave(NEW, DECL)), "xml_doctype", "new");
   });
 });
 

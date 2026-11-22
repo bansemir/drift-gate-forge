@@ -8,8 +8,9 @@ import {
   crc32, DEFAULT_LIMITS, readCentralDirectory, readMember, validateArchive,
 } from "../../src/engine/parsers/archiveGuard";
 import { guardFamilies } from "../../src/engine/parsers/serializerGuard";
+import { parseXml } from "../../src/engine/parsers/xml";
 import { decodeUtf8, parseZip } from "../../src/engine/parsers/zipReader";
-import { EngineInputError } from "../../src/engine/util/errors";
+import { EngineInputError, XmlParseError } from "../../src/engine/util/errors";
 import { buildZip, DOT_ABAPGIT, progFiles } from "./helpers/fixtureBuilder";
 import { replay } from "./helpers/golden";
 
@@ -425,4 +426,154 @@ test("a stream invalid beyond the declared size, in a member parse_zip never rea
     { name: "docs/blob.bin", data: new Uint8Array(0), method: 8, payload: emptyBlocks(4 * 314573, [0x07]) }]);
   expect(code(() => validateArchive(zip, "old"))).toBe("invalid_zip");
   expect([...parseZip(zip).families.keys()]).toEqual(["PROG\u0000ZX"]);
+});
+
+// --- A DOCTYPE in any XML file refuses the archive (xml_doctype; the user's decision of 2026-11-22) ------
+// The reference parses such a file (expat reads the declaration and expands internal entities); the port
+// refuses the whole archive in validateArchive, after the checks above, so that entity expansion stays out
+// and a crafted DOCTYPE cannot lower a FAIL or empty a wave. "XML file": a member whose base name ends in
+// ".xml" once lower-cased, the superset of what the reader parses.
+
+describe("a DOCTYPE in any XML file refuses the archive (xml_doctype)", () => {
+  const PROG = progFiles("ZX", "REPORT zx.\nWRITE 'x'.\n");
+  const ABAP = PROG["zx.prog.abap"]!;
+  const META = PROG["zx.prog.xml"]!; // UTF-8 with a byte order mark, as abapGit writes it
+  const BOM_BYTES = [0xef, 0xbb, 0xbf];
+  const text = (bytes: Uint8Array): string => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(3));
+  /** A fixture XML file (BOM, declaration, document) with `insert` right behind its declaration. */
+  const behindDecl = (xmlFile: Uint8Array, insert: string): Uint8Array => {
+    expect([...xmlFile.subarray(0, 3)]).toEqual(BOM_BYTES);
+    const body = text(xmlFile);
+    const at = body.indexOf("?>\n") + 3;
+    return Uint8Array.from([...BOM_BYTES, ...enc.encode(body.slice(0, at) + insert + body.slice(at))]);
+  };
+  const DECL = "<!DOCTYPE abapGit>\n";
+  /** .abapgit.xml, src/zx.prog.abap and src/zx.prog.xml as the fixtures write them, `over` replacing or adding. */
+  const archive = (over: Record<string, Uint8Array> = {}): Uint8Array => rawZip(Object.entries(
+    { ".abapgit.xml": DOT_ABAPGIT, "src/zx.prog.abap": ABAP, "src/zx.prog.xml": META, ...over })
+    .map(([name, data]) => ({ name, data })));
+
+  test("the texts name the part in both languages", () => {
+    const zip = archive({ "src/zx.prog.xml": behindDecl(META, DECL) });
+    for (const part of ["old", "new"] as const) {
+      let err: EngineInputError | null = null;
+      try { validateArchive(zip, part); } catch (e) { err = e as EngineInputError; }
+      expect(err).toBeInstanceOf(EngineInputError);
+      expect([err!.code, err!.message_en, err!.message_de]).toEqual(["xml_doctype",
+        `The '${part}' archive contains an XML file with a DOCTYPE declaration \u2014 refusing to read it.`,
+        `Das Archiv '${part}' enth\u00e4lt eine XML-Datei mit DOCTYPE-Deklaration \u2014 es wird nicht gelesen.`]);
+    }
+  });
+
+  test("in .abapgit.xml and in an object's metadata XML", () => {
+    expect(code(() => validateArchive(archive(), "old"))).toBe("no error");
+    expect(code(() => validateArchive(archive({ ".abapgit.xml": behindDecl(DOT_ABAPGIT, DECL) }), "old"))).toBe("xml_doctype");
+    expect(code(() => validateArchive(archive({ "src/zx.prog.xml": behindDecl(META, DECL) }), "new"))).toBe("xml_doctype");
+  });
+
+  test("with a byte order mark, without one, and behind a second U+FEFF the reader also skips", () => {
+    const doc = enc.encode(`${DECL}<abapGit version="v1.0.0" serializer="LCL_OBJECT_PROG" serializer_version="v1.0.0"/>\n`);
+    for (const prefix of [[], BOM_BYTES, [...BOM_BYTES, ...BOM_BYTES]]) {
+      const file = Uint8Array.from([...prefix, ...doc]);
+      expect(code(() => validateArchive(archive({ "src/zx.prog.xml": file }), "old")), `${prefix.length}`).toBe("xml_doctype");
+    }
+  });
+
+  test("behind an XML declaration and a comment, and with an internal subset", () => {
+    for (const insert of [`<!-- exported by abapGit -->\n${DECL}`, '<!DOCTYPE abapGit [<!ENTITY e "x">]>\n',
+      "<!DOCTYPE abapGit SYSTEM \"abapgit.dtd\">\n", "<?pi x?>\n<!-- c -->\n\n<!DOCTYPE abapGit>"]) {
+      expect(code(() => validateArchive(archive({ "src/zx.prog.xml": behindDecl(META, insert) }), "old")), insert).toBe("xml_doctype");
+    }
+  });
+
+  test("in an upper-case or mixed-case .XML name, which the reader lower-cases and parses", () => {
+    // the reader parses an upper-case name as the metadata file (its serializer is read)
+    const upper = rawZip([{ name: ".abapgit.xml", data: DOT_ABAPGIT }, { name: "src/zx.prog.abap", data: ABAP },
+      { name: "src/ZX.PROG.XML", data: META }]);
+    expect(code(() => validateArchive(upper, "old"))).toBe("no error");
+    expect(parseZip(upper).families.get("PROG\u0000ZX")!.serializer).toBe("LCL_OBJECT_PROG");
+    for (const name of ["src/ZX.PROG.XML", "src/zx.prog.Xml"]) {
+      const zip = rawZip([{ name: ".abapgit.xml", data: DOT_ABAPGIT }, { name: "src/zx.prog.abap", data: ABAP },
+        { name, data: behindDecl(META, DECL) }]);
+      expect(code(() => validateArchive(zip, "old")), name).toBe("xml_doctype");
+    }
+  });
+
+  test("in XML files the audit never parses: outside the starting folder, unknown types, other names", () => {
+    for (const name of ["code/zx.prog.xml", "docs/notes.xml", "src/package.devc.xml", ".ABAPGIT.XML",
+      "src/sub/zy.prog.xml", "x.xml", "src/zx.clas.locals_imp.xml"]) {
+      const zip = archive({ [name]: behindDecl(META, DECL) });
+      expect(code(() => validateArchive(zip, "old")), name).toBe("xml_doctype");
+    }
+  });
+
+  test("whatever encoding the declaration names: the reader decodes every member as UTF-8", () => {
+    // xml.ts checks the declaration's encoding for its syntax only; zipReader hands it the member decoded
+    // strictly as UTF-8. A file that is not valid UTF-8 is never parsed; it is refused all the same.
+    for (const encoding of ["UTF-16", "ISO-8859-1", "windows-1252", "EBCDIC-CP-US"]) {
+      const file = enc.encode(`<?xml version="1.0" encoding="${encoding}"?>\n${DECL}<abapGit/>\n`);
+      expect(code(() => validateArchive(archive({ "src/zx.prog.xml": file }), "old")), encoding).toBe("xml_doctype");
+    }
+    const latin1 = Uint8Array.from([...enc.encode(`<?xml version="1.0" encoding="ISO-8859-1"?>\n${DECL}<abapGit a="`), 0xe4,
+      ...enc.encode('"/>\n')]);
+    expect(decodeUtf8(latin1)[4]).toBe(false);
+    expect(code(() => validateArchive(archive({ "src/zx.prog.xml": latin1 }), "old"))).toBe("xml_doctype");
+  });
+
+  test("a UTF-16 file is not refused: the reader decodes it as UTF-8 and never sees a declaration", () => {
+    const doc = `<?xml version="1.0" encoding="UTF-16"?>\n${DECL}<abapGit/>\n`;
+    const le = Uint8Array.from([...doc].flatMap((c) => [c.charCodeAt(0), 0]));
+    const be = Uint8Array.from([...doc].flatMap((c) => [0, c.charCodeAt(0)]));
+    for (const file of [le, be, Uint8Array.from([0xff, 0xfe, ...le]), Uint8Array.from([0xfe, 0xff, ...be])]) {
+      expect(code(() => validateArchive(archive({ "src/zx.prog.xml": file }), "old"))).toBe("no error");
+      const [decoded, , , , ok] = decodeUtf8(file);
+      if (ok) {
+        // valid UTF-8 (a zero byte after or before every character): the parse fails, but not at a DOCTYPE
+        expect(() => parseXml(decoded)).toThrow(XmlParseError);
+        expect(() => parseXml(decoded)).not.toThrow("DOCTYPE");
+      }
+      expect(parseZip(archive({ "src/zx.prog.xml": file })).families.get("PROG\u0000ZX")!.serializer).toBe("");
+    }
+  });
+
+  test("a literal <!DOCTYPE in a comment or a CDATA section refuses as well (a false positive on the safe side)", () => {
+    for (const inner of ["<!-- <!DOCTYPE abapGit> -->", "<![CDATA[<!DOCTYPE abapGit>]]>"]) {
+      const doc = `<abapGit version="v1.0.0" serializer="LCL_OBJECT_PROG" serializer_version="v1.0.0">${inner}</abapGit>\n`;
+      expect(parseXml(doc).tag).toBe("abapGit"); // the reader would parse it
+      const file = Uint8Array.from([...BOM_BYTES, ...enc.encode(`<?xml version="1.0" encoding="utf-8"?>\n${doc}`)]);
+      expect(code(() => validateArchive(archive({ "src/zx.prog.xml": file }), "old")), inner).toBe("xml_doctype");
+    }
+  });
+
+  test("not refused: no declaration the reader would see, or no XML file that holds one", () => {
+    // `<!doctype` in lower case is no declaration: saxes and expat both fail on it (reference: ParseError
+    // "syntax error"), so the reader treats the file as unparseable, as the reference does.
+    expect(code(() => validateArchive(archive({ "src/zx.prog.xml": behindDecl(META, "<!doctype abapGit>\n") }), "old")))
+      .toBe("no error");
+    // an ABAP source that builds HTML, and a non-XML file
+    const html = enc.encode("REPORT zx.\nDATA(lv_html) = `<!DOCTYPE html><html></html>`.\n");
+    expect(code(() => validateArchive(archive({ "src/zx.prog.abap": html, "docs/page.html": html }), "old"))).toBe("no error");
+    // an earlier entry of a name that a later entry shadows: neither testzip() nor parse_zip reads it
+    const shadowed = rawZip([{ name: ".abapgit.xml", data: DOT_ABAPGIT }, { name: "src/zx.prog.abap", data: ABAP },
+      { name: "src/zx.prog.xml", data: behindDecl(META, DECL) }, { name: "src/zx.prog.xml", data: META }]);
+    expect(code(() => validateArchive(shadowed, "old"))).toBe("no error");
+    expect(parseZip(shadowed).families.get("PROG\u0000ZX")!.serializer).toBe("LCL_OBJECT_PROG");
+  });
+
+  test("the existing checks keep their order and precedence", () => {
+    const meta = behindDecl(META, DECL);
+    const zip = archive({ "src/zx.prog.xml": meta });
+    expect(code(() => validateArchive(zip, "old", { ...DEFAULT_LIMITS, max_zip_bytes: 10 }))).toBe("upload_too_large");
+    expect(code(() => validateArchive(zip.slice(0, zip.length - 30), "old"))).toBe("invalid_zip");
+    expect(code(() => validateArchive(zip, "old", { ...DEFAULT_LIMITS, max_members: 2 }))).toBe("too_many_members");
+    expect(code(() => validateArchive(zip, "old", { ...DEFAULT_LIMITS, max_decompressed_bytes: 5 }))).toBe("decompressed_too_large");
+    // an unreadable member before or after the XML file with the DOCTYPE: the archive is invalid_zip
+    for (const order of [0, 1]) {
+      const bad: RawMember = { name: "src/zy.prog.abap", data: SRC, crc: 1 };
+      const doctype: RawMember = { name: "src/zx.prog.xml", data: meta };
+      const members = order === 0 ? [bad, doctype] : [doctype, bad];
+      const broken = rawZip([{ name: ".abapgit.xml", data: DOT_ABAPGIT }, { name: "src/zx.prog.abap", data: ABAP }, ...members]);
+      expect(code(() => validateArchive(broken, "old")), `${order}`).toBe("invalid_zip");
+    }
+  });
 });
