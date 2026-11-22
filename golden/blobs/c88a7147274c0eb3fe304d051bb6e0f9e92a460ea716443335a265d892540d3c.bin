@@ -1,0 +1,6 @@
+REPORT zal_eq.
+FORM a.
+  lv = 2.
+  lv = 1.
+  lv = 2.
+ENDFORM.

@@ -1,0 +1,4 @@
+REPORT zal_nf2.
+FORM a.
+  lv = 1.
+ENDFORM.

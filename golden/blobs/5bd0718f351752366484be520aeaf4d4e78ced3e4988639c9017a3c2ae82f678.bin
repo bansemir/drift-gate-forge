@@ -1,0 +1,8 @@
+CLASS lcl_h IMPLEMENTATION.
+  METHOD read.
+    lv = 99.
+  ENDMETHOD.
+  METHOD save.
+    lv = 1.
+  ENDMETHOD.
+ENDCLASS.

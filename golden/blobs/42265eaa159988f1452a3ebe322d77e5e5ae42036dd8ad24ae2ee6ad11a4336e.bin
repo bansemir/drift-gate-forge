@@ -1,0 +1,13 @@
+REPORT zal_opq.
+FORM a.
+  lv = 1.
+  EXEC SQL.
+    SELECT 1 FROM t1
+  ENDEXEC.
+  lv = 2.
+  EXEC SQL.
+    UPDATE t1 SET a = 1
+  ENDEXEC.
+  lv = 5.
+  lv = 3.
+ENDFORM.

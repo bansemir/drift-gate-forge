@@ -1,0 +1,13 @@
+REPORT zal_best.
+FORM c.
+  lv_1 = 1.
+  lv_2 = 2.
+  WRITE x.
+ENDFORM.
+FORM b.
+  lv_1 = 1.
+  lv_2 = 2.
+  lv_3 = 3.
+  lv_4 = 4.
+  lv_5 = 5.
+ENDFORM.

@@ -1,0 +1,5 @@
+REPORT zal_thr2.
+FORM aqqqqqqqqqqqqqqqqqqqq.
+  lv = 1.
+  WRITE lv.
+ENDFORM.

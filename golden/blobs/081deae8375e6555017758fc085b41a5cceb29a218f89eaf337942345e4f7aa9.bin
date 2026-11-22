@@ -1,0 +1,10 @@
+REPORT zal_db.
+FORM a.
+  SELECT a FROM t1 INTO ls WHERE a = lv3.
+  SELECT a FROM t1 INTO ls WHERE a = lv4.
+  UPDATE zt2 SET s = 'E' WHERE id = '1'.
+  DELETE FROM zt4 WHERE id = lv1.
+  DELETE FROM zt4 WHERE id = lv2.
+  SELECT * FROM t3 INTO TABLE lt WHERE a = lv AND b = lv9.
+  SELECT vbeln FROM vbap INTO TABLE lt_o.
+ENDFORM.

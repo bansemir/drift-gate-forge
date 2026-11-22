@@ -1,0 +1,5 @@
+REPORT zal_dbk.
+FORM a.
+  SELECT a FROM t5 INTO ls2 WHERE a = lv.
+  SELECT x FROM tb INNER JOIN ta ON ta~k = tb~k INTO TABLE lt WHERE ta~x = lv2.
+ENDFORM.

@@ -1,0 +1,4 @@
+REPORT zal_kind2.
+MODULE x OUTPUT.
+  lv = 1.
+ENDMODULE.

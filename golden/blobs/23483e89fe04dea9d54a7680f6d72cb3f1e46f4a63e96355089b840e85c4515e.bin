@@ -1,0 +1,9 @@
+REPORT zal_rep.
+FORM a.
+  lv = 2.
+  lv = 1.
+  lv = 1.
+  lv = 1.
+  lv = 1.
+  lv = 3.
+ENDFORM.

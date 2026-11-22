@@ -1,0 +1,11 @@
+REPORT zal_dup.
+FORM dup.
+  lv = 2.
+  WRITE lv.
+ENDFORM.
+FORM dup.
+  lv = 1.
+ENDFORM.
+FORM other.
+  CLEAR ls.
+ENDFORM.

@@ -4,7 +4,8 @@ Run by `run.sh` with the reference's interpreter after the reference's own tests
 under the recorder plugin. It installs the same wrappers (`golden_recorder.install`), so its
 records land in the same files, de-duplicated against the test-run records, and are tagged
 `extra:text:<n>`, `extra:archive:<name>`, `extra:wave:<name>`, `extra:stage:<name>[:...]`,
-`extra:xml:<name>` and `extra:fugr:<name>`. At the end it completes `MANIFEST.json`.
+`extra:xml:<name>`, `extra:fugr:<name>` and `extra:align:<name>`. At the end it completes
+`MANIFEST.json`.
 
 The archive hazards come in two lists. `hazard_archives` (recorded early) is built with
 `zipfile`. `zip_format_archives` (recorded last, so that adding it only appended records) is
@@ -22,7 +23,17 @@ One stage record kind is capped, deterministically, to keep the corpus committab
 `fail_capable` is recorded, per aligned container, only for the first pair of each distinct
 match confidence (at most four pairs per container, in pair order). Each of its records
 embeds the whole aligned container, and the function reads nothing but `container.match`
-and `pair.confidence`, so the remaining pairs add bytes, not cases.
+and `pair.confidence`, so the remaining pairs add bytes, not cases. The same cap applies to
+the `extra:align` cases.
+
+`align_cases` (recorded last of all, so that adding it only appended records) are small
+old/new archive pairs aimed at the tie-breaks of `app/engines/align.py` and
+`app/engines/object_matcher.py`: the 0.6 rename threshold and its two quick-ratio pre-checks,
+the order of the rename candidates, duplicate container keys, the file order, the order of
+the objects, the interleaving of new-only entries, and the three statement stages. Their
+archives are written by `_raw_zip` with stored members. Each case names the outcome
+(container matches and pair confidences) the reference must produce, and the run fails if
+it produces another.
 """
 from __future__ import annotations
 
@@ -550,6 +561,369 @@ def record_fugr(rec: golden_recorder.Recorder) -> None:
             pass
 
 
+def _stored(*file_sets: dict[str, bytes] | list[tuple[str, bytes]]) -> bytes:
+    """`.abapgit.xml` and the files under `src/`, stored, in exactly this order; a name outside
+    ASCII is written as UTF-8 with flag bit 11."""
+    from tests.fixture_builder import DOT_ABAPGIT
+
+    members: list[dict[str, Any]] = [{"name": b".abapgit.xml", "data": DOT_ABAPGIT}]
+    for files in file_sets:
+        for name, data in (files.items() if isinstance(files, dict) else files):
+            member: dict[str, Any] = {"name": f"src/{name}".encode(), "data": data}
+            if not name.isascii():
+                member["flags"] = 0x800
+            members.append(member)
+    return _raw_zip(members)
+
+
+def _forms(*forms: tuple[str, list[str]]) -> str:
+    """FORMs with the given names and statement lines, one after the other."""
+    lines: list[str] = []
+    for name, body in forms:
+        lines += [f"FORM {name}."] + [f"  {s}" for s in body] + ["ENDFORM."]
+    return "\n".join(lines)
+
+
+def _report(name: str, *forms: tuple[str, list[str]], top: tuple[str, ...] = ()) -> dict[str, bytes]:
+    from tests.fixture_builder import prog_files
+
+    return prog_files(name, "\n".join([*top, f"REPORT {name}.", _forms(*forms)]))
+
+
+#: Characters whose UTF-16 order is the reverse of their code-point order (U+FFE0 < U+1F600).
+_BMP_HIGH, _ASTRAL = chr(0xFFE0), chr(0x1F600)
+
+
+def align_cases() -> list[tuple[str, bytes, bytes]]:
+    """(name, old archive, new archive) for the tie-breaks of the alignment, see `ALIGN_OUTCOMES`."""
+    from tests.fixture_builder import BOM, clas_files, fugr_files, prog_files
+
+    s4 = ["lv_1 = 1.", "lv_2 = 2.", "lv_3 = 3.", "lv_4 = 4."]
+    sel = "SELECT matnr FROM mara INTO ls WHERE matnr = lv."
+    clas_main = ("CLASS zcl_al_files IMPLEMENTATION.\n  METHOD read.\n    lv = {}.\n  ENDMETHOD.\n"
+                 "ENDCLASS.")
+    clas_loc = ("CLASS lcl_h IMPLEMENTATION.\n  METHOD read.\n    lv = 99.\n  ENDMETHOD.\n"
+                "  METHOD save.\n    lv = {}.\n  ENDMETHOD.\nENDCLASS.")
+
+    def clas_reversed(main: str, loc: str) -> list[tuple[str, bytes]]:
+        # locals_imp and testclasses stored before the main source: the dict order of the
+        # family is not its name order
+        files = clas_files("zcl_al_files", main, locals_imp=loc,
+                           testclasses="CLASS ltc IMPLEMENTATION.\n  METHOD read.\n  ENDMETHOD.\nENDCLASS.")
+        return sorted(files.items(), reverse=True)
+
+    def fugr(top_form: str, a: str, b: str) -> list[tuple[str, bytes]]:
+        fms = {f"Z{_BMP_HIGH}": f"FUNCTION z{_BMP_HIGH}.\n  lv = {a}.\nENDFUNCTION.",
+               f"Z{_ASTRAL}": f"FUNCTION z{_ASTRAL}.\n  lv = {b}.\nENDFUNCTION."}
+        files = fugr_files("zal_fg", {fm: {"import": [], "exceptions": []} for fm in fms}, fms)
+        files["zal_fg.fugr.lzal_fgf01.abap"] = f"FORM log_it.\n  {top_form}\nENDFORM.\n".encode()
+        return sorted(files.items(), reverse=True)
+
+    def bom(files: dict[str, bytes], name: str) -> dict[str, bytes]:
+        return {k: (BOM + v if k == name else v) for k, v in files.items()}
+
+    parts = {"locals_def": "CLASS lcl_d DEFINITION.\n  PUBLIC SECTION.\n    DATA mv_{0} TYPE i.\nENDCLASS.",
+             "macros": "DEFINE m_x.\n  lv = {0}.\nEND-OF-DEFINITION.",
+             "locals_imp": "CLASS lcl_d IMPLEMENTATION.\n  METHOD run.\n    lv = {0}.\n  ENDMETHOD.\nENDCLASS.",
+             "testclasses": "CLASS ltc IMPLEMENTATION.\n  METHOD t1.\n    lv = {0}.\n  ENDMETHOD.\nENDCLASS."}
+
+    def class_parts(n: int) -> dict[str, bytes]:
+        files = clas_files("zcl_al_parts", "CLASS zcl_al_parts IMPLEMENTATION.\n  METHOD run.\n    lv = 1.\n"
+                           "  ENDMETHOD.\nENDCLASS.")
+        for role, src in parts.items():
+            files[f"zcl_al_parts.clas.{role}.abap"] = (src.format(n) + "\n").encode()
+        return files
+
+    return [
+        # ratio exactly 0.6 = real_quick_ratio = quick_ratio (bodies of 21 and 49 characters, all 21
+        # old characters matched): renamed
+        ("rename_at_threshold",
+         _stored(_report("zal_thr", ("a", ["lv = 1."]))),
+         _stored(_report("zal_thr", ("a" + "q" * 19, ["lv = 1.", "WRITE lv."])))),
+        # one character more: real_quick_ratio 0.5915 stops the scan, removed + added
+        ("rename_past_threshold",
+         _stored(_report("zal_thr2", ("a", ["lv = 1."]))),
+         _stored(_report("zal_thr2", ("a" + "q" * 20, ["lv = 1.", "WRITE lv."])))),
+        # both quick ratios 0.6269 pass, ratio() 0.5970 fails: removed + added
+        ("rename_below_by_ratio",
+         _stored(_report("zal_thr3", ("a", ["lv = 1."]))),
+         _stored(_report("zal_thr3", ("a" + "q" * 16, ["vl = 1.", "WRITE lv."])))),
+        # A~C 0.7333 (C first in the file), A~B 0.8991: the higher ratio wins, C stays added
+        ("rename_best_ratio_wins",
+         _stored(_report("zal_best", ("a", s4))),
+         _stored(_report("zal_best", ("c", s4[:2] + ["WRITE x."]), ("b", [*s4, "lv_5 = 5."])))),
+        # four equal ratios: the positions decide, P->R and Q->S
+        ("rename_position_tiebreak",
+         _stored(_report("zal_tie", ("p", ["lv = 1.", "lv = 2."]), ("q", ["lv = 1.", "lv = 2."]))),
+         _stored(_report("zal_tie", ("r", ["lv = 1.", "lv = 2."]), ("s", ["lv = 1.", "lv = 2."])))),
+        # an identical body under another kind is never a rename
+        ("rename_kind_guard",
+         _stored(_report("zal_kind", ("a", ["lv = 1.", "lv = 2."]))),
+         _stored(prog_files("zal_kind", "REPORT zal_kind.\nMODULE b OUTPUT.\n  lv = 1.\n  lv = 2.\nENDMODULE."))),
+        # three FORM dup in OLD, two in NEW: each takes the next counterpart in source order,
+        # whatever the bodies; the third is left over and renamed to OTHER by similarity
+        ("duplicate_container_key",
+         _stored(_report("zal_dup", ("dup", ["lv = 1."]), ("dup", ["lv = 2.", "WRITE lv."]),
+                         ("dup", ["CLEAR ls."]))),
+         _stored(_report("zal_dup", ("dup", ["lv = 2.", "WRITE lv."]), ("dup", ["lv = 1."]),
+                         ("other", ["CLEAR ls."])))),
+        # FORM x and MODULE x in the same file: the kind is part of the key
+        ("same_name_other_kind",
+         _stored(_report("zal_kind2", ("x", ["lv = 1."]))),
+         _stored(prog_files("zal_kind2", "REPORT zal_kind2.\nMODULE x OUTPUT.\n  lv = 1.\nENDMODULE."))),
+        # METHOD read in the main source and in locals_imp, stored in reverse name order
+        ("same_name_files_out_of_order",
+         _stored(clas_reversed(clas_main.format(1), clas_loc.format(1))),
+         _stored(clas_reversed(clas_main.format(2), clas_loc.format(2)))),
+        # function-module includes named Z+U+FFE0 and Z+U+1F600 (code-point order differs from
+        # UTF-16 order), stored in reverse name order, plus an include with a FORM
+        ("fugr_file_order",
+         _stored(fugr("lv = 1.", "1", "1")),
+         _stored(fugr("lv = 2.", "2", "3"))),
+        # object order: by (type, name) in code points
+        ("object_order",
+         _stored(prog_files(f"z{_ASTRAL}", f"REPORT z{_ASTRAL}.\nWRITE 1."),
+                 prog_files(f"z{_BMP_HIGH}", f"REPORT z{_BMP_HIGH}.\nWRITE 1."),
+                 prog_files("zaa", "REPORT zaa.\nWRITE 1."),
+                 clas_files("zcl_al_b", "CLASS zcl_al_b IMPLEMENTATION.\nENDCLASS.")),
+         _stored(prog_files("zaa", "REPORT zaa.\nWRITE 2."),
+                 prog_files(f"z{_BMP_HIGH}", f"REPORT z{_BMP_HIGH}.\nWRITE 2."),
+                 prog_files(f"z{_ASTRAL}", f"REPORT z{_ASTRAL}.\nWRITE 2."),
+                 clas_files("zcl_al_b", "CLASS zcl_al_b IMPLEMENTATION.\nENDCLASS."))),
+        # unchanged; a BOM only (raw bytes differ, text equal); one more file; deleted; new
+        ("object_changes",
+         _stored(clas_files("zcl_al_same", "CLASS zcl_al_same IMPLEMENTATION.\nENDCLASS."),
+                 prog_files("zal_bom", "REPORT zal_bom.\nWRITE 1."),
+                 clas_files("zcl_al_more", "CLASS zcl_al_more IMPLEMENTATION.\nENDCLASS."),
+                 prog_files("zal_gone", "REPORT zal_gone.")),
+         _stored(clas_files("zcl_al_same", "CLASS zcl_al_same IMPLEMENTATION.\nENDCLASS."),
+                 bom(prog_files("zal_bom", "REPORT zal_bom.\nWRITE 1."), "zal_bom.prog.abap"),
+                 clas_files("zcl_al_more", "CLASS zcl_al_more IMPLEMENTATION.\nENDCLASS.",
+                            testclasses="CLASS ltc IMPLEMENTATION.\nENDCLASS."),
+                 prog_files("zal_fresh", "REPORT zal_fresh."))),
+        # containers and statements reordered, with a new one behind them: the anchor of a
+        # new-only entry is the running maximum of the partners before it
+        ("interleave_crossing",
+         _stored(_report("zal_cross", ("a", ["lv = 1."]), ("b", ["lv = 2."]),
+                         ("c", ["lv_1 = 1.", "lv_2 = 2.", "lv_3 = 3."]))),
+         _stored(_report("zal_cross", ("c", ["lv_3 = 3.", "lv_1 = 1.", "lv_2 = 2.", "lv_4 = 4."]),
+                         ("a", ["lv = 1."]), ("b", ["lv = 2."]), ("d", ["CLEAR ls."])))),
+        # new-only entries ahead of every partner (anchor -1): a statement before REPORT and an
+        # include whose name sorts first
+        ("interleave_new_first",
+         _stored(fugr_files("zal_nf", {"Z_AL_NF": {"import": [], "exceptions": []}},
+                            {"Z_AL_NF": "FUNCTION z_al_nf.\n  lv = 1.\nENDFUNCTION."}),
+                 _report("zal_nf2", ("a", ["lv = 1."]))),
+         _stored({**fugr_files("zal_nf", {"Z_AL_NF": {"import": [], "exceptions": []}},
+                               {"Z_AL_NF": "FUNCTION z_al_nf.\n  lv = 1.\nENDFUNCTION."}),
+                  "zal_nf.fugr.lzal_nff01.abap": b"FORM first.\n  lv = 0.\nENDFORM.\n"},
+                 _report("zal_nf2", ("a", ["lv = 1."]), top=("DATA gv TYPE i.",)))),
+        # repeated statements: stage (a) pairs them greedily in source order
+        ("statement_repeats",
+         _stored(_report("zal_rep", ("a", ["lv = 1.", "lv = 1.", "lv = 2.", "lv = 1.", "lv = 2."]))),
+         _stored(_report("zal_rep", ("a", ["lv = 2.", "lv = 1.", "lv = 1.", "lv = 1.", "lv = 1.", "lv = 3."])))),
+        # DB groups in first-appearance order: K1 2:2 ambiguous, K2 2:1 ambiguous with an
+        # ambiguous old surplus, K4 1:2 with an ambiguous new surplus, K3 1:1 unique (one WHERE
+        # conjunct changed), and a FROM change
+        ("db_groups",
+         _stored(_report("zal_db", ("a", [
+             "SELECT a FROM t1 INTO ls WHERE a = lv1.", "UPDATE zt2 SET s = 'C' WHERE id = '1'.",
+             "SELECT a FROM t1 INTO ls WHERE a = lv2.", "UPDATE zt2 SET s = 'D' WHERE id = '1'.",
+             "DELETE FROM zt4 WHERE id = lv.",
+             "SELECT * FROM t3 INTO TABLE lt WHERE a = lv AND b = lv2.",
+             "SELECT vbeln FROM vbak INTO TABLE lt_o ORDER BY vbeln."]))),
+         _stored(_report("zal_db", ("a", [
+             "SELECT a FROM t1 INTO ls WHERE a = lv3.", "SELECT a FROM t1 INTO ls WHERE a = lv4.",
+             "UPDATE zt2 SET s = 'E' WHERE id = '1'.",
+             "DELETE FROM zt4 WHERE id = lv1.", "DELETE FROM zt4 WHERE id = lv2.",
+             "SELECT * FROM t3 INTO TABLE lt WHERE a = lv AND b = lv9.",
+             "SELECT vbeln FROM vbap INTO TABLE lt_o."])))),
+        # the other two parts of the DB key: a changed INTO target is another key (unmatched on
+        # both sides); the tables are a set, so a join written the other way round is the same
+        # key (unique)
+        ("db_key_parts",
+         _stored(_report("zal_dbk", ("a", [
+             "SELECT a FROM t5 INTO ls WHERE a = lv.",
+             "SELECT x FROM ta INNER JOIN tb ON ta~k = tb~k INTO TABLE lt WHERE ta~x = lv."]))),
+         _stored(_report("zal_dbk", ("a", [
+             "SELECT a FROM t5 INTO ls2 WHERE a = lv.",
+             "SELECT x FROM tb INNER JOIN ta ON ta~k = tb~k INTO TABLE lt WHERE ta~x = lv2."])))),
+        # stage (a) took old "lv = 1" (2nd) and new "lv = 2" (3rd) elsewhere, so inside the
+        # matcher's equal block one old and one new statement are left at different offsets:
+        # they stay unmatched instead of being compacted into a unique pair
+        ("equal_block_no_compaction",
+         _stored(_report("zal_eq", ("a", ["lv = 1.", "lv = 1.", "lv = 2."]))),
+         _stored(_report("zal_eq", ("a", ["lv = 2.", "lv = 1.", "lv = 2."])))),
+        # stage (c) around anchors: 1:1 unique, 2:1 ambiguous + unmatched, 2:3 ambiguous +
+        # unmatched, a strict-mode rewrite that normalizes equal, and a non-DB MODIFY
+        ("positional_blocks",
+         _stored(_report("zal_pos", ("a", [
+             "lv = 0.", "lv_x = 1.", "WRITE 'b'.", "lv_y = 1.", "lv_y = 2.", "WRITE 'c'.", "lv_z = 1.",
+             "lv_z = 2.", "WRITE 'd'.", sel, "MODIFY SCREEN."]))),
+         _stored(_report("zal_pos", ("a", [
+             "lv = 0.", "lv_x = 9.", "WRITE 'b'.", "lv_y = 9.", "WRITE 'c'.", "lv_z = 9.", "lv_z = 8.",
+             "lv_z = 7.", "WRITE 'd'.", "SELECT matnr FROM mara INTO @ls WHERE matnr = @lv.",
+             "MODIFY SCREEN ##NEEDED."])))),
+        # opaque blocks between plain statements: every one normalizes to "EXEC SQL ...", so a
+        # changed block pairs exact with the old one; the surplus block stays unmatched, and the
+        # rewrite next to it (lv = 5 -> WRITE 'x') stays a unique 1:1 pair
+        ("opaque_between",
+         _stored(_report("zal_opq", ("a", [
+             "lv = 1.", "EXEC SQL.\n    SELECT 1 FROM t1\n  ENDEXEC.", "lv = 2.",
+             "EXEC SQL.\n    UPDATE t1 SET a = 1\n  ENDEXEC.", "lv = 5.", "lv = 3."]))),
+         _stored(_report("zal_opq", ("a", [
+             "lv = 1.", "EXEC SQL.\n    SELECT 1 FROM t1\n  ENDEXEC.", "lv = 9.",
+             "EXEC SQL.\n    UPDATE t1 SET a = 2\n  ENDEXEC.", "EXEC SQL.\n    DELETE FROM t1\n  ENDEXEC.",
+             "WRITE 'x'.", "lv = 3."])))),
+        # a statement moved to another FORM and one moved to another object
+        ("statement_moved",
+         _stored(_report("zal_mov", ("a", ["lv = 1.", "AUTHORITY-CHECK OBJECT 'Z_SEC' ID 'ACTVT' FIELD '02'."]),
+                         ("b", ["lv = 2.", "COMMIT WORK."])),
+                 _report("zal_mov2", ("c", ["lv = 3."]))),
+         _stored(_report("zal_mov", ("a", ["lv = 1."]),
+                         ("b", ["AUTHORITY-CHECK OBJECT 'Z_SEC' ID 'ACTVT' FIELD '02'.", "lv = 2."])),
+                 _report("zal_mov2", ("c", ["lv = 3.", "COMMIT WORK."])))),
+        # every lexable class part: locals_def, macros, locals_imp, testclasses
+        ("all_class_parts",
+         _stored(class_parts(1)),
+         _stored(class_parts(2))),
+    ]
+
+
+#: For each `align_cases` name, per matched object in `match_objects` order:
+#: "TYPE NAME change: KIND NAME match pairs; ..." where pairs holds one letter per pair --
+#: E exact, U unique, A ambiguous, - unmatched -- followed by `<` (old side only) or `>`
+#: (new side only) when the pair is single-sided. Characters outside ASCII are written as
+#: backslash escapes. Printed by the reference.
+ALIGN_OUTCOMES: dict[str, list[str]] = {
+    'rename_at_threshold': [
+        'PROG ZAL_THR changed: TOPLEVEL  matched E; FORM AQQQQQQQQQQQQQQQQQQQ renamed UE->E',
+    ],
+    'rename_past_threshold': [
+        'PROG ZAL_THR2 changed: TOPLEVEL  matched E; FORM AQQQQQQQQQQQQQQQQQQQQ added ->->->->; FORM A removed -<-<-<',
+    ],
+    'rename_below_by_ratio': [
+        'PROG ZAL_THR3 changed: TOPLEVEL  matched E; FORM AQQQQQQQQQQQQQQQQ added ->->->->; FORM A removed -<-<-<',
+    ],
+    'rename_best_ratio_wins': [
+        'PROG ZAL_BEST changed: TOPLEVEL  matched E; FORM C added ->->->->->; FORM B renamed UEEEE->E',
+    ],
+    'rename_position_tiebreak': [
+        'PROG ZAL_TIE changed: TOPLEVEL  matched E; FORM R renamed UEEE; FORM S renamed UEEE',
+    ],
+    'rename_kind_guard': [
+        'PROG ZAL_KIND changed: TOPLEVEL  matched E; MODULE B added ->->->->; FORM A removed -<-<-<-<',
+    ],
+    'duplicate_container_key': [
+        'PROG ZAL_DUP changed: TOPLEVEL  matched E; FORM DUP matched EA->E; FORM DUP matched EA-<E; FORM OTHER renamed UEE',
+    ],
+    'same_name_other_kind': [
+        'PROG ZAL_KIND2 changed: TOPLEVEL  matched E; MODULE X added ->->->; FORM X removed -<-<-<',
+    ],
+    'same_name_files_out_of_order': [
+        'CLAS ZCL_AL_FILES changed: TOPLEVEL  matched EE; METHOD READ matched EUE; TOPLEVEL  matched EE; METHOD READ matched EEE; METHOD SAVE matched EUE; TOPLEVEL  matched EE; METHOD READ matched EE',
+    ],
+    'fugr_file_order': [
+        'FUGR ZAL_FG changed: FORM LOG_IT matched EUE; TOPLEVEL  matched E; TOPLEVEL  matched EE; FUNCTION Z\\uffe0 matched EUE; FUNCTION Z\\U0001f600 matched EUE',
+    ],
+    'object_order': [
+        'CLAS ZCL_AL_B unchanged: TOPLEVEL  matched EE',
+        'PROG ZAA changed: TOPLEVEL  matched EU',
+        'PROG Z\\uffe0 changed: TOPLEVEL  matched EU',
+        'PROG Z\\U0001f600 changed: TOPLEVEL  matched EU',
+    ],
+    'object_changes': [
+        'CLAS ZCL_AL_MORE changed: TOPLEVEL  matched EE; TOPLEVEL  added ->->',
+        'CLAS ZCL_AL_SAME unchanged: TOPLEVEL  matched EE',
+        'PROG ZAL_BOM changed: TOPLEVEL  matched EE',
+        'PROG ZAL_FRESH new: TOPLEVEL  added ->',
+        'PROG ZAL_GONE deleted: TOPLEVEL  removed -<',
+    ],
+    'interleave_crossing': [
+        'PROG ZAL_CROSS changed: TOPLEVEL  matched E; FORM A matched EEE; FORM B matched EEE; FORM C matched EEEE->E; FORM D added ->->->',
+    ],
+    'interleave_new_first': [
+        'FUGR ZAL_NF changed: FORM FIRST added ->->->; TOPLEVEL  matched E; TOPLEVEL  matched EE; FUNCTION Z_AL_NF matched EEE',
+        'PROG ZAL_NF2 changed: TOPLEVEL  matched ->E; FORM A matched EEE',
+    ],
+    'statement_repeats': [
+        'PROG ZAL_REP changed: TOPLEVEL  matched E; FORM A matched EEEEEA->E',
+    ],
+    'db_groups': [
+        'PROG ZAL_DB changed: TOPLEVEL  matched E; FORM A matched EAAAA<AA>U->-<E',
+    ],
+    'db_key_parts': [
+        'PROG ZAL_DBK changed: TOPLEVEL  matched E; FORM A matched E->-<UE',
+    ],
+    'equal_block_no_compaction': [
+        'PROG ZAL_EQ changed: TOPLEVEL  matched E; FORM A matched EE-<E->E',
+    ],
+    'positional_blocks': [
+        'PROG ZAL_POS changed: TOPLEVEL  matched E; FORM A matched EEUEA-<EAA->EEEE',
+    ],
+    'opaque_between': [
+        'PROG ZAL_OPQ changed: TOPLEVEL  matched E; FORM A matched EEEUE->UEE',
+    ],
+    'statement_moved': [
+        'PROG ZAL_MOV changed: TOPLEVEL  matched E; FORM A matched EE-<E; FORM B matched E->E-<E',
+        'PROG ZAL_MOV2 changed: TOPLEVEL  matched E; FORM C matched EE->E',
+    ],
+    'all_class_parts': [
+        'CLAS ZCL_AL_PARTS changed: TOPLEVEL  matched EE; METHOD RUN matched EEE; TOPLEVEL  matched EEUE; TOPLEVEL  matched EE; METHOD RUN matched EUE; TOPLEVEL  matched EUE; TOPLEVEL  matched EE; METHOD T1 matched EUE',
+    ],
+}
+
+
+def align_outcome(old_zip: bytes, new_zip: bytes) -> list[str]:
+    """The `ALIGN_OUTCOMES` lines the reference produces for one case."""
+    from app.engines import align, object_matcher
+    from app.parsers import zip_reader
+
+    letters = {"exact": "E", "unique": "U", "ambiguous": "A", "unmatched": "-"}
+    lines = []
+    old_side, new_side = zip_reader.parse_zip(old_zip), zip_reader.parse_zip(new_zip)
+    for obj_type, obj_name, change, fam_old, fam_new in object_matcher.match_objects(old_side, new_side):
+        aligned = align.align_object(obj_type, obj_name, change, fam_old, fam_new)
+        parts = []
+        for c in aligned.containers:
+            pairs = "".join(letters[p.confidence.value]
+                            + ("" if p.old is not None and p.new is not None else "<" if p.new is None else ">")
+                            for p in c.pairs)
+            parts.append(f"{c.kind} {c.name} {c.match.value} {pairs}")
+        line = f"{obj_type.value} {obj_name} {change.value}: " + "; ".join(parts)
+        lines.append(line.encode("ascii", "backslashreplace").decode("ascii"))
+    return lines
+
+
+def record_align(rec: golden_recorder.Recorder) -> None:
+    """match_objects, both moved-code indexes, align_object and (capped) fail_capable on
+    `align_cases`; an outcome other than the one `ALIGN_OUTCOMES` names ends the run."""
+    from app.engines import align, object_matcher
+    from app.engines.moved_index import MovedIndex
+    from app.parsers import zip_reader
+
+    cases = align_cases()
+    if sorted(name for name, _, _ in cases) != sorted(ALIGN_OUTCOMES):
+        raise SystemExit("extra_cases: align_cases and ALIGN_OUTCOMES name different cases")
+    for name, old_zip, new_zip in cases:
+        rec.tag = f"extra:align:{name}"
+        old_side, new_side = zip_reader.parse_zip(old_zip), zip_reader.parse_zip(new_zip)
+        MovedIndex.build(new_side)
+        MovedIndex.build(old_side)
+        for obj_type, obj_name, change, fam_old, fam_new in object_matcher.match_objects(old_side, new_side):
+            aligned = align.align_object(obj_type, obj_name, change, fam_old, fam_new)
+            for container in aligned.containers:
+                confidences = set()
+                for pair in container.pairs:
+                    if pair.confidence not in confidences:
+                        confidences.add(pair.confidence)
+                        align.fail_capable(container, pair)
+        rec.tag = None
+        outcome = align_outcome(old_zip, new_zip)
+        if outcome != ALIGN_OUTCOMES[name]:
+            raise SystemExit(f"extra_cases: align case {name} gave {outcome}, expected {ALIGN_OUTCOMES[name]}")
+
+
 def write_manifest(out_dir: Path) -> None:
     import app
     from app.rules.drift_rules import CATALOG_VERSION
@@ -581,6 +955,7 @@ def main() -> None:
     record_xml_trees(rec)
     record_fugr(rec)
     record_zip_format(rec)
+    record_align(rec)
     rec.tag = None
     write_manifest(out_dir)
     print(f"golden: extra cases wrote {rec.written} records")

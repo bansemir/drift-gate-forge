@@ -1,0 +1,14 @@
+REPORT zal_pos.
+FORM a.
+  lv = 0.
+  lv_x = 9.
+  WRITE 'b'.
+  lv_y = 9.
+  WRITE 'c'.
+  lv_z = 9.
+  lv_z = 8.
+  lv_z = 7.
+  WRITE 'd'.
+  SELECT matnr FROM mara INTO @ls WHERE matnr = @lv.
+  MODIFY SCREEN ##NEEDED.
+ENDFORM.

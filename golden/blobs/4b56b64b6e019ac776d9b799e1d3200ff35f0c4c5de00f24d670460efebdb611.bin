@@ -1,0 +1,5 @@
+REPORT zal_mov2.
+FORM c.
+  lv = 3.
+  COMMIT WORK.
+ENDFORM.

@@ -1,0 +1,5 @@
+CLASS zcl_al_files IMPLEMENTATION.
+  METHOD read.
+    lv = 2.
+  ENDMETHOD.
+ENDCLASS.

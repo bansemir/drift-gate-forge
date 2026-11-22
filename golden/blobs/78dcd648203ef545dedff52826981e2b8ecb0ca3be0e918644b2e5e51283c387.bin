@@ -1,0 +1,3 @@
+FORM log_it.
+  lv = 1.
+ENDFORM.

@@ -1,0 +1,5 @@
+CLASS lcl_d IMPLEMENTATION.
+  METHOD run.
+    lv = 1.
+  ENDMETHOD.
+ENDCLASS.

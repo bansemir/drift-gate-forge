@@ -1,0 +1,4 @@
+REPORT zal_thr.
+FORM a.
+  lv = 1.
+ENDFORM.

@@ -30,6 +30,7 @@ test("hazard inputs are part of the corpus", () => {
   expect(tags("lex").filter((t) => t.startsWith("extra:text")).length).toBeGreaterThanOrEqual(14);
   expect(tags("parse_zip").filter((t) => t.startsWith("extra:archive")).length).toBeGreaterThanOrEqual(59);
   expect(tags("run_audit").filter((t) => t.startsWith("extra:wave")).length).toBeGreaterThanOrEqual(6);
+  expect(tags("align_object").filter((t) => t.startsWith("extra:align")).length).toBeGreaterThanOrEqual(31);
 });
 
 test("Unicode hazard characters survive, and the corpus files are pure ASCII", () => {

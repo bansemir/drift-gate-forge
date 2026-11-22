@@ -1,0 +1,9 @@
+REPORT zal_tie.
+FORM p.
+  lv = 1.
+  lv = 2.
+ENDFORM.
+FORM q.
+  lv = 1.
+  lv = 2.
+ENDFORM.

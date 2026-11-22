@@ -1,0 +1,4 @@
+REPORT zal_kind2.
+FORM x.
+  lv = 1.
+ENDFORM.

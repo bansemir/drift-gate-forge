@@ -1,0 +1,3 @@
+FUNCTION z_al_nf.
+  lv = 1.
+ENDFUNCTION.

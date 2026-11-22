@@ -1,0 +1,8 @@
+REPORT zal_mov.
+FORM a.
+  lv = 1.
+ENDFORM.
+FORM b.
+  AUTHORITY-CHECK OBJECT 'Z_SEC' ID 'ACTVT' FIELD '02'.
+  lv = 2.
+ENDFORM.
