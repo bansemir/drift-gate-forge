@@ -100,6 +100,13 @@ export function pyStrip(s: string, chars?: string): string {
   return cps.slice(lo, hi).join("");
 }
 
+/** str.rstrip() without arguments: strips whitespace (str.isspace) from the right end only. */
+export function pyRstrip(s: string): string {
+  let hi = s.length;
+  while (hi > 0 && isSpaceCode(s.charCodeAt(hi - 1))) hi--;
+  return hi === s.length ? s : s.slice(0, hi);
+}
+
 /** Python's string order: by Unicode code point (JavaScript's default compares UTF-16 units). */
 export function cmpStr(a: string, b: string): number {
   let i = 0;

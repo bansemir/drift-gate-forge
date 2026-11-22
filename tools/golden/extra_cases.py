@@ -5,7 +5,7 @@ under the recorder plugin. It installs the same wrappers (`golden_recorder.insta
 records land in the same files, de-duplicated against the test-run records, and are tagged
 `extra:text:<n>`, `extra:archive:<name>`, `extra:wave:<name>`, `extra:stage:<name>[:...]`,
 `extra:xml:<name>`, `extra:fugr:<name>`, `extra:align:<name>`, `extra:db:<name>`,
-`extra:rules:<name>`, `extra:structure:<name>` and `extra:policy:<name>`. At the end
+`extra:rules:<name>`, `extra:structure:<name>`, `extra:policy:<name>` and `extra:report:<name>`. At the end
 it completes `MANIFEST.json`.
 
 The archive hazards come in two lists. `hazard_archives` (recorded early) is built with
@@ -100,6 +100,17 @@ and `POLICY_OUTCOMES` name what the reference must produce for each case (per ob
 of not-audited reason and its files, the format-drift notes, every finding as rule, severity, file and the note
 appended to it; the dropped findings; the first word of each footer warning), and the run fails if it produces
 other results.
+
+`report_cases` (recorded after `pipeline_cases`, so that adding them only appended records) are `WaveAudit`s built from
+dicts and validated through the model, as `/export/markdown` does, for what only `render_markdown` sees and no pipeline
+run produces: findings of every severity and confidence, every file and line combination of the location line,
+excerpts and texts with Markdown, HTML, pipes, backticks, line breaks and trailing blanks of every kind (and of the
+look-alike code points `str.rstrip` leaves alone), every producer value and unknown ones, unknown anchors, notes with
+and without downgrade, not-audited reasons in one language only, dropped entries, footers with empty fields and
+warnings in one language only, hostile names, the full object-type, change and verdict matrix, and an empty wave. They are
+rendered in both languages (`extra:report:<name>`); `_r_expect` names facts the reference must render for some of them
+and the run fails if it renders others. `extra:report:lang_<value>` calls `render_markdown` with languages other than
+`Language.EN`/`Language.DE`, which the reference renders as German.
 """
 from __future__ import annotations
 
@@ -3747,6 +3758,242 @@ def record_pipeline(rec: golden_recorder.Recorder) -> None:
             raise SystemExit(f"extra_cases: policy case {name} gave {outcome}, expected {POLICY_OUTCOMES[name]}")
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# report cases (appended after the pipeline cases, so that adding them only appended records)
+
+REPORT_BLANKS = tuple(chr(c) for c in (0x20, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x1C, 0x1D, 0x1E, 0x1F, 0x85, 0xA0, 0x1680,
+                                       0x2000, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000))
+#: Code points that look like blanks and that `str.rstrip()` leaves alone (not `str.isspace`).
+REPORT_NOT_BLANKS = tuple(chr(c) for c in (0xFEFF, 0x200B, 0x180E, 0x00AD, 0x200C, 0x2060))
+_R_EM, _R_EN = chr(0x2014), chr(0x2013)
+
+
+def _r_audit(**kw: Any) -> dict[str, Any]:
+    """A WaveAudit as the export route receives it (`model_dump(mode="json")` of the defaults, then edited)."""
+    from app.models.audit import WaveAudit
+
+    audit = WaveAudit().model_dump(mode="json")
+    for key, value in kw.items():
+        audit[key] = value
+    return audit
+
+
+def _r_obj(name: str = "ZCL_A", obj_type: str = "CLAS", change: str = "changed", verdict: str = "pass",
+           findings: Any = (), drift: Any = (), en: str = "", de: str = "") -> dict[str, Any]:
+    return {"obj_type": obj_type, "obj_name": name, "change": change, "verdict": verdict,
+            "findings": list(findings), "format_drift": list(drift), "containers": [], "files_old": [], "files_new": [],
+            "not_audited_reason_en": en, "not_audited_reason_de": de}
+
+
+def _r_find(rule: str = "DR-DB-001", severity: str = "fail", title: tuple[str, str] = ("Title", "Titel"),
+            detail: tuple[str, str] = ("", ""), confidence: str | None = None, derived: bool = False,
+            anchors: Any = (), old: str = "", new: str = "", file: str = "", line: tuple[int, int] = (0, 0)) -> dict[str, Any]:
+    return {"rule_id": rule, "severity": severity, "title_en": title[0], "title_de": title[1],
+            "detail_en": detail[0], "detail_de": detail[1], "match_confidence": confidence, "derived_rule": derived,
+            "anchors": list(anchors), "tags": [],
+            "evidence": {"old_excerpt": old, "new_excerpt": new, "file": file, "line_start": line[0], "line_end": line[1]}}
+
+
+def _r_note(file: str, en: str, de: str, downgrade: bool = False) -> dict[str, Any]:
+    return {"file": file, "note_en": en, "note_de": de, "downgrade": downgrade}
+
+
+def report_cases() -> list[tuple[str, dict[str, Any]]]:
+    """(name, WaveAudit as a dict): audits that only the renderer can tell apart from pipeline audits (the model
+    is validated from the dict, as `/export/markdown` does with `MarkdownExportRequest`)."""
+    from app.rules.doc_references import DOC_REFERENCES
+
+    cases: list[tuple[str, dict[str, Any]]] = []
+
+    def add(name: str, **kw: Any) -> None:
+        cases.append((name, _r_audit(**kw)))
+
+    add("empty")
+    add("empty_named", wave_name="Wave 1", producer_declared="smartshift", wave_verdict="review")
+    add("verdict_fail", wave_name=" ", wave_verdict="fail",
+        stats={"objects_total": 3, "objects_changed": 1, "objects_new": 2, "objects_deleted": 4, "objects_unchanged": 5,
+               "objects_not_audited": 6, "findings_fail": 7, "findings_review": 8, "findings_info": 9})
+    add("stats_extremes", stats={"objects_total": 0, "objects_changed": -1, "objects_new": 10 ** 12, "objects_deleted": 1,
+                                 "objects_unchanged": 22, "objects_not_audited": 333, "findings_fail": 4444,
+                                 "findings_review": 55555, "findings_info": 666666})
+    for i, producer in enumerate(["sap_ccm_agent", "joule_abap_ai", "smartshift", "panaya", "copilot_generic", "other",
+                                  "unknown", "", "SMARTSHIFT", "constructor", " unknown", "a|b _x_ `c`", "__proto__"]):
+        add(f"producer_{i}", wave_name="P", producer_declared=producer)
+    add("severities", wave_name="all", wave_verdict="fail", objects=[
+        _r_obj("ZCL_A", "CLAS", "changed", "fail", [
+            _r_find("DR-A", "fail", confidence="exact", file="a.clas.abap", line=(1, 1), detail=("d en", "d de")),
+            _r_find("DR-B", "review", confidence="unique", file="b.clas.abap", line=(2, 5)),
+            _r_find("DR-C", "info", confidence="ambiguous", line=(7, 0)),
+            _r_find("DR-D", "fail", confidence="unmatched", file="d.clas.abap"),
+            _r_find("DR-E", "review", derived=True),
+            _r_find("DR-F", "info", derived=True, confidence="exact")]),
+        _r_obj("ZIF_B", "INTF", "new", "review", [_r_find("DR-G", "review", confidence="exact")]),
+        _r_obj("ZREP_C", "PROG", "deleted", "pass", []),
+        _r_obj("ZFG_D", "FUGR", "unchanged", "pass", [_r_find("DR-H", "info")]),
+        _r_obj("x.devc.xml", "UNKNOWN", "new", "pass", [_r_find("DR-I", "fail")], en="inventoried", de="inventarisiert")])
+    add("counts", objects=[_r_obj("ZCL_COUNTS", findings=[_r_find(f"R{i}", sev) for i, sev in enumerate(
+        ["fail"] * 3 + ["review"] * 2 + ["info"] * 7 + ["review", "fail"])])])
+    for i, (ls, le) in enumerate([(0, 0), (10, 0), (10, 10), (10, 12), (10, 9), (0, 5), (-1, 0), (-1, -1), (3, -2),
+                                  (1, 1000000)]):
+        for j, file in enumerate(["", "zcl_a.clas.abap", "a b`c|d.abap"]):
+            add(f"location_{i}_{j}", objects=[_r_obj(findings=[_r_find(file=file, line=(ls, le))])])
+    detail_texts = ["", "x", " ", "line1\nline2", "a | b", "# h", "```", "<b>x</b>", "t" + chr(0x85), "multi\r\nline\r\n"]
+    for i, text in enumerate(detail_texts):
+        add(f"detail_{i}", objects=[_r_obj(findings=[_r_find(detail=(text, ""), title=("T " + text, "")),
+                                                     _r_find(detail=("", text), title=("", "T " + text))])])
+    excerpts = ["", "x", "SELECT * FROM t.\n  ORDER BY x.", "```\ncode\n```", "a | b", "# not a heading", "<script>x</script>",
+                "line\r\nline2\r\n", "tail   ", "tail\n\n", "\n", " ", "`tick`", "ab" * 4000]
+    for i, ex in enumerate(excerpts):
+        for j, (old, new) in enumerate([(ex, ""), ("", ex), (ex, "n"), ("o", ex)]):
+            add(f"excerpt_{i}_{j}", objects=[_r_obj(findings=[_r_find(old=old, new=new, anchors=["note_1785057"])])])
+    add("anchors", objects=[_r_obj(findings=[
+        _r_find("A1", anchors=list(DOC_REFERENCES)),
+        _r_find("A2", anchors=["no_such_key"]),
+        _r_find("A3", anchors=["", "note_1785057", "note_1785057"]),
+        _r_find("A4", anchors=["constructor", "__proto__", "toString", "NOTE_1785057", " note_1785057"]),
+        _r_find("A5", anchors=[]),
+        _r_find("A6", anchors=["a|b `c`"])])])
+    add("findings_none", objects=[_r_obj("ZCL_A"), _r_obj("ZCL_B", "INTF", "unchanged", "pass")])
+    for kind, chars in (("blank", REPORT_BLANKS), ("keep", REPORT_NOT_BLANKS)):
+        for ch in chars:
+            h = f"{ord(ch):04x}"
+            add(f"findings_tail_{kind}_{h}", objects=[_r_obj(findings=[_r_find(detail=("end" + ch * 2, "ende" + ch))])])
+            add(f"findings_tail_anchor_{kind}_{h}", objects=[_r_obj(findings=[
+                _r_find(detail=("a", "b"), new="x" + ch, anchors=["note_1785057"])])])
+            add(f"drift_tail_{kind}_{h}", objects=[_r_obj(drift=[_r_note("f.xml", "note" + ch, "notiz" + ch * 3)])])
+            add(f"drift_tail_marker_{kind}_{h}", objects=[_r_obj(drift=[_r_note("f" + ch, "note" + ch, "n" + ch, True)])])
+            add(f"unstripped_{kind}_{h}", objects=[_r_obj(en="why" + ch, de="warum" + ch)], policy_result={
+                "profile_name": "p" + ch, "dropped": [{"rule_id": "R", "tag": "t", "obj_name": "n" + ch}]},
+                footer={"app_version": "1" + ch, "rule_catalog_version": "c" + ch, "input_sha256_old": "",
+                        "input_sha256_new": "", "timestamp_utc": "", "serializer_warnings_en": ["w" + ch],
+                        "serializer_warnings_de": ["x" + ch]})
+    for ch in (chr(0x20), chr(0x0A), chr(0x85)):
+        add(f"findings_all_blank_{ord(ch):04x}", objects=[_r_obj(findings=[_r_find(title=(ch, ch), detail=(ch, ch))])])
+    add("drift", objects=[
+        _r_obj("ZCL_A", drift=[_r_note("zcl_a.clas.xml", "serializer_version mismatch", "Abweichung", True),
+                               _r_note("zcl_a.clas.json", "AFF switch", "AFF-Wechsel", False)]),
+        _r_obj("ZCL_B"),
+        _r_obj("ZIF_C", "INTF", "new", "review", findings=[_r_find()], drift=[_r_note("a|b", "# x", "`y`", True)]),
+        _r_obj("x.tabl.xml", "UNKNOWN", drift=[_r_note("", "", "", False)])])
+    add("drift_only_one", objects=[_r_obj("ZCL_A", drift=[_r_note("f.xml", "only", "nur")])])
+    for i, (en, de) in enumerate([("", ""), ("only en", ""), ("", "nur de"), ("both", "beide"), (" ", " "), ("a|b", "# c"),
+                                  ("x" * 5000, "y")]):
+        add(f"not_audited_{i}", objects=[_r_obj("ZCL_A", en=en, de=de), _r_obj("x.devc.xml", "UNKNOWN", "unchanged", "pass",
+                                                                              en=en, de=de)])
+    add("policy_empty", policy_result={"profile_name": "", "dropped": []})
+    add("policy_dropped", policy_result={"profile_name": "default", "dropped": [
+        {"rule_id": "DR-SUP-001", "tag": "sup:CI_NOORDER", "obj_name": "ZCL_A"},
+        {"rule_id": "", "tag": "", "obj_name": ""},
+        {"rule_id": "R|1", "tag": "a b", "obj_name": "# x\n`y`"},
+        {"rule_id": "DR-SUP-001", "tag": "sup:CI_NOORDER", "obj_name": "ZCL_A"}]})
+    add("footer_empty", footer={"app_version": "", "rule_catalog_version": "", "input_sha256_old": "",
+                                "input_sha256_new": "", "timestamp_utc": "", "serializer_warnings_en": [],
+                                "serializer_warnings_de": []})
+    add("footer_full", footer={"app_version": "9.9.9", "rule_catalog_version": "2026-08-17.1", "input_sha256_old": "a" * 64,
+                               "input_sha256_new": "b" * 64, "timestamp_utc": "2026-11-22T10:00:00Z",
+                               "serializer_warnings_en": ["w1", "w2 | x", ""], "serializer_warnings_de": ["x1", "", "x3 `c`"]})
+    add("footer_warnings_en_only", footer={"app_version": "v", "rule_catalog_version": "", "input_sha256_old": "x",
+                                           "input_sha256_new": "", "timestamp_utc": "t", "serializer_warnings_en": ["only en"],
+                                           "serializer_warnings_de": []})
+    add("footer_warnings_de_only", footer={"app_version": "v", "rule_catalog_version": "c", "input_sha256_old": "",
+                                           "input_sha256_new": "y", "timestamp_utc": "", "serializer_warnings_en": [],
+                                           "serializer_warnings_de": ["nur de"]})
+    nasty = ["", "a|b", "# head", "`code`", "```", "<b>x</b>", "a\nb", "a\r\nb", "x\n", "  x  ", "\U0001F600", "W" + chr(0xE4) + "ve " + _R_EM + " 1",
+             "x" * 3000, "constructor", "[l](http://x)", "| a | b |"]
+    for i, n in enumerate(nasty):
+        add(f"names_{i}", wave_name=n, producer_declared=n,
+            objects=[_r_obj(n, "CLAS", "changed", "review", [_r_find(rule=n, title=(n, n), file=n, line=(1, 1), detail=(n, n))],
+                            drift=[_r_note(n, n, n, True)], en=n, de=n)],
+            policy_result={"profile_name": n, "dropped": [{"rule_id": n, "tag": n, "obj_name": n}]},
+            footer={"app_version": n, "rule_catalog_version": n, "input_sha256_old": n, "input_sha256_new": n, "timestamp_utc": n,
+                    "serializer_warnings_en": [n], "serializer_warnings_de": [n]})
+    objs = []
+    for t in ("CLAS", "INTF", "PROG", "FUGR", "UNKNOWN"):
+        for c in ("changed", "new", "deleted", "unchanged"):
+            for v in ("pass", "review", "fail"):
+                objs.append(_r_obj(f"Z_{t}_{c}_{v}", t, c, v, [_r_find(severity="info")] if v == "fail" else []))
+    for wv in ("pass", "review", "fail"):
+        add(f"matrix_{wv}", wave_verdict=wv, objects=objs)
+    add("order", objects=[_r_obj("ZZZ", findings=[_r_find("DR-9", "info"), _r_find("DR-1", "fail")]), _r_obj("AAA", "INTF"),
+                          _r_obj("ZZZ", findings=[_r_find("DR-5", "review")]), _r_obj("mmm", "PROG", findings=[_r_find("DR-0")])])
+    return cases
+
+
+def _r_expect() -> dict[str, list[tuple[str, str]]]:
+    """Facts the reference must render for some cases: (language, text that must occur). `report_cases` names the
+    cases; a case that is not here is checked for nothing but being rendered in both languages."""
+    em, en = _R_EM, _R_EN
+    return {
+        "empty": [("en", f"- Wave: {em}\n"), ("en", f"- Producer (declared): {em} ("), ("en", "## Verdict Overview\n\nNo objects in this wave."),
+                  ("en", f"| Timestamp (UTC) | {em} |\n\nSerializer warnings:\n- None."), ("de", "Keine Objekte in dieser Welle.")],
+        "empty_named": [("en", "- Wave: Wave 1\n"), ("en", "- Producer (declared): SmartShift ("), ("en", "**REVIEW** (_rule-based")],
+        "verdict_fail": [("en", "- Wave:  \n"), ("en", f"| Findings {em} FAIL | 7 |"), ("en", f"| Findings {em} INFO | 9 |"),
+                         ("de", f"| Befunde {em} FEHLGESCHLAGEN | 7 |")],
+        "stats_extremes": [("en", "| Objects new | 1000000000000 |"), ("en", "| Objects changed | -1 |")],
+        "producer_0": [("en", "Producer (declared): SAP CCM agent (")],
+        "producer_6": [("en", "Producer (declared): Not declared (")],
+        "producer_7": [("en", f"Producer (declared): {em} (")],
+        "producer_8": [("en", "Producer (declared): SMARTSHIFT (")],
+        "producer_9": [("en", "Producer (declared): constructor (")],
+        "producer_10": [("en", "Producer (declared):  unknown (")],
+        "severities": [("en", f"#### DR-A {em} Title"), ("en", "- Location: `a.clas.abap`, line 1\n"),
+                       ("en", f"- Location: `b.clas.abap`, lines 2{en}5\n"), ("en", "- Location: line 7\n"),
+                       ("en", "- Location: `d.clas.abap`\n"), ("en", "### Unknown x.devc.xml"), ("de", "### Unbekannt x.devc.xml"),
+                       ("en", "- _derived rule_"), ("de", "- Match-Konfidenz: nicht zugeordnet")],
+        "counts": [("en", "| ZCL_COUNTS | CLAS | Changed | PASS | 4/3/7 |")],
+        "location_3_1": [("en", f"- Location: `zcl_a.clas.abap`, lines 10{en}12\n")],
+        "location_4_1": [("en", f"- Location: `zcl_a.clas.abap`, lines 10{en}9\n")],
+        "location_2_1": [("en", "- Location: `zcl_a.clas.abap`, line 10\n")],
+        "location_5_1": [("en", "- Location: `zcl_a.clas.abap`\n")],
+        "location_6_0": [("en", "- Location: line -1\n")],
+        "location_8_0": [("en", f"- Location: lines 3{en}-2\n")],
+        "location_0_0": [("en", "- Severity: **FAIL**\n\n##")],
+        "anchors": [("en", "- Documentation anchors:\n  - SAP Note 1785057"), ("en", "  - unknown reference (no_such_key)"),
+                    ("en", "  - unknown reference ()"), ("en", "  - unknown reference (constructor)"),
+                    ("en", "  - unknown reference (NOTE_1785057)"), ("de", "  - unbekannte Referenz (no_such_key)")],
+        "findings_none": [("en", "## Findings\n\nNo findings in this wave.\n\n## Format Drift Notes")],
+        "drift": [("en", f"### CLAS ZCL_A\n- `zcl_a.clas.xml`: serializer_version mismatch (downgraded FAIL{chr(0x2192)}REVIEW)\n- `zcl_a.clas.json`: AFF switch\n\n###"),
+                  ("en", "### Unknown x.tabl.xml\n- ``:\n\n## Inventoried, not audited"), ("de", "- `zcl_a.clas.json`: AFF-Wechsel\n")],
+        "not_audited_0": [("en", "## Inventoried, not audited\n\nNo inventoried-but-not-audited objects.")],
+        "not_audited_4": [("en", "- **CLAS ZCL_A**:  \n")],
+        "policy_dropped": [("en", "| DR-SUP-001 | sup:CI_NOORDER | ZCL_A |\n|  |  |  |"), ("en", "| R|1 | a b | # x\n`y` |")],
+        "footer_empty": [("en", f"| App version |  |"), ("en", f"| Rule catalog version | {em} |")],
+        "footer_warnings_en_only": [("en", "\n- only en\n"), ("de", "\n- Keine.\n")],
+        "footer_warnings_de_only": [("en", "\n- None.\n"), ("de", "\n- nur de\n")],
+        "order": [("en", "| ZZZ | CLAS | Changed | PASS | 1/0/1 |\n| AAA | INTF"), ("en", "### CLAS ZZZ\n\n#### DR-9")],
+    }
+
+
+def record_report(rec: golden_recorder.Recorder) -> None:
+    """`render_markdown` on `report_cases` in both languages, then on one audit with languages that are neither
+    `Language.EN` nor `Language.DE`. A text that does not carry what `_r_expect` names ends the run."""
+    from app.formatter import output
+    from app.models.audit import WaveAudit
+    from app.models.enums import Language
+
+    cases, expect = report_cases(), _r_expect()
+    names = [name for name, _ in cases]
+    if len(set(names)) != len(names) or not set(expect) <= set(names):
+        raise SystemExit("extra_cases: report_cases has duplicate names, or _r_expect names a case it does not have")
+    for name, audit in cases:
+        model = WaveAudit.model_validate(audit)
+        rec.tag = f"extra:report:{name}"
+        texts = {"en": output.render_markdown(model, Language.EN), "de": output.render_markdown(model, Language.DE)}
+        rec.tag = None
+        for lang, snippet in expect.get(name, []):
+            if snippet not in texts[lang]:
+                raise SystemExit(f"extra_cases: report case {name} ({lang}) does not render {snippet!r}")
+    # `lang is Language.EN` is false for every other value, `"en"` and `"de"` as plain strings included (a plain `"en"`
+    # renders German in the reference, and is left out here: the corpus cannot tell it from `Language.EN`).
+    model = WaveAudit.model_validate(dict(cases)["severities"])
+    german = output.render_markdown(model, Language.DE)
+    for other in ("fr", "", "EN", "DE", "de-DE", "de"):
+        rec.tag = f"extra:report:lang_{other or 'empty'}"
+        if output.render_markdown(model, other) != german:  # type: ignore[arg-type]
+            raise SystemExit(f"extra_cases: render_markdown with language {other!r} did not render the German report")
+    rec.tag = None
+
+
 def write_manifest(out_dir: Path) -> None:
     import app
     from app.rules.drift_rules import CATALOG_VERSION
@@ -3783,6 +4030,7 @@ def main() -> None:
     record_rules(rec)
     record_structure(rec)
     record_pipeline(rec)
+    record_report(rec)
     rec.tag = None
     write_manifest(out_dir)
     print(f"golden: extra cases wrote {rec.written} records")

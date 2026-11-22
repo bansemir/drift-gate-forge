@@ -2,12 +2,14 @@ import { createHash } from "node:crypto";
 import { expect, test } from "vitest";
 import {
   cmpStr,
+  codePointSet,
   isPySpace,
   PY_SPACE_CLASS,
   pySplit,
   pySplitLines,
   PY_DIGIT_CLASS,
   pyLower,
+  pyRstrip,
   pyStrip,
   pyUpper,
   sortedStr,
@@ -187,4 +189,21 @@ test("PY_DIGIT_CLASS matches exactly the code points of CPython's re \\d", () =>
   const got: number[] = [];
   for (let c = 0; c <= 0x10ffff; c++) if (re.test(String.fromCodePoint(c))) got.push(c);
   expect([got.length, sha256(got)]).toEqual(PY_DIGITS);
+});
+
+test("pyRstrip follows str.rstrip() over every code point and strips the right end only", () => {
+  // The whitespace code points of CPython 3.12 (chr(c).isspace(), printed by the reference interpreter).
+  const isSpace = codePointSet("9-d,1c-20,85,a0,1680,2000-200a,2028-2029,202f,205f,3000");
+  const wrong: string[] = [];
+  for (let c = 0; c <= 0x10ffff; c++) {
+    if (c >= 0xd800 && c <= 0xdfff) continue;
+    const ch = String.fromCodePoint(c);
+    if (pyRstrip("x" + ch) !== (isSpace(c) ? "x" : "x" + ch)) wrong.push(c.toString(16));
+    if (pyRstrip(ch + "x") !== ch + "x") wrong.push(c.toString(16) + " left");
+  }
+  expect(wrong).toEqual([]);
+  expect(pyRstrip(" \t a b \u00a0\n\x1f\x85")).toBe(" \t a b");
+  expect(pyRstrip("   ")).toBe("");
+  expect(pyRstrip("")).toBe("");
+  expect(pyRstrip("a\ufeff")).toBe("a\ufeff");
 });

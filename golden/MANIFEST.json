@@ -31,7 +31,7 @@
     "object_verdict": 36,
     "parse_fugr_functions": 21,
     "parse_zip": 334,
-    "render_markdown": 32,
+    "render_markdown": 605,
     "run_audit": 33,
     "sequence_matcher": 334,
     "split_containers": 19,
