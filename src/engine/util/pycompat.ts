@@ -91,13 +91,33 @@ export function pyStrip(s: string, chars?: string): string {
     while (hi > lo && isSpaceCode(s.charCodeAt(hi - 1))) hi--;
     return s.slice(lo, hi);
   }
+  // By code point (a surrogate pair is one, any other UTF-16 unit one, as Array.from splits), scanning
+  // offsets from both ends and slicing once; the string is never turned into an array.
   const set = new Set(Array.from(chars));
-  const cps = Array.from(s);
   let lo = 0;
-  let hi = cps.length;
-  while (lo < hi && set.has(cps[lo]!)) lo++;
-  while (hi > lo && set.has(cps[hi - 1]!)) hi--;
-  return cps.slice(lo, hi).join("");
+  let hi = s.length;
+  while (lo < hi) {
+    const width = s.codePointAt(lo)! > 0xffff ? 2 : 1;
+    if (!set.has(s.slice(lo, lo + width))) break;
+    lo += width;
+  }
+  while (hi > lo) {
+    // the code point that ends at `hi`: a pair when a low surrogate follows a high one (a high
+    // surrogate is never the second half of a pair, so this is the forward split read backwards)
+    const pair = hi - 2 >= lo && isLowSurrogate(s.charCodeAt(hi - 1)) && isHighSurrogate(s.charCodeAt(hi - 2));
+    const width = pair ? 2 : 1;
+    if (!set.has(s.slice(hi - width, hi))) break;
+    hi -= width;
+  }
+  return lo === 0 && hi === s.length ? s : s.slice(lo, hi);
+}
+
+function isHighSurrogate(u: number): boolean {
+  return u >= 0xd800 && u <= 0xdbff;
+}
+
+function isLowSurrogate(u: number): boolean {
+  return u >= 0xdc00 && u <= 0xdfff;
 }
 
 /** str.rstrip() without arguments: strips whitespace (str.isspace) from the right end only. */
@@ -132,18 +152,37 @@ export function sortedStr(xs: Iterable<string>): string[] {
 // Code points that CPython 3.12 (Unicode 15.0) leaves unchanged under str.upper() but newer Unicode
 // data upper-cases. toUpperCase() follows the ICU data of the running Node (Unicode 17.0 under
 // Node 26), so without this list the result would depend on the runtime.
-const PY_UPPER_UNCHANGED: ReadonlySet<number> = (() => {
+const PY_UPPER_UNCHANGED_LIST: readonly number[] = (() => {
   const cps = [0x019b, 0x0264, 0x1c8a, 0xa7cd, 0xa7cf, 0xa7d3, 0xa7d5, 0xa7db];
   for (let c = 0x10d70; c <= 0x10d85; c++) cps.push(c);
   for (let c = 0x16ebb; c <= 0x16ed3; c++) cps.push(c);
-  return new Set(cps);
+  return cps;
 })();
+const PY_UPPER_UNCHANGED: ReadonlySet<number> = new Set(PY_UPPER_UNCHANGED_LIST);
+/** The smallest pinned code point: anything below it needs no set lookup. */
+const PY_UPPER_UNCHANGED_MIN = PY_UPPER_UNCHANGED_LIST.reduce((a, b) => Math.min(a, b));
 
-/** str.upper(): full case mapping (U+00DF -> "SS"), code point by code point, as in CPython 3.12. */
+/**
+ * str.upper(): full case mapping (U+00DF -> "SS") of every code point, as in CPython 3.12.
+ * toUpperCase() maps each code point without looking at its neighbours (the only conditional mappings
+ * of Unicode's SpecialCasing.txt that are not language-specific are for lower case), so applying it to
+ * a whole stretch equals applying it code point by code point. It is applied to the stretches between
+ * the pinned code points, which are kept as they are; the string is never split into code points.
+ */
 export function pyUpper(s: string): string {
   let out = "";
-  for (const ch of s) out += PY_UPPER_UNCHANGED.has(ch.codePointAt(0)!) ? ch : ch.toUpperCase();
-  return out;
+  let from = 0; // start of the stretch not yet written to `out`
+  let i = 0;
+  while (i < s.length) {
+    const c = s.codePointAt(i)!;
+    const width = c > 0xffff ? 2 : 1;
+    if (c >= PY_UPPER_UNCHANGED_MIN && PY_UPPER_UNCHANGED.has(c)) {
+      out += s.slice(from, i).toUpperCase() + s.slice(i, i + width);
+      from = i + width;
+    }
+    i += width;
+  }
+  return from === 0 ? s.toUpperCase() : out + s.slice(from).toUpperCase();
 }
 
 /**
@@ -173,12 +212,15 @@ export function codePointSet(spec: string): (c: number) => boolean {
 // Code points that CPython 3.12 (Unicode 15.0) leaves unchanged under str.lower() but newer Unicode
 // data lower-cases (Unicode 16.0 and 17.0 added these capitals). Unicode never re-targets an existing
 // case pair, so the same list is right for every Node from Unicode 15.0 to 17.0.
-const PY_LOWER_UNCHANGED: ReadonlySet<number> = (() => {
+const PY_LOWER_UNCHANGED_LIST: readonly number[] = (() => {
   const cps = [0x1c89, 0xa7cb, 0xa7cc, 0xa7ce, 0xa7d2, 0xa7d4, 0xa7da, 0xa7dc];
   for (let c = 0x10d50; c <= 0x10d65; c++) cps.push(c);
   for (let c = 0x16ea0; c <= 0x16eb8; c++) cps.push(c);
-  return new Set(cps);
+  return cps;
 })();
+const PY_LOWER_UNCHANGED: ReadonlySet<number> = new Set(PY_LOWER_UNCHANGED_LIST);
+/** The smallest code point that pyLower must treat by itself: U+03A3 or a pinned one. */
+const PY_LOWER_SPECIAL_MIN = PY_LOWER_UNCHANGED_LIST.reduce((a, b) => Math.min(a, b), 0x3a3);
 
 // CPython 3.12's _PyUnicode_IsCaseIgnorable (Unicode 15.0), printed by the reference interpreter.
 // The Final_Sigma rule of str.lower() reads it; JavaScript's \p{Case_Ignorable} follows the
@@ -279,6 +321,11 @@ function isFinalSigma(cps: readonly number[], i: number): boolean {
  * newer than Unicode 15.0 left unchanged. Lone surrogates stay as they are.
  */
 export function pyLower(s: string): string {
+  // Fast path: without U+03A3 and without a pinned code point, the whole string is lower-cased at once.
+  // toLowerCase() has exactly one context rule, Final_Sigma (U+03A3); every other code point maps
+  // without regard to its neighbours (U+0130 to "i" + U+0307 included), so on such a string the whole
+  // equals the code-point-by-code-point result below.
+  if (!hasLowerSpecial(s)) return s.toLowerCase();
   const cps = Array.from(s, (ch) => ch.codePointAt(0)!);
   let out = "";
   for (let i = 0; i < cps.length; i++) {
@@ -291,6 +338,17 @@ export function pyLower(s: string): string {
     out += PY_LOWER_UNCHANGED.has(c) ? ch : ch.toLowerCase();
   }
   return out;
+}
+
+/** True when `s` holds U+03A3 or a code point of PY_LOWER_UNCHANGED. */
+function hasLowerSpecial(s: string): boolean {
+  let i = 0;
+  while (i < s.length) {
+    const c = s.codePointAt(i)!;
+    if (c >= PY_LOWER_SPECIAL_MIN && (c === 0x3a3 || PY_LOWER_UNCHANGED.has(c))) return true;
+    i += c > 0xffff ? 2 : 1;
+  }
+  return false;
 }
 
 /**

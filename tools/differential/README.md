@@ -173,6 +173,11 @@ check has no counterpart in the reference).
   result is written into each record, in the format of `t05-lexer/fuzzcmp.js`, which compares.
   `astral_stats.js <file.jsonl> ...` counts what the inputs contain.
 
+- `upper_new_vs_old.js` (written in the final review) and `lower_new_vs_old.js` compare `pyUpper` and
+  `pyLower` of a build of the changed code (`build2/engine/`) with a build of the code before
+  (`build/engine/`), both next to the script: every code point alone and in context, chunks of all
+  code points in order, and random strings over the code points that matter.
+
 ```sh
 $PY spread_ref.py 200000 ref; node spread_cmp.js "$B" ref 200000
 for s in 1 2 3 4; do $PY gen_astral.py astral$s.jsonl $s 5000; node ../t05-lexer/fuzzcmp.js "$B" astral$s.jsonl; done
