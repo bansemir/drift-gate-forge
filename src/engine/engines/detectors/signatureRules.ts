@@ -157,7 +157,11 @@ export function detectFugrSignatureDrift(obj: AlignedObject): Finding[] {
       );
       continue;
     }
-    findings.push(...compareFm(obj, fmName, oldSig, newSig, file));
+    // A loop, not `findings.push(...compareFm(...))`: a spread passes one call argument per finding, and V8
+    // throws a RangeError above about 120,000 arguments (a function module can lose that many parameters).
+    for (const finding of compareFm(obj, fmName, oldSig, newSig, file)) {
+      findings.push(finding);
+    }
   }
   return findings;
 }

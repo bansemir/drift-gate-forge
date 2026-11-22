@@ -1,12 +1,15 @@
 import { describe, expect, test, vi } from "vitest";
-import type { AlignedObject, WaveContext } from "../../src/engine/engines/align";
+import { alignObject, type AlignedObject, type WaveContext } from "../../src/engine/engines/align";
 import { detectContainerRestructured, detectDeletedSecurityInventory, detectEncodingDeviation, detectMetadataChanged, detectTestclassesShrunk } from "../../src/engine/engines/detectors/hygieneRules";
 import { loadAll } from "../../src/engine/engines/detectors/index";
 import { DETECTOR_REGISTRY, type Detector } from "../../src/engine/engines/detectors/registry";
 import { detectFugrSignatureDrift } from "../../src/engine/engines/detectors/signatureRules";
+import { matchObjects } from "../../src/engine/engines/objectMatcher";
+import { parseZip } from "../../src/engine/parsers/zipReader";
 import type { FileRole } from "../../src/engine/models/enums";
 import type { FileBlob, ObjectFamily } from "../../src/engine/models/parsed";
 import { DRIFT_RULES, RULES_BY_ID } from "../../src/engine/rules/catalogs";
+import { buildZip } from "./helpers/fixtureBuilder";
 import { expectSame, loadCalls, replay } from "./helpers/golden";
 
 describe("detector hyg_encoding", () => replay("detector__hyg_encoding", detectEncodingDeviation));
@@ -210,5 +213,61 @@ describe("detectMetadataChanged compares metadata of any nesting depth", () => {
       file.text = withDoctype(file.text.replace(/^<\?xml[^>]*\?>\n/, ""));
     }
     expect(detectMetadataChanged(obj)).toEqual([]);
+  });
+});
+
+// --- one function module with a very large number of findings -------------------------------------
+//
+// `findings.push(...compareFm(...))` passed one call argument per finding, and V8 throws a RangeError
+// above about 120,000 arguments (125,000 at the top of the stack, fewer deeper in it), where the reference
+// returns every finding. A function module that loses 200,000 parameters is several MB of archive, well inside
+// the upload limits. The test builds the two archives in code and runs the port's own chain up to the
+// detector (`parseZip`, `matchObjects`, `alignObject`; the wave context is not an argument of this detector). Expected texts: the reference prints, for the same shape with 3 removed parameters (`P0`..`P2`),
+// DR-SIG-001 / FAIL / "Function module Z_BIG: IMPORTING parameter P0 was removed - existing callers passing
+// it will fail." (and the German twin), old excerpt = the parameter, file `zg.fugr.xml`; and, compared in
+// scratch for the full 200,000-parameter shape, the same 200,000 findings in the order P0 .. P199999.
+describe("detectFugrSignatureDrift on a function module that loses 200,000 parameters", () => {
+  const COUNT = 200_000;
+  const text = new TextEncoder();
+
+  function groupArchive(parameters: number): Uint8Array {
+    const rows = Array.from({ length: parameters }, (_, j) => `<RSIMP><PARAMETER>P${j}</PARAMETER></RSIMP>`).join("");
+    const doc = metadataDoc(`<FUNCTIONS><item><FUNCNAME>Z_BIG</FUNCNAME><IMPORT>${rows}</IMPORT></item></FUNCTIONS>`);
+    const body = text.encode(doc);
+    const bytes = new Uint8Array(BOM_BYTES.length + body.length);
+    bytes.set(BOM_BYTES);
+    bytes.set(body, BOM_BYTES.length);
+    return buildZip({ "zg.fugr.xml": bytes });
+  }
+
+  test("every removed parameter is one finding, none is lost to the call stack", () => {
+    const oldSide = parseZip(groupArchive(COUNT));
+    const newSide = parseZip(groupArchive(0));
+    const matches = matchObjects(oldSide, newSide).filter(([, , change]) => change !== "unchanged");
+    expect(matches.map(([type, name, change]) => [type, name, change])).toEqual([["FUGR", "ZG", "changed"]]);
+    const [type, name, change, familyOld, familyNew] = matches[0]!;
+    const found = detectFugrSignatureDrift(alignObject(type, name, change, familyOld, familyNew));
+    expect(found).toHaveLength(COUNT);
+    const expected = (j: number) => ({
+      rule_id: "DR-SIG-001",
+      severity: "fail",
+      detail_en: `Function module Z_BIG: IMPORTING parameter P${j} was removed \u2014 existing callers passing it will fail.`,
+      detail_de:
+        `Funktionsbaustein Z_BIG: IMPORTING-Parameter P${j} wurde entfernt \u2014 bestehende Aufrufer, die ihn ` +
+        "\u00fcbergeben, schlagen fehl.",
+      old_excerpt: `P${j}`,
+      file: "zg.fugr.xml",
+    });
+    for (const j of [0, 1, COUNT - 2, COUNT - 1]) {
+      const f = found[j]!;
+      expect({
+        rule_id: f.rule_id,
+        severity: f.severity,
+        detail_en: f.detail_en,
+        detail_de: f.detail_de,
+        old_excerpt: f.evidence.old_excerpt,
+        file: f.evidence.file,
+      }).toEqual(expected(j));
+    }
   });
 });
