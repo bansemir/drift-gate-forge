@@ -1,0 +1,30 @@
+app:
+  id: ari:cloud:ecosystem::app/REPLACED-BY-FORGE-REGISTER
+  runtime:
+    name: nodejs24.x
+modules:
+  jira:issuePanel:
+    - key: drift-gate-panel
+      resource: panel
+      resolver:
+        function: resolver
+      render: native
+      title:
+        i18n: panel.title
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  function:
+    - key: resolver
+      handler: index.handler
+resources:
+  - key: panel
+    path: src/frontend/panel/index.tsx
+translations:
+  resources:
+    - key: en-US
+      path: locales/en-US.json
+    - key: de-DE
+      path: locales/de-DE.json
+  fallback:
+    default: en-US
+permissions:
+  scopes: []

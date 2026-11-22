@@ -6,7 +6,7 @@ export default tseslint.config(
     ignores: ["node_modules", "dist", "coverage", ".superpowers", "golden", "tools/differential"],
   },
   {
-    files: ["src/**/*.ts", "test/**/*.ts"],
+    files: ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts"],
     extends: [...tseslint.configs.recommended],
   },
 );
