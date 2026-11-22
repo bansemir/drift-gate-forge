@@ -1,12 +1,18 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import type { AlignedContainer, AlignedObject, WaveContext } from "../../src/engine/engines/align";
+import { alignObject, type AlignedContainer, type AlignedObject, type WaveContext } from "../../src/engine/engines/align";
 import { detectAuthCount, detectLockCount } from "../../src/engine/engines/detectors/authLockRules";
 import { DETECTOR_REGISTRY, type Detector } from "../../src/engine/engines/detectors/registry";
 import { detectNewSuppression } from "../../src/engine/engines/detectors/suppressionRules";
 import { detectCommitInSelect } from "../../src/engine/engines/detectors/txnRules";
+import { buildMovedIndex } from "../../src/engine/engines/movedIndex";
+import { matchObjects } from "../../src/engine/engines/objectMatcher";
 import { findBlocks, lex } from "../../src/engine/lang/lexer";
+import { parseZip } from "../../src/engine/parsers/zipReader";
 import type { ObjectFamily } from "../../src/engine/models/parsed";
 import { RULES_BY_ID } from "../../src/engine/rules/catalogs";
+import { buildZip, progFiles } from "./helpers/fixtureBuilder";
 import { expectSame, loadCalls, replay } from "./helpers/golden";
 
 describe("detector auth_count", () => replay("detector__auth_count", detectAuthCount));
@@ -129,5 +135,60 @@ describe("txn_commit_in_select reads the loops in statement order whatever the o
     expect(after.blocks.map((b) => [b.open_index, b.close_index])).toEqual([[0, 2], [3, 5]]);
     const found = detectCommitInSelect(obj, { moved_index: { _hashes: new Set() }, moved_index_old: { _hashes: new Set() } });
     expect(found.map((f) => [f.severity, f.evidence.line_start, f.evidence.new_excerpt])).toEqual([["fail", 5, "COMMIT WORK."]]);
+  });
+});
+
+// One statement with a long literal and thousands of distinct pragmas. The reference keeps its
+// (normalized text, id) pairs as tuples whose hash reuses the text's cached hash. A key made of the
+// text and the id as one string is a new string per id, and V8 hashes a string of more than 16,383
+// units by its length alone, so thousands of such keys collide and every probe compares the whole
+// text: 14 s for 4,000 ids on a 27 KB archive. The pairs are two map levels instead.
+describe("sup_new on one long statement with many pragmas", () => {
+  const statement = (literal: number, pragmas: number): string =>
+    `lv = '${"A".repeat(literal)}'${Array.from({ length: pragmas }, (_, i) => ` ##P${String(i).padStart(3, "0")}`).join("")}.`;
+  const program = (lines: string[]): Uint8Array =>
+    buildZip(progFiles("zsup_big", `REPORT zsup_big.\nFORM a.\n${lines.map((line) => `  ${line}\n`).join("")}ENDFORM.`));
+  const pseudo = 'lv_x = 1. "#EC CI_NOORDER';
+
+  /** The three shapes: the statement only on the old side, on both sides, and with one pragma more. */
+  const shapes = (literal: number, pragmas: number): Record<string, [string[], string[]]> => {
+    const one = statement(literal, pragmas);
+    return {
+      A: [[one, "lv_x = 1."], [pseudo]],
+      B: [[one, "lv_x = 1."], [one, pseudo]],
+      C: [[one, "lv_x = 1."], [statement(literal, pragmas + 1), "lv_x = 1."]],
+    };
+  };
+
+  const detect = (oldLines: string[], newLines: string[]) => {
+    const oldSide = parseZip(program(oldLines));
+    const newSide = parseZip(program(newLines));
+    const ctx = { moved_index: buildMovedIndex(newSide), moved_index_old: buildMovedIndex(oldSide) };
+    const [type, name, change, familyOld, familyNew] = matchObjects(oldSide, newSide)[0]!;
+    const aligned = alignObject(type, name, change, familyOld, familyNew);
+    const started = performance.now();
+    const found = detectNewSuppression(aligned, ctx);
+    return { found, seconds: (performance.now() - started) / 1000 };
+  };
+
+  const expected = JSON.parse(readFileSync(join(__dirname, "data", "sup-pragmas-expected.json"), "utf8")) as Record<string, unknown[]>;
+
+  test.each(["A", "B", "C"])("shape %s with a 200-character literal and 3 pragmas gives what the reference prints", (name) => {
+    const [oldLines, newLines] = shapes(200, 3)[name]!;
+    expectSame([detect(oldLines, newLines).found], expected[name]);
+  });
+
+  test.each([
+    ["A", "fail", "sup:CI_NOORDER", 3],
+    ["B", "fail", "sup:CI_NOORDER", 4],
+    ["C", "review", "sup:P4000", 3],
+  ] as const)("shape %s with a 20,000-character literal and 4,000 pragmas: one finding, in well under a second", (name, severity, tag, line) => {
+    const [oldLines, newLines] = shapes(20000, 4000)[name]!;
+    const { found, seconds } = detect(oldLines, newLines);
+    expect(found.map((f) => [f.rule_id, f.severity, f.tags, f.evidence.line_start, f.evidence.file])).toEqual([
+      ["DR-SUP-001", severity, [tag], line, "zsup_big.prog.abap"],
+    ]);
+    expect(found[0]!.evidence.new_excerpt).toBe(name === "C" ? statement(20000, 4001) : pseudo);
+    expect(seconds).toBeLessThan(1);
   });
 });

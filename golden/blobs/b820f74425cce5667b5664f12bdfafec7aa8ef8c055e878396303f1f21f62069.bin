@@ -1,0 +1,8 @@
+REPORT zr_s17.
+FORM a.
+  lv = 1.
+  EXEC SQL.
+  UPDATE t SET x = 1
+ENDEXEC. "#EC CI_SUBRC
+  lv_y = 1. "#EC CI_SUBRC
+ENDFORM.

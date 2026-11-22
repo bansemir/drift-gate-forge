@@ -24,9 +24,9 @@
 // consulted by the reference at all: an id counts as cataloged whichever way it was written.
 //
 // Python semantics kept on purpose:
-// - a tuple key (normalized, id) is the JSON array `[normalized, id]` as the key of a Map or Set,
-//   and `sorted(best)` orders the tuples by (normalized, id) in code-point order, which a sort of
-//   the JSON text would not do (it compares `"` with the characters after a shorter text);
+// - a tuple key (normalized, id) is two map levels, the text first and its ids below it, never one
+//   key made of both (see `suppressionPairs`); `sorted(best)` is the texts in code-point order and,
+//   inside each, the ids in code-point order, which is the order of the tuples;
 // - `frozenset((*pragmas, *pseudo_comments))` drops duplicates; `sorted` of it is `sortedStr`;
 // - `ident in _idents(old_stmt)` is a membership test, `old_stmt` may be absent (empty set);
 // - `previous is None or outcome[0] < previous[0]` keeps the first occurrence unless a strictly
@@ -37,7 +37,7 @@ import { newEvidence, newFinding, type Finding } from "../../models/audit";
 import type { FindingSeverity, MatchConfidence } from "../../models/enums";
 import type { Statement } from "../../models/lexcore";
 import { RULES_BY_ID, SUPPRESSION_CATALOG } from "../../rules/catalogs";
-import { cmpStr, pySplit, pyStrip, sortedStr } from "../../util/pycompat";
+import { pySplit, pyStrip, sortedStr } from "../../util/pycompat";
 import {
   failCapable,
   type AlignedContainer,
@@ -140,17 +140,17 @@ function quoted(raw: string, quotes: readonly [string, string] = QUOTES_EN, limi
 
 // --- detection ----------------------------------------------------------------------
 
-/** The key of a (normalized statement text, suppression id) tuple in a Map or Set. */
-function pairKey(normalized: string, ident: string): string {
-  return JSON.stringify([normalized, ident]);
-}
-
 /**
- * (normalized statement text, suppression id) pairs across every container of one side. The ids are
- * the union of a statement's pragmas and pseudo comments; `opaque` statements are skipped.
+ * The (normalized statement text, suppression id) pairs across every container of one side, as the
+ * ids of each text: the reference's `set[tuple[str, str]]`. The ids are the union of a statement's
+ * pragmas and pseudo comments; `opaque` statements are skipped (a trailing `"#EC` after `ENDEXEC.`
+ * does attach to one, so this skip is load-bearing). The text is one key and the ids are the keys
+ * below it, never one key made of both: a statement with thousands of ids would otherwise put its
+ * long text into thousands of keys, which V8 hashes by length alone from 16,384 units on, so the
+ * keys collide and every probe compares the whole text.
  */
-function suppressionPairs(containers: readonly AlignedContainer[], side: "old" | "new"): Set<string> {
-  const out = new Set<string>();
+function suppressionPairs(containers: readonly AlignedContainer[], side: "old" | "new"): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
   for (const container of containers) {
     const c = container[side];
     if (c === null) {
@@ -161,7 +161,12 @@ function suppressionPairs(containers: readonly AlignedContainer[], side: "old" |
         continue;
       }
       for (const ident of [...stmt.pragmas, ...stmt.pseudo_comments]) {
-        out.add(pairKey(stmt.normalized, ident));
+        let idents = out.get(stmt.normalized);
+        if (idents === undefined) {
+          idents = new Set<string>();
+          out.set(stmt.normalized, idents);
+        }
+        idents.add(ident);
       }
     }
   }
@@ -375,33 +380,41 @@ export function detectNewSuppression(obj: AlignedObject, ctx: WaveContext): Find
   }
   const oldPairs = suppressionPairs(obj.containers, "old");
   const oldTexts = normalizedTexts(obj.containers, "old");
-  const best = new Map<string, { normalized: string; ident: string; outcome: Outcome }>();
+  // `best[(normalized, ident)]` as text -> id -> outcome; the tuple is the two levels.
+  const best = new Map<string, Map<string, Outcome>>();
   for (const container of obj.containers) {
     for (const pair of container.pairs) {
       const stmt = pair.new;
       if (stmt === null || stmt.opaque) {
         continue;
       }
+      const oldIdents = oldPairs.get(stmt.normalized);
       for (const ident of sortedIdents(stmt)) {
-        const key = pairKey(stmt.normalized, ident);
-        if (oldPairs.has(key)) {
+        if (oldIdents !== undefined && oldIdents.has(ident)) {
           continue; // 1: pre-existing pair
         }
         const outcome = classify(obj, ctx, container, pair, stmt, ident, oldTexts);
-        const previous = best.get(key);
-        if (previous === undefined || outcome[0] < previous.outcome[0]) {
-          best.set(key, { normalized: stmt.normalized, ident, outcome });
+        let byIdent = best.get(stmt.normalized);
+        if (byIdent === undefined) {
+          byIdent = new Map<string, Outcome>();
+          best.set(stmt.normalized, byIdent);
+        }
+        const previous = byIdent.get(ident);
+        if (previous === undefined || outcome[0] < previous[0]) {
+          byIdent.set(ident, outcome);
         }
       }
     }
   }
-  // `sorted(best)`: the (normalized, id) tuples in code-point order.
-  const entries = [...best.values()].sort((a, b) => cmpStr(a.normalized, b.normalized) || cmpStr(a.ident, b.ident));
+  // `sorted(best)`: the (normalized, id) tuples in code-point order - the texts, then the ids of each.
   const out: Finding[] = [];
-  for (const entry of entries) {
-    const finding = entry.outcome[1];
-    if (finding !== null) {
-      out.push(finding);
+  for (const normalized of sortedStr(best.keys())) {
+    const byIdent = best.get(normalized)!;
+    for (const ident of sortedStr(byIdent.keys())) {
+      const finding = byIdent.get(ident)![1];
+      if (finding !== null) {
+        out.push(finding);
+      }
     }
   }
   return out;

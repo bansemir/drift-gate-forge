@@ -1,0 +1,86 @@
+{
+ "A": [
+  [
+   {
+    "rule_id": "DR-SUP-001",
+    "severity": "fail",
+    "title_en": "New check suppression added",
+    "title_de": "Neue Pr\u00fcfungs-Unterdr\u00fcckung hinzugef\u00fcgt",
+    "detail_en": "New suppression CI_NOORDER added to \u201clv_x = 1. \"#EC CI_NOORDER\u201d in zsup_big.prog.abap of ZSUP_BIG \u2014 the statement itself is unchanged and carried no CI_NOORDER before. SAP's governed alternative is the ATC exemption workflow.",
+    "detail_de": "Neue Unterdr\u00fcckung CI_NOORDER zu \u201elv_x = 1. \"#EC CI_NOORDER\u201c in zsup_big.prog.abap von ZSUP_BIG hinzugef\u00fcgt \u2014 die Anweisung selbst ist unver\u00e4ndert und trug vorher kein CI_NOORDER. SAPs geregelte Alternative ist der ATC-Exemption-Workflow.",
+    "match_confidence": null,
+    "derived_rule": false,
+    "anchors": [
+     "abap_pragma",
+     "abap_pseudo_comment"
+    ],
+    "tags": [
+     "sup:CI_NOORDER"
+    ],
+    "evidence": {
+     "old_excerpt": "lv_x = 1.",
+     "new_excerpt": "lv_x = 1. \"#EC CI_NOORDER",
+     "file": "zsup_big.prog.abap",
+     "line_start": 3,
+     "line_end": 3
+    }
+   }
+  ]
+ ],
+ "B": [
+  [
+   {
+    "rule_id": "DR-SUP-001",
+    "severity": "fail",
+    "title_en": "New check suppression added",
+    "title_de": "Neue Pr\u00fcfungs-Unterdr\u00fcckung hinzugef\u00fcgt",
+    "detail_en": "New suppression CI_NOORDER added to \u201clv_x = 1. \"#EC CI_NOORDER\u201d in zsup_big.prog.abap of ZSUP_BIG \u2014 the statement itself is unchanged and carried no CI_NOORDER before. SAP's governed alternative is the ATC exemption workflow.",
+    "detail_de": "Neue Unterdr\u00fcckung CI_NOORDER zu \u201elv_x = 1. \"#EC CI_NOORDER\u201c in zsup_big.prog.abap von ZSUP_BIG hinzugef\u00fcgt \u2014 die Anweisung selbst ist unver\u00e4ndert und trug vorher kein CI_NOORDER. SAPs geregelte Alternative ist der ATC-Exemption-Workflow.",
+    "match_confidence": null,
+    "derived_rule": false,
+    "anchors": [
+     "abap_pragma",
+     "abap_pseudo_comment"
+    ],
+    "tags": [
+     "sup:CI_NOORDER"
+    ],
+    "evidence": {
+     "old_excerpt": "lv_x = 1.",
+     "new_excerpt": "lv_x = 1. \"#EC CI_NOORDER",
+     "file": "zsup_big.prog.abap",
+     "line_start": 4,
+     "line_end": 4
+    }
+   }
+  ]
+ ],
+ "C": [
+  [
+   {
+    "rule_id": "DR-SUP-001",
+    "severity": "review",
+    "title_en": "New check suppression added",
+    "title_de": "Neue Pr\u00fcfungs-Unterdr\u00fcckung hinzugef\u00fcgt",
+    "detail_en": "New suppression P003 added to \u201clv = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\u2026\u201d in zsup_big.prog.abap of ZSUP_BIG \u2014 the statement itself is unchanged and carried no P003 before. The ID is not in the suppression catalog \u2014 unknown IDs are always flagged, never silently dropped.",
+    "detail_de": "Neue Unterdr\u00fcckung P003 zu \u201elv = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\u2026\u201c in zsup_big.prog.abap von ZSUP_BIG hinzugef\u00fcgt \u2014 die Anweisung selbst ist unver\u00e4ndert und trug vorher kein P003. Die ID steht nicht im Unterdr\u00fcckungskatalog \u2014 unbekannte IDs werden immer markiert, nie stumm verworfen.",
+    "match_confidence": null,
+    "derived_rule": false,
+    "anchors": [
+     "abap_pragma",
+     "abap_pseudo_comment"
+    ],
+    "tags": [
+     "sup:P003"
+    ],
+    "evidence": {
+     "old_excerpt": "lv = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' ##P000 ##P001 ##P002.",
+     "new_excerpt": "lv = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' ##P000 ##P001 ##P002 ##P003.",
+     "file": "zsup_big.prog.abap",
+     "line_start": 3,
+     "line_end": 3
+    }
+   }
+  ]
+ ]
+}

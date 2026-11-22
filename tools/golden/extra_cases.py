@@ -1709,6 +1709,31 @@ def rule_cases() -> list[tuple[str, bytes, bytes]]:
         st(rep("zr_qs", ("a", ["lv = 1."]))),
         st(rep("zr_qs", ("a", _cut_statements("lv_t = '", "'. \"#EC CI_NOORDER")),
                          ("b", _cut_statements("DATA lv_t TYPE string ##NEEDED VALUE '", "'.")))))
+    # (recorded last, so that adding them only appended records)
+    # native SQL carries a trailing pseudo comment (`ENDEXEC. "#EC ...` is attached to the opaque
+    # statement by the lexer): the new side only, both sides, the old side only - no finding, the
+    # skip of an opaque statement is what keeps a harmless native-SQL block quiet; the same id on an
+    # ordinary statement next to it is still reported
+    def native(tail: str = "") -> str:
+        return "EXEC SQL.\n  UPDATE t SET x = 1\nENDEXEC." + tail
+
+    cataloged = ' "#EC CI_SUBRC'
+    add("sup_opaque_new_only",
+        st(rep("zr_s14", ("a", ["lv = 1.", native()]))),
+        st(rep("zr_s14", ("a", ["lv = 1.", native(cataloged)]))))
+    add("sup_opaque_both_sides",
+        st(rep("zr_s15", ("a", ["lv = 1.", native(cataloged)]))),
+        st(rep("zr_s15", ("a", ["lv = 2.", native(cataloged)]))))
+    add("sup_opaque_old_only",
+        st(rep("zr_s16", ("a", ["lv = 1.", native(cataloged)]))),
+        st(rep("zr_s16", ("a", ["lv = 1.", native()]))))
+    add("sup_opaque_and_ordinary",
+        st(rep("zr_s17", ("a", ["lv = 1.", native(), "lv_y = 1."]))),
+        st(rep("zr_s17", ("a", ["lv = 1.", native(cataloged), sup("lv_y = 1", pseudo="CI_SUBRC")]))))
+    # the ids of one statement are ordered in code points too (U+FFE0 before a character outside the BMP)
+    add("sup_id_order",
+        st(rep("zr_s18", ("a", ["lv = 0."]))),
+        st(rep("zr_s18", ("a", ["lv = 0.", sup("lv = 7", pragma=f"X{_ASTRAL} X{_BMP_HIGH} X{_ASTRAL}A")]))))
     _ = nbsp
     return cases
 
@@ -1734,7 +1759,8 @@ def _rule_label(finding: Any) -> str:
         branch += " " + "/".join(g for group in counts for g in group if g)
     quoted = re.search(chr(0x201C) + "(.*?)" + chr(0x201D), detail)
     size = f" q{len(quoted.group(1))}" if quoted and chr(0x2026) in detail else ""
-    return f"{rule} {finding.severity.value} L{finding.evidence.line_start} {branch}{size}"
+    label = f"{rule} {finding.severity.value} L{finding.evidence.line_start} {branch}{size}"
+    return label.encode("ascii", "backslashreplace").decode("ascii")
 
 
 RULE_OUTCOMES: dict[str, list[str]] = {
@@ -2021,6 +2047,25 @@ RULE_OUTCOMES: dict[str, list[str]] = {
         'DR-SUP-001 fail L17 no-counterpart cataloged sup:CI_NOORDER q115; '
         'DR-SUP-001 fail L9 no-counterpart cataloged sup:CI_NOORDER q120; '
         'DR-SUP-001 fail L20 no-counterpart cataloged sup:CI_NOORDER q116',
+    ],
+    'sup_opaque_new_only': [
+        'PROG ZR_S14 changed: ',
+    ],
+    'sup_opaque_both_sides': [
+        'PROG ZR_S15 changed: ',
+    ],
+    'sup_opaque_old_only': [
+        'PROG ZR_S16 changed: ',
+    ],
+    'sup_opaque_and_ordinary': [
+        'PROG ZR_S17 changed: '
+        'DR-SUP-001 fail L7 same-text cataloged sup:CI_SUBRC',
+    ],
+    'sup_id_order': [
+        'PROG ZR_S18 changed: '
+        'DR-SUP-001 review L4 no-counterpart uncataloged sup:X\\uffe0; '
+        'DR-SUP-001 review L4 no-counterpart uncataloged sup:X\\U0001f600; '
+        'DR-SUP-001 review L4 no-counterpart uncataloged sup:X\\U0001f600A',
     ],
 }
 
