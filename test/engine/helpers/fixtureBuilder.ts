@@ -12,12 +12,27 @@ const utf8 = (s: string): Uint8Array => new TextEncoder().encode(s);
 
 export const BOM = Uint8Array.of(0xef, 0xbb, 0xbf);
 
-function withBom(body: string): Uint8Array {
+/** `body` in UTF-8 behind a byte order mark, as abapGit writes an XML file. */
+export function withBom(body: string): Uint8Array {
   const bytes = utf8(body);
   const out = new Uint8Array(BOM.length + bytes.length);
   out.set(BOM);
   out.set(bytes, BOM.length);
   return out;
+}
+
+/** The text of an XML file written by this builder: its bytes behind the byte order mark, as UTF-8. */
+export function xmlBody(xmlFile: Uint8Array): string {
+  if (!BOM.every((b, i) => xmlFile[i] === b)) throw new Error("xmlBody: the file does not start with a byte order mark");
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(xmlFile.subarray(BOM.length));
+}
+
+/** An XML file of this builder (BOM, declaration, document) with `insert` right behind its declaration. */
+export function behindDecl(xmlFile: Uint8Array, insert: string): Uint8Array {
+  const body = xmlBody(xmlFile);
+  const end = body.indexOf("?>\n");
+  if (end < 0) throw new Error("behindDecl: the file has no XML declaration");
+  return withBom(body.slice(0, end + 3) + insert + body.slice(end + 3));
 }
 
 function xml(serializer: string, serializerVersion: string, inner: string): Uint8Array {

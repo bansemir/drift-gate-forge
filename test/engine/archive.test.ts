@@ -11,7 +11,7 @@ import { guardFamilies } from "../../src/engine/parsers/serializerGuard";
 import { parseXml } from "../../src/engine/parsers/xml";
 import { decodeUtf8, parseZip } from "../../src/engine/parsers/zipReader";
 import { EngineInputError, XmlParseError } from "../../src/engine/util/errors";
-import { buildZip, DOT_ABAPGIT, progFiles } from "./helpers/fixtureBuilder";
+import { behindDecl, BOM, buildZip, DOT_ABAPGIT, progFiles } from "./helpers/fixtureBuilder";
 import { replay } from "./helpers/golden";
 
 // parse_zip raises more than BadZipFile (zlib.error is named "error"); every one is invalid_zip.
@@ -438,15 +438,7 @@ describe("a DOCTYPE in any XML file refuses the archive (xml_doctype)", () => {
   const PROG = progFiles("ZX", "REPORT zx.\nWRITE 'x'.\n");
   const ABAP = PROG["zx.prog.abap"]!;
   const META = PROG["zx.prog.xml"]!; // UTF-8 with a byte order mark, as abapGit writes it
-  const BOM_BYTES = [0xef, 0xbb, 0xbf];
-  const text = (bytes: Uint8Array): string => new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(3));
-  /** A fixture XML file (BOM, declaration, document) with `insert` right behind its declaration. */
-  const behindDecl = (xmlFile: Uint8Array, insert: string): Uint8Array => {
-    expect([...xmlFile.subarray(0, 3)]).toEqual(BOM_BYTES);
-    const body = text(xmlFile);
-    const at = body.indexOf("?>\n") + 3;
-    return Uint8Array.from([...BOM_BYTES, ...enc.encode(body.slice(0, at) + insert + body.slice(at))]);
-  };
+  const BOM_BYTES = [...BOM];
   const DECL = "<!DOCTYPE abapGit>\n";
   /** .abapgit.xml, src/zx.prog.abap and src/zx.prog.xml as the fixtures write them, `over` replacing or adding. */
   const archive = (over: Record<string, Uint8Array> = {}): Uint8Array => rawZip(Object.entries(
