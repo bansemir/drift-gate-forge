@@ -150,6 +150,21 @@ to 13 wrote (copied to `src_bins/*.bin`, not kept) into `src_pairs.jsonl`; `src_
 compares `checkObjectPair` with `runAudit` on two one-file archives (no reference run: the single-object
 check has no counterpart in the reference).
 
+### `fixwave/` (final fix wave of the branch)
+
+- `build.sh <outdir> <engine-src-dir>`: the build above, for any copy of `src/engine` (the wave built
+  the code before its changes from `git archive a2b5d63 src` into scratch, with a `node_modules`
+  symbolic link next to it, and the changed code from the repository).
+- `spread_ref.py <n> <dir>` prints the reference's result for the four former spread sites (n FORMs;
+  n pragmas in an empty chain element; n pragmas in a chain element; n `"#EC` lines in a chain
+  element) and writes them to `<dir>`; `spread_cmp.js <build> <dir> <n>` compares the port's.
+- `commas_ref.py [n ...]` prints the reference's statements for chain elements with trailing commas
+  and for `DATA: x(` + n commas + `).`; `commas_time.js <build> n ...` times that shape in the port.
+
+```sh
+$PY spread_ref.py 200000 ref; node spread_cmp.js "$B" ref 200000
+```
+
 ## Not kept
 
 - Task 9 (sequence matcher, 42,000 pairs): the reference side was run by a command that was not saved,

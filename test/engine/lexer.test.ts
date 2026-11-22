@@ -149,3 +149,37 @@ describe("200,000 elements at a former spread site of the lexer", () => {
     expect(st[1]).toEqual({ ...tail, line_start: N + 2, line_end: N + 2, pragmas: [], pseudo_comments: ids });
   }, 30_000);
 });
+
+// The chain element's `"".join(raw_parts).strip().rstrip(",").strip()` (final review of the branch):
+// the port's /,+$/ retried from every comma of a run that is not at the end of the text, so
+// `DATA: x(` + 160,000 commas + `).` took 38 s (the reference: 66 ms). Expected values printed by the
+// reference (tools/differential/fixwave/commas_ref.py [n ...]); for the long shape the reference gives
+// one statement whatever n is, raw = the source (length n + 10), tokens DATA X ( ), and the
+// 200,000-comma statement was compared with the reference's in full once in scratch.
+describe("trailing commas of a chain element", () => {
+  test("a run of commas that does not end the element is linear", () => {
+    const N = 200_000;
+    const src = "DATA: x(" + ",".repeat(N) + ").";
+    const t0 = performance.now();
+    const st = lex(src);
+    const ms = performance.now() - t0;
+    expect(st.map((s) => [s.raw === src, s.raw.length, s.tokens, s.normalized, s.chain_head, s.line_start, s.line_end])).toEqual([
+      [true, N + 10, ["DATA", "X", "(", ")"], "DATA X ( )", "DATA", 1, 1],
+    ]);
+    expect(ms).toBeLessThan(2000);
+  }, 30_000);
+
+  test("raw and tokens of elements with trailing commas, as the reference prints them", () => {
+    const cases: [string, [string, string[], number, number][]][] = [
+      ["DATA: a, b.", [["DATA: a", ["DATA", "A"], 1, 1], ["DATA: b.", ["DATA", "B"], 1, 1]]],
+      ["DATA: f( 1,,,", [["DATA: f( 1", ["DATA", "F", "(", "1"], 1, 1]]],
+      ["DATA: g( 1, 2 ,, ,", [["DATA: g( 1, 2 ,,", ["DATA", "G", "(", "1", "2"], 1, 1]]],
+      ["DATA: h(,,x,,\n", [["DATA: h(,,x", ["DATA", "H", "(", "X"], 1, 1]]],
+      ["DATA: k , , l.", [["DATA: k", ["DATA", "K"], 1, 1], ["DATA: l.", ["DATA", "L"], 1, 1]]],
+      ["DATA:\n  m ,\n  n.", [["DATA: m", ["DATA", "M"], 1, 2], ["DATA: n.", ["DATA", "N"], 3, 3]]],
+    ];
+    for (const [src, want] of cases) {
+      expect(lex(src).map((s) => [s.raw, s.tokens, s.line_start, s.line_end]), JSON.stringify(src)).toEqual(want);
+    }
+  });
+});

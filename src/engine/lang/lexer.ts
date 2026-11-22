@@ -547,7 +547,7 @@ function finalizeElement(lx: Lexer, lineNo: number): void {
     start = lx.lineStart !== null ? lx.lineStart : lineNo;
   }
   // "".join(raw_parts).strip().rstrip(",").strip()
-  const body = pyStrip(pyStrip(lx.rawParts.join("")).replace(/,+$/, ""));
+  const body = pyStrip(rstripCommas(pyStrip(lx.rawParts.join(""))));
   lx.chainElements.push({
     raw: pyStrip(lx.chainHeadRaw + " " + body),
     tokens: [...lx.chainHeadTokens, ...lx.tokens],
@@ -560,6 +560,18 @@ function finalizeElement(lx: Lexer, lineNo: number): void {
   resetElement(lx);
   // a `"#EC ...` trailing this element's comma still belongs to the chain statement
   lx.lateOk = true;
+}
+
+/**
+ * str.rstrip(","): the text without its trailing commas, by one backward scan and one slice. A comma
+ * is one UTF-16 unit and never half of a surrogate pair, so the scan by unit is the scan by code point.
+ * (A regular expression such as /,+$/ would retry from every comma of a run that is not at the end:
+ * quadratic in the run.)
+ */
+function rstripCommas(text: string): string {
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 0x2c) end--;
+  return end === text.length ? text : text.slice(0, end);
 }
 
 function emitChain(lx: Lexer): void {
