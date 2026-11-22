@@ -28,8 +28,8 @@
 //   `candidates.sort()` orders the (-ratio, i, j) tuples by the exact double, then numerically;
 // - `zip(olds, news, strict=False)` stops at the shorter list; `olds[len(news):]` is the surplus of
 //   `olds` (empty when it is not the longer one), and likewise for `news`;
-// - `SequenceMatcher(None, x, y, autojunk=False)` is `new SequenceMatcher(x, y)`. A body string is
-//   handed to it as its code points (`Array.from`), which is what the class does with a string.
+// - `SequenceMatcher(None, x, y, autojunk=False)` is `new SequenceMatcher(x, y)`; a body string is
+//   compared by code point, a list of statements element by element.
 // The reference's dataclasses are interfaces; their defaults are noted at the fields.
 
 import type { ContainerMatchKind, MatchConfidence, ObjectChange, ObjType } from "../models/enums";
@@ -188,14 +188,6 @@ function matchBySimilarity(
   oldLeft: readonly number[],
   newLeft: readonly number[],
 ): [number, number][] {
-  // The reference joins `_body(...)` afresh for every (i, j); each body is a pure function of its
-  // container, so it is built once per left-over container here, as the code points the matcher
-  // takes a string apart into. The comparisons below are unchanged.
-  const oldBodies = new Map<number, string[]>();
-  for (const i of oldLeft) oldBodies.set(i, Array.from(body(old[i]!.container)));
-  const newBodies = new Map<number, string[]>();
-  for (const j of newLeft) newBodies.set(j, Array.from(body(neu[j]!.container)));
-
   const candidates: [number, number, number][] = [];
   for (const i of oldLeft) {
     for (const j of newLeft) {
@@ -205,7 +197,10 @@ function matchBySimilarity(
       // autojunk off: it is a speed heuristic that discards characters occurring in more than 1%
       // of a sequence of 200+ elements - i.e. it would silently distort the ratio of every
       // real-world method body, and with it the 0.6 threshold.
-      const matcher = new SequenceMatcher(oldBodies.get(i)!, newBodies.get(j)!);
+      // The bodies are joined per examined pair, as in the reference, and dropped with the
+      // matcher: nothing is built for a pair of other kinds or for a side without left-overs, and
+      // no body outlives its pair (a cache would keep every examined body alive for the scan).
+      const matcher = new SequenceMatcher(body(old[i]!.container), body(neu[j]!.container));
       // Both quick ratios are documented *upper bounds* on ratio(), so skipping on them cannot
       // change which candidates qualify - it only keeps this quadratic scan affordable when a
       // file has many left-over containers on both sides.
