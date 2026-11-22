@@ -10,7 +10,7 @@
 // case or in a trailing blank are two objects (the Forge SQL store keys objects by a hash).
 import type { Language, ObjectVerdict, ObjType } from "../engine";
 import type {
-  AttachmentInfo, AuditHeader, Decision, DecisionKind, GateState, ObjectResult, ObjectRow, Run, Settings,
+  AttachmentInfo, AuditHeader, Decision, DecisionKind, GateState, IssueRef, ObjectResult, ObjectRow, Run, Settings,
 } from "./domain/types";
 
 /** What finishRun writes over a running run. */
@@ -123,6 +123,16 @@ export interface Ids { next(): string }
 export interface DemoArchives { old: Uint8Array; new: Uint8Array; fixed: Uint8Array }
 
 /**
+ * Whether the user of the current invocation may browse a work item (ruling F11's shape; added in plan
+ * 2, Task 7 as a security fix of the object history). The adapter reads the issue as the user
+ * (`asUser()`, never as the app) and answers its ref, or null when it cannot: not permitted, not found,
+ * or any exception. The argument is an issue id or key, as Jira's REST API takes either; the history
+ * passes the stored issue id, which survives a move and is never reused. In a queue consumer there is
+ * no user, so every check answers null.
+ */
+export interface IssueAccess { browse(issueIdOrKey: string): Promise<IssueRef | null> }
+
+/**
  * Where the use cases report what went wrong (ruling F18, added in plan 2, Task 6): an event name and
  * string fields that name the error (its name, message and stack) and the run or the work item. Never
  * archive content: no source text, no excerpt, no audit. The Forge adapter writes one line to the
@@ -130,4 +140,4 @@ export interface DemoArchives { old: Uint8Array; new: Uint8Array; fixed: Uint8Ar
  */
 export interface Logger { error(event: string, fields: Readonly<Record<string, string>>): void }
 
-export interface Deps { store: Store; jira: JiraGateway; queue: JobQueue; clock: Clock; ids: Ids; demo: DemoArchives; log: Logger }
+export interface Deps { store: Store; jira: JiraGateway; queue: JobQueue; clock: Clock; ids: Ids; demo: DemoArchives; log: Logger; access: IssueAccess }

@@ -5,7 +5,7 @@
 import type { Language } from "../../engine";
 import { DEMO_FIXED, DEMO_NEW, DEMO_OLD } from "../demo/demoWave";
 import type { AttachmentInfo, GateState } from "../domain/types";
-import type { Clock, Deps, Ids, JiraGateway, JobQueue, Logger } from "../ports";
+import type { Clock, Deps, Ids, IssueAccess, JiraGateway, JobQueue, Logger } from "../ports";
 import { MemoryStore } from "./memoryStore";
 
 export interface FakeJira extends JiraGateway {
@@ -105,11 +105,42 @@ export function fakeLog(): FakeLog {
   };
 }
 
-export interface TestDeps extends Deps { store: MemoryStore; jira: FakeJira; queue: FakeQueue; clock: FixedClock; log: FakeLog }
+export interface FakeAccess extends IssueAccess {
+  /** The argument of every browse call, in order. */
+  readonly checked: string[];
+  /** Work items (by id or key) the user may not browse: browse answers null. */
+  readonly denied: Set<string>;
+  /** Work items (by id or key) whose check throws, as a failing request would (the adapter answers null then; the use cases must cope too). */
+  readonly failing: Set<string>;
+}
+
+/**
+ * A user who may browse every work item except the denied ones (added in plan 2, Task 7). The fake
+ * knows no work item, so a granted check answers a ref that echoes the argument as id and key; the
+ * use cases read only whether the answer is null.
+ */
+export function fakeAccess(): FakeAccess {
+  const checked: string[] = [];
+  const denied = new Set<string>();
+  const failing = new Set<string>();
+  return {
+    checked,
+    denied,
+    failing,
+    async browse(issueIdOrKey) {
+      checked.push(issueIdOrKey);
+      if (failing.has(issueIdOrKey)) throw new Error(`fakeAccess: the check of ${issueIdOrKey} failed`);
+      return denied.has(issueIdOrKey) ? null : { id: issueIdOrKey, key: issueIdOrKey, projectId: "" };
+    },
+  };
+}
+
+export interface TestDeps extends Deps { store: MemoryStore; jira: FakeJira; queue: FakeQueue; clock: FixedClock; log: FakeLog; access: FakeAccess }
 
 /**
  * A MemoryStore, a Jira without attachments, an empty queue, a clock at 2026-12-01T10:00:00.000Z,
- * counter ids, the bundled demo and a log that keeps its entries; `over` replaces any of them.
+ * counter ids, the bundled demo, a log that keeps its entries and a user who may browse every work
+ * item; `over` replaces any of them.
  */
 export function makeDeps(over: Partial<TestDeps> = {}): TestDeps {
   return {
@@ -120,6 +151,7 @@ export function makeDeps(over: Partial<TestDeps> = {}): TestDeps {
     ids: counterIds(),
     demo: { old: DEMO_OLD, new: DEMO_NEW, fixed: DEMO_FIXED },
     log: fakeLog(),
+    access: fakeAccess(),
     ...over,
   };
 }

@@ -1,8 +1,8 @@
 // One object of a run, as the panel's object modal shows it (plan 2, Task 7; spec 5.3 item 4, 5.6
 // item 1, 5.9): the stored result with its findings and evidence (the panel shows the code excerpts;
-// the agent's views of Task 12 do not), the object's decisions in that run, its own history and the
-// suggested reviewer, and whether the reader may decide it now. Read-only. No Forge import
-// (test/app/layering.test.ts).
+// the agent's views of Task 12 do not), the object's decisions in that run, its own history as far as
+// the reader may browse it and the suggested reviewer from that, and whether the reader may decide it
+// now. Read-only. No Forge import (test/app/layering.test.ts).
 import type { ObjType } from "../../engine";
 import { checkDecide } from "../domain/decisions";
 import type { DecideRefusal } from "../domain/decisions";
@@ -15,9 +15,12 @@ export interface ObjectDetail {
   object: ObjectResult;
   /** The object's decisions in this run, the latest last. */
   decisions: Decision[];
-  /** listHistory without this run, newest first, each item marked demo or not. */
+  /**
+   * listHistory without this run, newest first, each item marked demo or not: only the work items the
+   * reader may browse (this one, and others checked as the user; security fix, plan 2, Task 7).
+   */
   history: HistoryEntry[];
-  /** The newest approver in `history`, or null. */
+  /** The newest approver in `history` (so never one from a work item the reader may not browse), or null. */
   suggestedReviewer: string | null;
   /** checkDecide for the reader: a FAIL or PASS object, or one of a superseded run, carries its refusal. */
   decide: { ok: true } | { ok: false; reason: DecideRefusal };
@@ -48,7 +51,7 @@ export async function getObjectDetail(
     deps.store.listDecisions(run.id),
     deps.store.latestRunForIssue(issue.id),
     deps.store.getSettings(issue.projectId),
-    listHistory(deps, objType, objName, run.id),
+    listHistory(deps, objType, objName, { excludeRunId: run.id, viewerIssueId: issue.id }),
   ]);
   if (!object) return null;
   // the run belongs to the work item, so the work item has a latest run; without one, fail closed (superseded)

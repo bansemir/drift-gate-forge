@@ -460,6 +460,8 @@ describe("object detail", () => {
       [demo.runId, "SAP-1", true, 1, await verdictIn(demo.runId), "approved", "bob"],
     ]);
     expect(d.suggestedReviewer).toBe("bob");
+    // the work item being viewed is visible to its reader: its own earlier runs need no check
+    expect(deps.access.checked).toEqual([]);
   });
 
   test("listHistory keeps to its limit and leaves out the given run", async () => {
@@ -467,15 +469,82 @@ describe("object detail", () => {
     deps.clock.advance(1000);
     const { runId: second } = await demoDone(deps);
     const o = (await reviewsOf(deps, first))[0]!;
-    expect((await listHistory(deps, o.objType, o.objName, null)).map((e) => e.runId)).toEqual([second, first]);
-    expect((await listHistory(deps, o.objType, o.objName, null, 1)).map((e) => e.runId)).toEqual([second]);
-    expect((await listHistory(deps, o.objType, o.objName, second)).map((e) => e.runId)).toEqual([first]);
+    expect((await listHistory(deps, o.objType, o.objName)).map((e) => e.runId)).toEqual([second, first]);
+    expect((await listHistory(deps, o.objType, o.objName, { limit: 1 })).map((e) => e.runId)).toEqual([second]);
+    expect((await listHistory(deps, o.objType, o.objName, { excludeRunId: second })).map((e) => e.runId)).toEqual([first]);
     const limits: number[] = [];
     const history = deps.store.objectHistory.bind(deps.store);
     deps.store.objectHistory = async (t, n, x, limit) => { limits.push(limit); return history(t, n, x, limit); };
-    await listHistory(deps, o.objType, o.objName, null);
+    await listHistory(deps, o.objType, o.objName);
     await getObjectDetail(deps, bob, issue, second, o.objType, o.objName);
     expect(limits).toEqual([HISTORY_LIMIT, HISTORY_LIMIT]);
+  });
+
+  // Security fix (plan 2, Task 7; the commit hook's finding "cross-project information disclosure"):
+  // the history holds acceptances of any work item, so the detail keeps only the work items the reader
+  // may browse, checked as the user, before it suggests a reviewer (ruling F11's rule for the agent).
+  test("an acceptance in a work item the reader may not browse is left out, and no reviewer is suggested from it", async () => {
+    const deps = makeDeps();
+    const first = await demoDone(deps, other, alice);
+    const review = (await reviewsOf(deps, first.runId))[0]!;
+    await decide(deps, bob, other, { runId: first.runId, objType: review.objType, objName: review.objName, decision: "approved", comment: "" });
+    const second = await demoDone(deps, issue, alice);
+    expect((await getObjectDetail(deps, carol, issue, second.runId, review.objType, review.objName))!.history).toHaveLength(1);
+    deps.access.denied.add(other.id);
+    const d = (await getObjectDetail(deps, carol, issue, second.runId, review.objType, review.objName))!;
+    expect(d.history).toEqual([]);
+    expect(d.suggestedReviewer).toBeNull();
+    // nothing of the hidden work item appears anywhere in the answer
+    const json = JSON.stringify(d);
+    for (const hidden of [other.key, other.id, first.runId, "bob"]) expect(json).not.toContain(JSON.stringify(hidden));
+    // the check is made on the stored issue id, not on a key that may have changed
+    expect(deps.access.checked.at(-1)).toBe(other.id);
+  });
+
+  test("a check that fails leaves the acceptance out and is logged", async () => {
+    const deps = makeDeps();
+    const first = await demoDone(deps, other, alice);
+    const review = (await reviewsOf(deps, first.runId))[0]!;
+    await decide(deps, bob, other, { runId: first.runId, objType: review.objType, objName: review.objName, decision: "approved", comment: "" });
+    const second = await demoDone(deps, issue, alice);
+    deps.access.failing.add(other.id);
+    const d = (await getObjectDetail(deps, carol, issue, second.runId, review.objType, review.objName))!;
+    expect(d).toMatchObject({ history: [], suggestedReviewer: null });
+    expect(deps.log.entries.at(-1)).toMatchObject({
+      event: "access_check_failed", fields: { issueId: other.id, errorMessage: `fakeAccess: the check of ${other.id} failed` },
+    });
+  });
+
+  test("at most ten distinct work items are checked; the acceptances of the others are left out", async () => {
+    const deps = makeDeps();
+    const others = Array.from({ length: 12 }, (_, i) => ({ id: String(20001 + i), key: `SAP-${101 + i}`, projectId: "10000" }));
+    for (const [i, on] of others.entries()) {
+      // the newest of these work items has two runs: two entries, one check
+      for (let k = 0; k < (i === 11 ? 2 : 1); k += 1) {
+        deps.clock.advance(1000);
+        await demoDone(deps, on, alice);
+      }
+    }
+    deps.clock.advance(1000);
+    const current = await demoDone(deps, issue, alice);
+    const review = (await reviewsOf(deps, current.runId))[0]!;
+    const d = (await getObjectDetail(deps, bob, issue, current.runId, review.objType, review.objName))!;
+    // newest first: the ten newest work items are checked, each once; the two oldest are not, and are left out
+    const newestTen = others.slice(2).reverse().map((o) => o.id);
+    expect(deps.access.checked).toHaveLength(10);
+    expect([...deps.access.checked].sort()).toEqual([...newestTen].sort());
+    expect(d.history.map((e) => e.issueId)).toEqual([others[11]!.id, ...newestTen]);
+    const json = JSON.stringify(d);
+    for (const hidden of [others[0]!, others[1]!]) {
+      expect(json).not.toContain(JSON.stringify(hidden.key));
+      expect(json).not.toContain(JSON.stringify(hidden.id));
+    }
+    // a denied work item still uses its check: the next one is not checked in its place
+    deps.access.checked.length = 0;
+    deps.access.denied.add(others[11]!.id);
+    const again = await listHistory(deps, review.objType, review.objName, { excludeRunId: current.runId, viewerIssueId: issue.id });
+    expect(deps.access.checked).toHaveLength(10);
+    expect(again.map((e) => e.issueId)).toEqual(newestTen.slice(1));
   });
 
   test("the suggested reviewer is the newest approver of the history", () => {
