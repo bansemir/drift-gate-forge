@@ -2,7 +2,7 @@
 
 | Name | Version | Licence | Source | Scope |
 |---|---|---|---|---|
-| fflate | 0.8.3 | MIT | https://github.com/101arrowz/fflate | runtime |
+| fflate | 0.8.3 | MIT | https://github.com/101arrowz/fflate | dev (tests only: builds fixture archives) |
 | saxes | 6.0.0 | ISC | https://github.com/lddubeau/saxes | runtime |
 | typescript | 5.9.3 | Apache-2.0 | https://github.com/microsoft/TypeScript | dev |
 | vitest | 5.1.1 | MIT | https://github.com/vitest-dev/vitest | dev |
