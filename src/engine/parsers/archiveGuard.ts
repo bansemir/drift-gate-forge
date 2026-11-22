@@ -16,15 +16,20 @@
 // (BadZipFile, RuntimeError, NotImplementedError, zlib.error, EOFError, ValueError,
 // UnicodeDecodeError).
 //
-// Deviations from the reference, all of them rejections of archives the reference reads (see the
-// build record):
+// Deviations from the reference, all of them refusals of archives the reference reads (the five
+// classes of the build record, Task 8 fix round 1):
 // - ZIP64: an end record preceded by a ZIP64 locator, or a central-directory entry whose ZIP64
 //   extra field zipfile would apply;
 // - compression methods 12 (bzip2) and 14 (LZMA) when such a member is read (zipfile reads them;
 //   every other method other than 0 and 8 is an error in the reference too);
 // - a member whose data yields more or fewer bytes than its declared uncompressed size, even when
 //   the CRC-32 matches what zipfile returns (zipfile truncates longer data to the declared size and
-//   accepts shorter data).
+//   accepts shorter data);
+// - a deflate stream that is invalid beyond the point where the declared size is reached, in a
+//   member that only validateArchive reads (testzip() stops reading there; parse_zip, which reads
+//   all of it, raises too);
+// - the work budget: the members read by one validateArchive or parseZip call hand more compressed
+//   bytes to the inflater than the archive is long (ReadBudget).
 
 import { EngineInputError } from "../util/errors";
 import { inflateRaw } from "./inflate";
@@ -279,12 +284,30 @@ export function indexByName(members: readonly ZipMember[]): Map<string, ZipMembe
 // --- Reading a member --------------------------------------------------------------------------
 
 /**
+ * How many more compressed bytes the reads of one validateArchive or parseZip call may hand to
+ * the inflater (or copy, for stored members); it starts at the archive's length. zipfile's overlap
+ * check gives every member a data range that ends before the next local header, so the members of
+ * an archive read once each never need more. Only entries that share one local header under
+ * different names (Unicode Path Extra Fields) can, and they would let a 20 MB upload be inflated
+ * once per name: refusing them is the work-budget deviation (see the top of this file).
+ */
+export interface ReadBudget {
+  remaining: number;
+}
+
+export function readBudget(data: Uint8Array): ReadBudget {
+  return { remaining: data.length };
+}
+
+/**
  * ZipFile.open(m) and read(): the member's uncompressed bytes. Throws EngineInputError
  * ("invalid_zip") wherever zipfile raises, and for the deviations named at the top of this file.
  * The output buffer never exceeds the declared uncompressed size, and for a deflated member it
- * grows with what the stream yields (at most twice that, or 64 KiB).
+ * grows with what the stream yields (at most twice that, or 64 KiB). A caller that reads several
+ * members of one archive passes one `budget` for all of them; the member's compressed bytes are
+ * charged to it before anything is copied or inflated.
  */
-export function readMember(data: Uint8Array, m: ZipMember): Uint8Array {
+export function readMember(data: Uint8Array, m: ZipMember, budget?: ReadBudget): Uint8Array {
   const n = data.length;
   const pos = m.offset;
   if (pos < 0) throw badZip(); // BytesIO.seek: ValueError("negative seek value")
@@ -307,6 +330,10 @@ export function readMember(data: Uint8Array, m: ZipMember): Uint8Array {
   // _get_decompressor: 0 and 8 here; 12 and 14 are read by zipfile (deviation), others raise
   if (m.method !== 0 && m.method !== 8) throw badZip();
   const available = data.subarray(Math.min(start, n), Math.min(start + m.compressed_size, n));
+  if (budget !== undefined) {
+    if (available.length > budget.remaining) throw badZip(); // deviation: the work budget
+    budget.remaining -= available.length;
+  }
   let out: Uint8Array;
   if (m.method === 0) {
     if (m.compressed_size !== m.uncompressed_size) throw badZip(); // deviation: more or fewer bytes
@@ -386,8 +413,9 @@ export function validateArchive(
     );
   }
   const read = new Set<ZipMember>();
+  const budget = readBudget(data);
   for (const target of indexByName(members).values()) {
-    if (!read.has(target)) readable(part, () => readMember(data, target));
+    if (!read.has(target)) readable(part, () => readMember(data, target, budget));
     read.add(target);
   }
 }

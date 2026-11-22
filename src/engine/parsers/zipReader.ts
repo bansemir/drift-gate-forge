@@ -18,7 +18,7 @@ import type { FileRole, ObjType } from "../models/enums";
 import { familyKey, type FileBlob, type ParsedSide } from "../models/parsed";
 import { XmlParseError } from "../util/errors";
 import { pyLower, pyStrip } from "../util/pycompat";
-import { indexByName, readCentralDirectory, readMember, type ZipMember } from "./archiveGuard";
+import { indexByName, readBudget, readCentralDirectory, readMember, type ZipMember } from "./archiveGuard";
 import { classifyFilename } from "./filenameLogic";
 import { findText, parseXml, type XmlElement } from "./xml";
 
@@ -121,11 +121,12 @@ export function parseZip(data: Uint8Array): ParsedSide {
   // parsed once, so that duplicate entries cost no more than listing them. (The duplicates' blobs
   // replace one another under one key, so the shared bytes are not observable.)
   const cache = new Map<ZipMember, MemberData>();
+  const budget = readBudget(data); // one for the whole call; see ReadBudget
   const read = (name: string): MemberData => {
     const m = byName.get(name)!;
     let entry = cache.get(m);
     if (entry === undefined) {
-      entry = { raw: readMember(data, m) };
+      entry = { raw: readMember(data, m, budget) };
       cache.set(m, entry);
     }
     return entry;

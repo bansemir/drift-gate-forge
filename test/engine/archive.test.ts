@@ -328,3 +328,101 @@ describe("guardFamilies branches the recorded calls do not reach", () => {
       .toEqual([version("zcl_i\u0307\u1c89\u03c3.clas.xml", "v1", "v2")]);
   });
 });
+
+// --- Fix round 1: the work budget and a stream error beyond the declared size --------------------
+
+/** `blocks` non-final empty fixed-Huffman blocks (4 blocks to 5 bytes), then `tail`. */
+function emptyBlocks(blocks: number, tail: number[]): Uint8Array {
+  const out = new Uint8Array((blocks / 4) * 5 + tail.length);
+  for (let i = 0; i < blocks / 4; i++) out.set([0x02, 0x08, 0x20, 0x80, 0x00], i * 5);
+  out.set(tail, (blocks / 4) * 5);
+  return out;
+}
+
+/**
+ * One local header (name `stored`) followed by `payload`, and one central-directory entry per name
+ * in `names`, all pointing at that header: each entry keeps `stored` as its own name and is renamed
+ * by a Unicode Path Extra Field (0x7075). `after` members follow, written by rawZip's rules.
+ */
+function sharedHeaderZip(stored: string, names: string[], payload: Uint8Array, method: number,
+  usize: number, crc: number, after: RawMember[] = []): Uint8Array {
+  const storedName = enc.encode(stored);
+  const parts: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  let size = 0;
+  const u16 = (v: number): number[] => [v & 0xff, v >>> 8];
+  const u32 = (v: number): number[] => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, v >>> 24];
+  const push = (b: Uint8Array): void => { parts.push(b); size += b.length; };
+  push(new Uint8Array([...u32(0x04034b50), ...u16(20), ...u16(0), ...u16(method), ...u16(0), ...u16(0x21),
+    ...u32(crc), ...u32(payload.length), ...u32(usize), ...u16(storedName.length), ...u16(0)]));
+  push(storedName);
+  push(payload);
+  const entry = (name: Uint8Array, extra: Uint8Array, m: number, c: number, cs: number, us: number, offset: number): Uint8Array =>
+    new Uint8Array([...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0), ...u16(m), ...u16(0), ...u16(0x21),
+      ...u32(c), ...u32(cs), ...u32(us), ...u16(name.length), ...u16(extra.length), ...u16(0), ...u16(0),
+      ...u16(0), ...u32(0), ...u32(offset), ...name, ...extra]);
+  for (const name of names) {
+    const unicode = enc.encode(name);
+    const extra = new Uint8Array([...u16(0x7075), ...u16(5 + unicode.length), 1, ...u32(crc32(storedName)), ...unicode]);
+    central.push(entry(storedName, extra, method, crc, payload.length, usize, 0));
+  }
+  for (const m of after) {
+    const name = enc.encode(m.name);
+    const offset = size;
+    const c = crc32(m.data);
+    push(new Uint8Array([...u32(0x04034b50), ...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0x21),
+      ...u32(c), ...u32(m.data.length), ...u32(m.data.length), ...u16(name.length), ...u16(0)]));
+    push(name);
+    push(m.data);
+    central.push(entry(name, new Uint8Array(0), 0, c, m.data.length, m.data.length, offset));
+  }
+  const cdOffset = size;
+  for (const c of central) push(c);
+  const n = central.length;
+  push(new Uint8Array([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(n), ...u16(n), ...u32(size - cdOffset),
+    ...u32(cdOffset), ...u16(0)]));
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
+
+describe("the work budget: data read more than once beyond the archive's size", () => {
+  // 300 entries share one local header and carry distinct 0x7075 names inside the starting folder;
+  // the stream is 2 MiB of empty blocks (declared size 0, CRC 0). reference: _ensure_readable_zip
+  // passes and parse_zip returns 300 PROG families, inflating the 2 MiB once per name. Without the
+  // budget the port took about 7 s per function here (the test then exceeds Vitest's 5 s timeout).
+  const names = Array.from({ length: 300 }, (_, i) => `src/z${i}.prog.abap`);
+  const zip = sharedHeaderZip("src/zshared.prog.abap", names, emptyBlocks(4 * 419430, [0x03, 0x00]), 8, 0, 0);
+  test("validateArchive and parseZip refuse it without inflating it per name", () => {
+    expect(zip.length).toBeGreaterThan(2 * 1024 * 1024);
+    expect(code(() => validateArchive(zip, "new"))).toBe("invalid_zip");
+    expect(code(() => parseZip(zip))).toBe("invalid_zip");
+  });
+  test("a few names on one shared header stay within the budget and read as in the reference", () => {
+    // reference: parse_zip returns PROG ZA, ZB and ZC (files za/zb/zc.prog.abap, raw = SRC each) and
+    // PROG ZOK from the ordinary member, with no unknown file and no warning; _ensure_readable_zip passes.
+    const few = sharedHeaderZip("src/zshared.prog.abap", ["src/za.prog.abap", "src/zb.prog.abap", "src/zc.prog.abap"],
+      SRC, 0, SRC.length, crc32(SRC), [{ name: ".abapgit.xml", data: DOT_ABAPGIT }, { name: "src/zok.prog.abap", data: SRC }]);
+    expect(code(() => validateArchive(few, "old"))).toBe("no error");
+    const side = parseZip(few);
+    expect([...side.families.keys()]).toEqual(["PROG\u0000ZA", "PROG\u0000ZB", "PROG\u0000ZC", "PROG\u0000ZOK"]);
+    for (const [key, fam] of side.families) {
+      const basename = `${key.split("\u0000")[1]!.toLowerCase()}.prog.abap`;
+      expect([...fam.files.keys()]).toEqual([basename]);
+      expect(fam.files.get(basename)!.raw).toEqual(SRC);
+    }
+    expect([side.unknown_files, side.warnings, side.starting_folder]).toEqual([[], [], "/src/"]);
+  });
+});
+
+test("a stream invalid beyond the declared size, in a member parse_zip never reads", () => {
+  // docs/blob.bin: declared size 0, CRC 0; 1.5 MiB of empty blocks, then a block of type 3.
+  // reference: _ensure_readable_zip passes (testzip() stops reading once the declared size is
+  // reached, after the first 1 MiB chunk) and parse_zip returns PROG ZX, never reading docs/.
+  // The port reads the stream to its end in validateArchive and refuses it (documented class).
+  const zip = rawZip([{ name: ".abapgit.xml", data: DOT_ABAPGIT }, { name: "src/zx.prog.abap", data: SRC },
+    { name: "docs/blob.bin", data: new Uint8Array(0), method: 8, payload: emptyBlocks(4 * 314573, [0x07]) }]);
+  expect(code(() => validateArchive(zip, "old"))).toBe("invalid_zip");
+  expect([...parseZip(zip).families.keys()]).toEqual(["PROG\u0000ZX"]);
+});

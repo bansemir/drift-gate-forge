@@ -10,11 +10,11 @@
 // CRC-32 matches). The contract, in terms of zlib, is `outcome` in tools/golden/inflate_vectors.py;
 // test/engine/data/inflate-vectors.json holds vectors the reference interpreter's zlib computed.
 //
-// fflate's inflateSync is not used: it accepts streams that zlib rejects (a stored block whose NLEN
-// is not the complement of LEN, over-subscribed or incomplete Huffman codes, a distance before the
-// start of the output), it rejects truncated streams that zlib reads as far as they go, and with a
-// preallocated output buffer it silently drops what does not fit while still decoding the whole
-// stream. See docs/build-record/progress.md, Task 8.
+// fflate's inflateSync (0.8.3) is not used: it accepts streams that zlib rejects (a stored block whose
+// NLEN is not the complement of LEN, over-subscribed or incomplete Huffman codes), it rejects
+// truncated streams that zlib reads as far as they go, and with a preallocated output buffer it
+// silently drops what does not fit while still decoding the whole stream. See
+// docs/build-record/progress.md, Task 8.
 
 /** Every refusal inside the inflater; inflateRaw turns it into null, any other error is a bug. */
 const REFUSED = new Error("inflate: refused");
