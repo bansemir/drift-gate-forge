@@ -236,37 +236,49 @@ function finish(lx: Lexer, lineNo: number): void {
 }
 
 // -- character scanner --------------------------------------------------------------
+// Python indexes a str by code point. The scanner walks the line by UTF-16 offset and reads one code
+// point at a time: a surrogate pair is one code point of two units, any other unit (a lone surrogate
+// included) one code point of one unit, which is how Array.from splits a string. So `char` is the
+// reference's `seg[index]`, every decision is taken per code point as there, and the remainder handed
+// back is a slice of the line, never a copy rebuilt from an array of characters.
+
+/** Offset of the code point after the one that starts at offset `at` (`at < text.length`). */
+function nextOffset(text: string, at: number): number {
+  return at + (text.codePointAt(at)! > 0xffff ? 2 : 1);
+}
+
 function scan(lx: Lexer, line: string, lineNo: number): string | null {
-  const seg = Array.from(line); // Python indexes a str by code point
-  let index = 0;
-  const size = seg.length;
+  let index = 0; // offset of the current code point
+  const size = line.length;
   while (index < size) {
-    const char = seg[index]!;
+    const next = nextOffset(line, index); // offset of the following code point
+    const char = next === index + 1 ? line[index]! : line.slice(index, next);
     if (!isPySpace(char)) lx.lastContentLine = lineNo;
 
     const quote = LITERAL_CLOSERS.get(lx.state);
     if (quote !== undefined) {
       if (char === quote) {
-        if (index + 1 < size && seg[index + 1] === quote) {
-          consume(lx, char + seg[index + 1]!); // doubled quote = escape
-          index += 2;
+        if (next < size && line[next] === quote) {
+          consume(lx, line.slice(index, next + 1)); // doubled quote = escape (the quote is one unit)
+          index = next + 1;
           continue;
         }
         consume(lx, char);
         lx.state = CODE;
         flushToken(lx);
-        index += 1;
+        index = next;
         continue;
       }
       consume(lx, char);
-      index += 1;
+      index = next;
       continue;
     }
 
     if (lx.state === TMPL) {
-      if (char === "\\" && index + 1 < size) {
-        consume(lx, char + seg[index + 1]!); // \| \{ \} escapes
-        index += 2;
+      if (char === "\\" && next < size) {
+        const end = nextOffset(line, next);
+        consume(lx, line.slice(index, end)); // \| \{ \} escapes: the backslash and the next code point
+        index = end;
         continue;
       }
       if (char === "{") {
@@ -277,18 +289,18 @@ function scan(lx: Lexer, line: string, lineNo: number): string | null {
         consume(lx, char);
         lx.state = CODE;
         flushToken(lx);
-        index += 1;
+        index = next;
         continue;
       }
       consume(lx, char);
-      index += 1;
+      index = next;
       continue;
     }
 
     // --- CODE ---------------------------------------------------------------------
     if (char === '"') {
       flushToken(lx);
-      const comment = seg.slice(index).join("");
+      const comment = line.slice(index);
       emitRaw(lx, comment);
       handleComment(lx, comment, true);
       return null;
@@ -301,14 +313,14 @@ function scan(lx: Lexer, line: string, lineNo: number): string | null {
       consume(lx, char);
       lx.state = opened;
       lx.braceDepth = 0;
-      index += 1;
+      index = next;
       continue;
     }
 
     if (isPySpace(char)) {
       flushToken(lx);
       emitRaw(lx, char);
-      index += 1;
+      index = next;
       continue;
     }
 
@@ -318,7 +330,7 @@ function scan(lx: Lexer, line: string, lineNo: number): string | null {
       emitRaw(lx, char);
       lx.tokens.push(char);
       lx.parenDepth = Math.max(0, lx.parenDepth + (char === "(" ? 1 : -1));
-      index += 1;
+      index = next;
       continue;
     }
 
@@ -331,7 +343,7 @@ function scan(lx: Lexer, line: string, lineNo: number): string | null {
       } else {
         lx.tokens.push(char);
       }
-      index += 1;
+      index = next;
       continue;
     }
 
@@ -339,8 +351,8 @@ function scan(lx: Lexer, line: string, lineNo: number): string | null {
       flushToken(lx);
       emitRaw(lx, char);
       finalizeStatement(lx, lineNo);
-      if (lx.opaque) return seg.slice(index + 1).join("");
-      index += 1;
+      if (lx.opaque) return line.slice(next);
+      index = next;
       continue;
     }
 
@@ -349,13 +361,13 @@ function scan(lx: Lexer, line: string, lineNo: number): string | null {
       markStart(lx, lineNo);
       emitRaw(lx, char);
       startChain(lx);
-      index += 1;
+      index = next;
       continue;
     }
 
     markStart(lx, lineNo);
     consume(lx, char);
-    index += 1;
+    index = next;
   }
   return null;
 }

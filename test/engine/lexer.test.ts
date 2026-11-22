@@ -183,3 +183,64 @@ describe("trailing commas of a chain element", () => {
     }
   });
 });
+
+// The scanner walks a line by UTF-16 offset and reads one code point at a time (final fix wave of the
+// branch; before, it split every line with Array.from and rebuilt each remainder with join). One line
+// of n times `EXEC SQL. ENDEXEC. ` re-entered the scanner n times with the rest of the line: 16,000
+// pairs took 36 s (the reference 0.27 s). The reference gives n opaque statements of one shape for it
+// (tools/differential/fixwave/execline_ref.py n ...).
+test("one line of 20,000 EXEC SQL blocks lexes in linear time", () => {
+  const N = 20_000;
+  const t0 = performance.now();
+  const st = lex("EXEC SQL. ENDEXEC. ".repeat(N));
+  const ms = performance.now() - t0;
+  expect(st).toHaveLength(N);
+  const shapes = new Set(
+    st.map((s) => JSON.stringify([s.raw, s.tokens, s.line_start, s.line_end, s.pragmas, s.pseudo_comments, s.comments, s.opaque])),
+  );
+  expect([...shapes]).toEqual([JSON.stringify(["EXEC SQL. ENDEXEC.", ["EXEC", "SQL", "..."], 1, 1, [], [], [], true])]);
+  expect(ms).toBeLessThan(2000);
+}, 30_000);
+
+// Characters outside the BMP (U+1F600, U+10D70: two UTF-16 units each) and lone surrogates where the
+// walk by code point matters: before a doubled quote, after a template backslash, before a `"`
+// comment, as the last character of a line, inside an EXEC SQL remainder. Each entry is
+// [source, [[raw, tokens, line_start, line_end, pragmas, pseudo_comments, comments, opaque], ...]] as
+// the reference printed it: run tools/differential/fixwave/astral_ref.py with the reference's
+// interpreter (.venv/bin/python -I -B) and paste its output to re-derive the list.
+type Row = [string, string[], number, number, string[], string[], string[], boolean];
+const ASTRAL_CASES: [string, Row[]][] = [
+  ["WRITE '\ud83d\ude00''x'.", [["WRITE '\ud83d\ude00''x'.", ["WRITE", "'\ud83d\ude00''x'"], 1, 1, [], [], [], false]]],
+  ["WRITE `\ud83d\ude00``x`.", [["WRITE `\ud83d\ude00``x`.", ["WRITE", "`\ud83d\ude00``x`"], 1, 1, [], [], [], false]]],
+  ["WRITE '\ud83d\ude00'.", [["WRITE '\ud83d\ude00'.", ["WRITE", "'\ud83d\ude00'"], 1, 1, [], [], [], false]]],
+  ["WRITE '\ud800''\udc00'.", [["WRITE '\ud800''\udc00'.", ["WRITE", "'\ud800''\udc00'"], 1, 1, [], [], [], false]]],
+  ["WRITE |a\\\ud83d\ude00b|.", [["WRITE |a\\\ud83d\ude00b|.", ["WRITE", "|a\\\ud83d\ude00b|"], 1, 1, [], [], [], false]]],
+  ["WRITE |\\\ud83d\ude00|.", [["WRITE |\\\ud83d\ude00|.", ["WRITE", "|\\\ud83d\ude00|"], 1, 1, [], [], [], false]]],
+  ["WRITE |{ \\\ud83d\ude00 }|.", [["WRITE |{ \\\ud83d\ude00 }|.", ["WRITE", "|{ \\\ud83d\ude00 }|"], 1, 1, [], [], [], false]]],
+  ["WRITE |a\\\ud83d\ude00", [["WRITE |a\\\ud83d\ude00", ["WRITE", "|a\\\ud83d\ude00"], 1, 1, [], [], [], false]]],
+  ["WRITE |a\\\ud800|.", [["WRITE |a\\\ud800|.", ["WRITE", "|a\\\ud800|"], 1, 1, [], [], [], false]]],
+  ["WRITE |a\\", [["WRITE |a\\", ["WRITE", "|a\\"], 1, 1, [], [], [], false]]],
+  ["WRITE a\ud83d\ude00\"c", [["WRITE a\ud83d\ude00\"c", ["WRITE", "A\ud83d\ude00"], 1, 1, [], [], ["c"], false]]],
+  ["WRITE a. \ud83d\ude00\"#EC CI_X", [["WRITE a.", ["WRITE", "A"], 1, 1, [], [], [], false], ["\ud83d\ude00\"#EC CI_X", ["\ud83d\ude00"], 1, 1, [], ["CI_X"], ["#EC CI_X"], false]]],
+  ["WRITE a.\ud83d\ude00\"#EC CI_Y\nWRITE b.", [["WRITE a.", ["WRITE", "A"], 1, 1, [], [], [], false], ["\ud83d\ude00\"#EC CI_Y\nWRITE b.", ["\ud83d\ude00", "WRITE", "B"], 1, 2, [], ["CI_Y"], ["#EC CI_Y"], false]]],
+  ["DATA: a\ud83d\ude00, b. \"#EC CI_Z", [["DATA: a\ud83d\ude00", ["DATA", "A\ud83d\ude00"], 1, 1, [], ["CI_Z"], [], false], ["DATA: b. \"#EC CI_Z", ["DATA", "B"], 1, 1, [], ["CI_Z"], ["#EC CI_Z"], false]]],
+  ["WRITE \ud83d\ude00\nWRITE b.", [["WRITE \ud83d\ude00\nWRITE b.", ["WRITE", "\ud83d\ude00", "WRITE", "B"], 1, 2, [], [], [], false]]],
+  ["WRITE '\ud83d\ude00\nWRITE b.", [["WRITE '\ud83d\ude00\nWRITE b.", ["WRITE", "'\ud83d\ude00", "WRITE", "B"], 1, 2, [], [], [], false]]],
+  ["WRITE |\ud83d\ude00\nWRITE b.", [["WRITE |\ud83d\ude00\nWRITE b.", ["WRITE", "|\ud83d\ude00", "WRITE", "B"], 1, 2, [], [], [], false]]],
+  ["WRITE a \udc00\nWRITE b.", [["WRITE a \udc00\nWRITE b.", ["WRITE", "A", "\udc00", "WRITE", "B"], 1, 2, [], [], [], false]]],
+  ["WRITE \ud803\udd70", [["WRITE \ud803\udd70", ["WRITE", "\ud803\udd70"], 1, 1, [], [], [], false]]],
+  ["EXEC SQL. \ud83d\ude00 ENDEXEC. WRITE \ud83d\ude00.", [["EXEC SQL. \ud83d\ude00 ENDEXEC.", ["EXEC", "SQL", "..."], 1, 1, [], [], [], true], ["WRITE \ud83d\ude00.", ["WRITE", "\ud83d\ude00"], 1, 1, [], [], [], false]]],
+  ["EXEC SQL.\ud83d\ude00ENDEXEC.\ud83d\ude00.", [["EXEC SQL.\ud83d\ude00ENDEXEC.", ["EXEC", "SQL", "..."], 1, 1, [], [], [], true], ["\ud83d\ude00.", ["\ud83d\ude00"], 1, 1, [], [], [], false]]],
+  ["EXEC SQL. x ENDEXEC. \ud83d\ude00EXEC SQL. y ENDEXEC.WRITE '\ud83d\ude00''z'.", [["EXEC SQL. x ENDEXEC.", ["EXEC", "SQL", "..."], 1, 1, [], [], [], true], ["\ud83d\ude00EXEC SQL.", ["\ud83d\ude00EXEC", "SQL"], 1, 1, [], [], [], false], ["y ENDEXEC.", ["Y", "ENDEXEC"], 1, 1, [], [], [], false], ["WRITE '\ud83d\ude00''z'.", ["WRITE", "'\ud83d\ude00''z'"], 1, 1, [], [], [], false]]],
+  ["WRITE a. EXEC SQL. \ud83d\ude00\n\ud83d\ude00 ENDEXEC. \ud83d\ude00\"#EC CI_W", [["WRITE a.", ["WRITE", "A"], 1, 1, [], [], [], false], ["EXEC SQL. \ud83d\ude00\n\ud83d\ude00 ENDEXEC.", ["EXEC", "SQL", "..."], 1, 2, [], [], [], true], ["\ud83d\ude00\"#EC CI_W", ["\ud83d\ude00"], 2, 2, [], ["CI_W"], ["#EC CI_W"], false]]],
+  ["EXEC SQL. \ud800ENDEXEC. \udc00.", [["EXEC SQL. \ud800ENDEXEC.", ["EXEC", "SQL", "..."], 1, 1, [], [], [], true], ["\udc00.", ["\udc00"], 1, 1, [], [], [], false]]],
+  ["\ud83d\ude00\n* c\nWRITE \ud83d\ude00.", [["\ud83d\ude00\n* c\nWRITE \ud83d\ude00.", ["\ud83d\ude00", "WRITE", "\ud83d\ude00"], 1, 3, [], [], ["c"], false]]],
+];
+
+test("characters outside the BMP and lone surrogates beside quotes, escapes, comments, line ends and EXEC SQL", () => {
+  expect(ASTRAL_CASES).toHaveLength(25);
+  for (const [src, want] of ASTRAL_CASES) {
+    const got = lex(src).map((s): Row => [s.raw, s.tokens, s.line_start, s.line_end, s.pragmas, s.pseudo_comments, s.comments, s.opaque]);
+    expect(got, JSON.stringify(src)).toEqual(want);
+  }
+});

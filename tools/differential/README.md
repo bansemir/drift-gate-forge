@@ -161,8 +161,21 @@ check has no counterpart in the reference).
 - `commas_ref.py [n ...]` prints the reference's statements for chain elements with trailing commas
   and for `DATA: x(` + n commas + `).`; `commas_time.js <build> n ...` times that shape in the port.
 
+- `execline_ref.py n ...` and `execline_time.js <build> n ...`: one line of n times
+  `EXEC SQL. ENDEXEC. `, the reference's statements and time, and the port's.
+- `astral_ref.py` prints the reference's statements for the hand-written cases of the lexer test
+  (characters outside the BMP and lone surrogates beside quotes, template escapes, comments, line ends
+  and `EXEC SQL` remainders), as JavaScript literals.
+- `gen_astral.py <out.jsonl> <seed> <count>`: the differential of the scanner's walk by code point.
+  Sources of 1 to 8 lines built from fragments that put characters outside the BMP (and, rarely, lone
+  surrogates) next to quotes, doubled quotes, template escapes and braces, comments, pragmas, colons,
+  commas, periods and `*` in column 1, with several `EXEC SQL ... ENDEXEC.` per line; the reference's
+  result is written into each record, in the format of `t05-lexer/fuzzcmp.js`, which compares.
+  `astral_stats.js <file.jsonl> ...` counts what the inputs contain.
+
 ```sh
 $PY spread_ref.py 200000 ref; node spread_cmp.js "$B" ref 200000
+for s in 1 2 3 4; do $PY gen_astral.py astral$s.jsonl $s 5000; node ../t05-lexer/fuzzcmp.js "$B" astral$s.jsonl; done
 ```
 
 ## Not kept
