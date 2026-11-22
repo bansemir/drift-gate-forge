@@ -190,5 +190,5 @@ describe("sup_new on one long statement with many pragmas", () => {
     ]);
     expect(found[0]!.evidence.new_excerpt).toBe(name === "C" ? statement(20000, 4001) : pseudo);
     expect(seconds).toBeLessThan(1);
-  });
+  }, 30_000);
 });

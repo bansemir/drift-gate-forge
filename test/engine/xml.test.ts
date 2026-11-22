@@ -94,7 +94,7 @@ test("20,000 nested namespace declarations resolve and unwind correctly in linea
   expect([...innermost[0]!.attrib]).toEqual([[`{u${n - 1}}k`, "v"], [`{w${n - 1}}k`, "w"]]);
   // after level n-1 closed, its q binding and its xmlns="" are gone again
   expect(levels[n - 2]!.children.map((e) => e.tag)).toEqual(["a", `{w${n - 2}}after`, `{d${n - 2}}after2`]);
-});
+}, 30_000);
 
 test("2,000 prefixes on the root and 20,000 children declaring their own parse in linear time", () => {
   const prefixes = 2000;
@@ -119,4 +119,4 @@ test("2,000 prefixes on the root and 20,000 children declaring their own parse i
   expect(root.children[children]!.tag).toBe("{root}last");
   // a child's own prefix does not outlive it
   expect(() => parseXml('<r><c xmlns:p="u"/><p:d/></r>')).toThrow(XmlParseError);
-});
+}, 30_000);

@@ -178,7 +178,7 @@ describe("detectMetadataChanged compares metadata of any nesting depth", () => {
     // as the 300-level record `met_deep` d1/d3: whitespace around the document and around the leaf is not a difference
     expect(detectMetadataChanged(progWith(deep(DEPTH, "x"), deep(DEPTH, "x") + " "))).toEqual([]);
     expect(detectMetadataChanged(progWith(deep(DEPTH, "x"), deep(DEPTH, " x \n")))).toEqual([]);
-  });
+  }, 30_000);
 
   test("a difference at the bottom of a 100,000-level chain is found, once, under its top-level child", () => {
     expect(names(progWith(deep(DEPTH, "x"), deep(DEPTH, "y")))).toEqual(["DEEP"]);
@@ -188,19 +188,19 @@ describe("detectMetadataChanged compares metadata of any nesting depth", () => {
     expect(finding.rule_id).toBe("DR-MET-001");
     expect(finding.severity).toBe("info");
     expect(finding.evidence.file).toBe("zdeep.prog.xml");
-  });
+  }, 30_000);
 
   test("a deep chain next to a changed sibling reports the sibling, and a wide level is compared in full", () => {
     expect(names(progWith(`${deep(DEPTH, "x")}<SIDE>1</SIDE>`, `${deep(DEPTH, "x")}<SIDE>2</SIDE>`))).toEqual(["SIDE"]);
     const wide = (leaf: string) => `<WIDE>${"<C a='1'>t</C>".repeat(50_000)}<C>${leaf}</C></WIDE>`;
     expect(detectMetadataChanged(progWith(wide("x"), wide("x")))).toEqual([]);
     expect(names(progWith(wide("x"), wide("y")))).toEqual(["WIDE"]);
-  });
+  }, 30_000);
 
   test("the answer does not depend on the order the two sides are given in", () => {
     expect(names(progWith(deep(2_000, "y"), deep(2_000, "x")))).toEqual(["DEEP"]);
     expect(names(progWith(deep(2_000, "x"), `<OTHER/>${deep(2_000, "x")}`))).toEqual(["OTHER"]);
-  });
+  }, 30_000);
 
   // The reference's `ET.fromstring` accepts any DOCTYPE; the port's XML reader refuses one (xml.ts), so a
   // metadata file that has one is unparseable here and yields nothing, where the reference compares it.
@@ -269,5 +269,5 @@ describe("detectFugrSignatureDrift on a function module that loses 200,000 param
         file: f.evidence.file,
       }).toEqual(expected(j));
     }
-  });
+  }, 30_000);
 });

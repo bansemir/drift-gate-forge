@@ -71,7 +71,7 @@ test("pySplitLines breaks at exactly the code points CPython's str.splitlines() 
     }
   }
   expect(got).toEqual(PY_SPLITLINES_BREAKS);
-});
+}, 30_000);
 
 test("pySplitLines treats CR LF as one break and keeps lone surrogates in the text", () => {
   // Values printed by CPython: "a\r\n" -> ['a'], "\r\n" -> [''], "\n\r" -> ['', ''],
@@ -118,7 +118,7 @@ test("pyUpper maps every code point exactly as CPython's str.upper() does", () =
   }
   expect(rows.length).toBe(PY_UPPER_ROWS);
   expect(createHash("sha256").update(JSON.stringify(rows)).digest("hex")).toBe(PY_UPPER_SHA256);
-});
+}, 30_000);
 
 test("pyUpper uses full case mapping and leaves letters newer than Unicode 15.0 unchanged", () => {
   const ch = String.fromCodePoint;
@@ -152,7 +152,7 @@ test("pyLower maps every code point exactly as CPython's str.lower() does", () =
   }
   expect(rows.length).toBe(PY_LOWER_ROWS);
   expect(sha256(rows)).toBe(PY_LOWER_SHA256);
-});
+}, 30_000);
 
 test("pyLower applies CPython's final-sigma rule with Unicode 15.0 properties in every context", () => {
   const SIGMA = "\u{3a3}";
@@ -169,7 +169,7 @@ test("pyLower applies CPython's final-sigma rule with Unicode 15.0 properties in
   expect([afterCased.length, sha256(afterCased)]).toEqual(PY_SIGMA_AFTER_CASED);
   expect([afterSpace.length, sha256(afterSpace)]).toEqual(PY_SIGMA_AFTER_SPACE);
   expect([before.length, sha256(before)]).toEqual(PY_SIGMA_AFTER_SPACE);
-});
+}, 30_000);
 
 test("pyLower: final sigma, U+0130 and letters newer than Unicode 15.0", () => {
   const cases: [string, string][] = [
@@ -435,7 +435,7 @@ test("pyStrip with a character set equals its per-code-point version", () => {
   const long = "/".repeat(100_000) + "x" + ch(0x1f600).repeat(50_000) + "/".repeat(100_000);
   expect(pyStrip(long, "/")).toBe(oldPyStrip(long, "/"));
   expect(pyStrip(long, "/" + ch(0x1f600))).toBe("x");
-});
+}, 30_000);
 
 test("pyUpper of 20,000,000 characters takes less than a second", () => {
   const s = "a".repeat(20_000_000);

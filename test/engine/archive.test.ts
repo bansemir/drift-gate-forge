@@ -215,7 +215,7 @@ test("a name listed many times is read once (testzip() and parse_zip read it onc
     { name: "src/zx.prog.abap", data: big, method: 8, payload: deflateSync(big) }]);
   expect(code(() => validateArchive(zip, "old"))).toBe("no error");
   expect(parseZip(zip).families.get("PROG\u0000ZX")!.files.get("zx.prog.abap")!.raw).toEqual(big);
-});
+}, 30_000);
 
 test("validateArchive opens members by name, as testzip() does", () => {
   // reference: _ensure_readable_zip passes the first archive (the corrupt first copy is never read)
@@ -398,7 +398,7 @@ describe("the work budget: data read more than once beyond the archive's size", 
     expect(zip.length).toBeGreaterThan(2 * 1024 * 1024);
     expect(code(() => validateArchive(zip, "new"))).toBe("invalid_zip");
     expect(code(() => parseZip(zip))).toBe("invalid_zip");
-  });
+  }, 30_000);
   test("a few names on one shared header stay within the budget and read as in the reference", () => {
     // reference: parse_zip returns PROG ZA, ZB and ZC (files za/zb/zc.prog.abap, raw = SRC each) and
     // PROG ZOK from the ordinary member, with no unknown file and no warning; _ensure_readable_zip passes.

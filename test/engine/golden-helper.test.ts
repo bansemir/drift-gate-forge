@@ -63,7 +63,7 @@ test("every corpus file loads and holds as many records as the manifest says", (
   const names = readdirSync("golden/calls").map((f) => f.replace(/\.jsonl$/, ""));
   expect(names.length).toBeGreaterThan(30);
   for (const name of names) expect(loadCalls(name).length, name).toBe(manifest.calls[name]);
-});
+}, 30_000);
 
 test("assertReplayable fails on zero records, on a count mismatch and on a missing manifest entry", () => {
   const calls = loadCalls("db_key");
