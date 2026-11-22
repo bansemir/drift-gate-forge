@@ -1,0 +1,157 @@
+# Differential harnesses
+
+The build record (`docs/build-record/progress.md`) cites differential runs of the port against the
+reference that were made outside the repository, in a scratch folder that a reboot clears. This folder
+keeps the scripts of those runs: the generators, the scripts that run the reference, and the comparers.
+**The scripts are kept as they were used.** They are not a polished tool: they hold absolute scratch
+paths, expect a scratch build of the port in a fixed place next to them or as an argument, and read data
+files (generated inputs, recorded reference outputs) that are not kept here. The only change on copying:
+non-ASCII characters were written as escapes (`\uXXXX` in Python and JavaScript; the Python files were
+checked to have the same syntax tree before and after, the JavaScript files to parse).
+
+Nothing here is part of the engine, the tests or `npm run golden`; `eslint.config.mjs` ignores this
+folder and `tsconfig.json` does not include it.
+
+## What every harness needs
+
+- **The reference's interpreter**, read-only: `PY="/Library/Vibes/toolkit/abap-drift-auditor/.venv/bin/python -I -B"`
+  (`-I` isolates it, `-B` writes no bytecode). The Python scripts put the reference checkout on
+  `sys.path` themselves and import its modules (`app.*`, some `tests.fixture_builder`).
+- **A `tsc` build of the port** (CommonJS) in a scratch folder. The form used throughout
+  (`t08-archive/build.sh`, `t14-pipeline/build.sh`, `t15-report/build.sh`, `t16-api/build.sh`), with
+  `REPO=/Library/Vibes/toolkit/drift-gate-forge` and `B` the build folder:
+
+  ```sh
+  cd "$REPO" && npx tsc --outDir "$B" --rootDir src/engine --module commonjs --moduleResolution node10 \
+    --target es2022 --strict --skipLibCheck --lib ES2022,DOM --resolveJsonModule --esModuleInterop \
+    --types node src/engine/index.ts
+  ```
+
+  That puts the engine's folders (`lang/`, `parsers/`, `engines/`, ...) directly under `$B`. The
+  comparers expect it in one of three places: as an argument, as `build/` next to the script, or (Task 5
+  review) as `build/src/engine/` next to the script, which a build with `--rootDir "$REPO"` gives.
+- Node (the runs were made with Node 26 on macOS).
+
+The data files of a run are written next to the scripts or to the path given as an argument. Some
+generators read the archives an earlier harness generated (named below); those files are not kept.
+
+## Harnesses
+
+### `t05-lexer/` (Task 5: lexer, 70,000 sources)
+
+Compares `lex` and `findBlocks` with `lex` and `find_blocks` of `app/lang/lexer.py`. The generators run
+the reference themselves and write the expected result into each record.
+
+- `fuzzgen.py <out.jsonl> <seed> <count>`: sources of 0 to 60 random fragments (ABAP keywords, literal
+  and template openers, comments, pragmas, colons, commas, periods, `EXEC SQL`/`ENDEXEC` spellings, the
+  Unicode hazards: Python-only whitespace, U+FEFF, U+017F, U+0264, U+01C5, a character outside the BMP).
+  Records `{src, lex, blocks}`. Used for `fuzz.jsonl` (30,000) and `fuzz2.jsonl` (20,000).
+- `fuzzblocks.py <out.jsonl> <seed> <count>`: sequences of block statements (IF, LOOP, SELECT variants,
+  ENDSELECT, chains, native SQL). Used for `fuzz3.jsonl` (20,000).
+- `fuzzcmp.js <build> <file.jsonl>`: loads `<build>/lang/lexer.js` and prints `N sources, M mismatches`.
+- `pylex.py`, `pylex2.py`: print the reference's statements for the hazard cases of the hand-written
+  lexer tests.
+
+```sh
+$PY fuzzgen.py fuzz.jsonl <seed> 30000; node fuzzcmp.js "$B" fuzz.jsonl
+```
+
+### `t05-review-lexer/` (Task 5 review: lexer, 15,100 inputs)
+
+An independent generator by the reviewer: character soup, line-structured sources, `EXEC SQL` variants,
+block sequences, `normalize_tokens` and `has_bigram` calls.
+
+- `gen.py <inputs.jsonl> [seed]` writes the inputs (`inputs.jsonl` 6,800, `inputs2.jsonl` 8,300);
+  `ref.py <inputs.jsonl> <expected.jsonl>` runs the reference on them.
+- `cmp.js <inputs.jsonl> <expected.jsonl>`: loads the build from `build/src/engine/` next to itself
+  and prints `{total, mismatches, ...}` with coverage counters.
+- `cmp_review.js <build> <inputs.jsonl> <expected.jsonl>`: the same comparison, written in the final
+  review of the branch, with the build folder (a `--rootDir src` build, so `<build>/engine/lang/`) as an
+  argument.
+- `re_ref.py` and `re_cmp.js <re_expected.json>`: every code point in 14 positions of the two lexer
+  regular expressions, reference against port (the port's private RegExp objects are read from the
+  compiled `lexer.js` in memory).
+- `spot.py`: prints the reference's statements for the hand-written hazard cases.
+
+```sh
+$PY gen.py inputs.jsonl; $PY ref.py inputs.jsonl expected.jsonl
+node cmp_review.js "$B" inputs.jsonl expected.jsonl
+```
+
+### `t07-xml-filenames/` (Task 7: XML reader, file names, function-group XML)
+
+- XML: `gen.py <count> [seed]` and `ns_gen.py <count> <seed>` write `gen.jsonl` / `ns_gen.jsonl`
+  (`{doc}`), `sweep.py` writes `sweep.jsonl` (every code point in 19 positions); `ref.py <in> <out>`
+  runs `ET.fromstring`; `cmp.js <in> <out> [maxShown]` compares `parseXml` (tree or `XmlParseError`
+  against `ParseError`), build in `build/` next to it.
+- File names: `fn_gen.py <count> <seed>` writes `fn_gen.jsonl`; `fn_ref.py <in> <out>` runs
+  `classify_filename` and `unescape_name`; `fn_cmp.js <in> <out>` compares (60,000 names).
+- Function groups: `fugr_gen.py <count> <seed>` writes `fugr_gen.jsonl`; `fugr_ref.py`, `fugr_cmp.js`
+  compare `parse_fugr_functions` (20,000 documents).
+
+### `t08-archive/` (Task 8: archive reader, guard and inflater)
+
+- `build.sh <dir>` builds the two reader modules into `<dir>/build`.
+- `gen.py <out> <count> <seed>` writes `<out>.bin` (u32 length + archive, per case) and `<out>.jsonl`
+  (labels); `shared_gen.py <out> <seed>` writes shared-local-header archives (fix round 1).
+  `ref.py <out.bin> <ref.jsonl>` runs `parse_zip` and the route's readable-zip guard, with zipfile
+  instrumented in its own process to label ZIP64, bzip2/LZMA and size-mismatch acceptances.
+  `cmp.js <cases.bin> <cases.jsonl> <ref.jsonl> [maxShown]` compares `parseZip` and `validateArchive`.
+- `inflate_gen.py <out> <count> <seed>` writes raw deflate streams and zlib's verdict;
+  `inflate_cmp.js <out.bin> <out.jsonl> [maxShown]` compares the inflater (it writes a patched probe
+  copy of the compiled `build/parsers/archiveGuard.js` next to it; the inflater has since moved to
+  `inflate.ts`, so this comparer needs adapting before a re-run).
+
+### `t10-align/` (Task 10: object matching, moved-code index, alignment; 10,000 pairs)
+
+`gen.py <seed> <count> <out> [dense]` and `gen_micro.py <seed> <count> <out>` write archive pairs built
+with the reference's `tests/fixture_builder.py`; `ref.py <out.bin> <ref.jsonl>` runs `parse_zip`,
+`match_objects`, both `MovedIndex.build`s and `align_object`; `cmp.js <out.bin> <out.jsonl> <ref.jsonl>
+[maxShown] [build]` compares the complete aligned objects.
+
+### `t11-db-rules/`, `t12-rules/`, `t13-structure/` (Tasks 11 to 13: the detectors)
+
+The same shape as Task 10, each up to its own detectors: `gen.py <out> <count> <seed>` (`gen13.py` in
+Task 13), `ref.py <out.bin> <ref.jsonl>` (`ref13.py`), `cmp.js <out.bin> <out.jsonl> <ref.jsonl>
+[maxShown] [build]` (`cmp13.js`), compared as complete finding lists. `t12-rules/cutgen.py` writes the
+quotation-limit sweep, `t13-structure/gen_sweeps.py <out> <kind>` the test-class, nesting and
+file-name sweeps, `t13-structure/rundiff.sh <name> <count> <seed>` runs generator, reference and
+comparer in one go.
+
+### `t14-pipeline/` (Task 14: whole pipeline, 5,000 waves)
+
+- `build.sh <dir>` builds the engine into `<dir>/build`.
+- `gen14.py <out> <count> <seed>`: merges one to three base waves and applies pipeline-level edits.
+  **It reads the base waves of Tasks 10 to 13** (`t10/*.bin`, `t11/d*.bin`, `t12/d*.bin`,
+  `t12/cut.bin`, `t13/d*.bin`, `t13/sw_*.bin` under the scratch path written in its `S`); without them
+  it cannot run. Writes `<out>.bin` (old archive, new archive, config JSON per case) and `<out>.jsonl`.
+- `ref14.py <out.bin> <ref.jsonl>` runs the route's archive validation and `run_audit`.
+- `cmp14.js <out.bin> <out.jsonl> <ref.jsonl> [maxShown] [build]` runs `runAudit` and compares the
+  complete `WaveAudit` (only `footer.app_version` may differ and must be `ENGINE_VERSION`).
+
+```sh
+$PY gen14.py r11 1000 11; $PY ref14.py r11.bin r11.ref; node cmp14.js r11.bin r11.jsonl r11.ref 3 "$B"
+```
+
+### `t15-report/` (Task 15: the Markdown report, 24,000 renders)
+
+`build.sh <dir>`; `ref15.py <cases.bin> <out.jsonl>` runs `run_audit` and `render_markdown` in both
+languages on the case files of `t14-pipeline` (and of the Task 14 review); `cmp15.js <cases.bin>
+<out.jsonl> [build]` compares the port's renders as exact strings; `mut15.py <base.jsonl> <out.jsonl>
+<count> <seed>` edits real audit dicts and renders them through the reference, `cmpmut15.js <out.jsonl>
+[build]` compares; `runall.sh` is the loop that was run over the case files.
+
+### `t16-api/` (Task 16: config validation and the single-object check)
+
+`build.sh`; `cfg_gen.py` and `cfg_depth_gen.py` write `cfg_cases.json` / `cfg_depth_cases.json`
+(JSON texts and pydantic's verdict, 6,308 in all); `cfg_cmp.js [cases.json]` compares
+`validateWaveConfig`. `src_gen.py` reads source pairs out of the archives the generators of Tasks 11
+to 13 wrote (copied to `src_bins/*.bin`, not kept) into `src_pairs.jsonl`; `src_cmp.js [fraction]`
+compares `checkObjectPair` with `runAudit` on two one-file archives (no reference run: the single-object
+check has no counterpart in the reference).
+
+## Not kept
+
+- Task 9 (sequence matcher, 42,000 pairs): the reference side was run by a command that was not saved,
+  so the harness is incomplete and is left out.
+- One-off probes, mutation scripts, cost measurements and the text-transfer scripts of Tasks 11 to 15.
