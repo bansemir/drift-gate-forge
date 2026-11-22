@@ -1156,3 +1156,169 @@ No Forge command was run; nothing was deployed.
 - Task 8: `makeForgeDeps` must provide `log` (one line per entry). The consumer may let an error of `executeRun` escape: it throws only on store failures, and a retry is safe. `replaceObjectResults` writes audits of at most 900,000 bytes of JSON; whether the bound parameter's escaping keeps the statement under 1 MiB is the size check of the contract on the site (the Task 5 reviewer's note).
 - Task 9: the `startDemo` resolver validates the step from the payload (1 or 2) before calling `startDemoRun`; the `startRun` resolver passes `buildWaveConfig`'s result or refuses with `refuse.invalid_input`; `startRun` throws when the job cannot be queued (the run is already failed), so the resolver shows a generic error then.
 - Task 12 and Task 13: a dropped-findings entry whose `rule_id` is `…` is the count line of a cut header, not a rule; the record renders it as a row.
+
+## 2026-11-23 — Plan 2, Task 7: use cases, panel state, object detail, decisions and history
+
+Branch `feat/forge-cut-a`. Four use cases under `src/app/usecases` complete what the issue panel reads and the one thing it writes:
+- `getPanelState` (`panel.ts`) builds the state of the panel: the current run, its gate, its objects, notices, and what the reader may do.
+- `getObjectDetail` (`objectDetail.ts`) builds the object modal: the stored result, the decisions, the history and the suggested reviewer.
+- `decide` (`decide.ts`) is the human decision on a REVIEW object, or on the wave-level acknowledgement.
+- `listHistory` and `suggestedReviewer` (`history.ts`) give an object's own history.
+
+All of it is pure TypeScript tested against the in-memory fakes. Nothing imports Forge (the layering test walks `usecases/`), nothing was deployed, and no site step was run. The coordinator's rulings F1 (Task 7 part, with the Task 4 review's carry), F2, F3, F14, F17 (with F4a), F19/P8, F25, F26 (state part) and F29, and the Task 6 carry ("rows of done runs only"), amend the brief. The sections below say what each changed.
+
+**What the use cases do.**
+- `getPanelState(deps, actor, issue)`:
+  - When `store.ready()` is false it returns `ready: false`, the gate `none` and the notice `setting_up`, and reads nothing else (tested with a store and a Jira whose other reads throw).
+  - Otherwise it reads three things at once: the current run (`readCurrentRun`, below), the project's settings, and the work item's attachments.
+  - The gate is `computeGate` over the same run, rows and decisions that `gateForIssue` reads.
+  - `objects` are the done run's rows with their latest decision in that run, FAIL first, then REVIEW, then PASS, each group in the engine's order (`seq`). A verdict outside the type sorts with FAIL, as the gate counts it (fail closed). UNKNOWN inventory entries are listed with the PASS objects.
+  - `can.start` is the domain's `checkMayStart`. `can.decide` is true when `checkDecide` admits the reader for at least one target of the done run: a REVIEW object, or the acknowledgement.
+- `getObjectDetail(deps, actor, issue, runId, objType, objName)` returns null in four cases:
+  - the run does not exist;
+  - the run belongs to another work item;
+  - the run is not done as `effectiveRun` sees it;
+  - the run holds no such object (the acknowledgement key included, which is no object).
+
+  Otherwise it returns the stored result with its audit (the panel shows the excerpts; the agent views of Task 12 do not), the object's own decisions in that run, `listHistory` without this run, the suggested reviewer, and `checkDecide` for the reader. A FAIL or PASS object carries `not_a_review_object`; a superseded run's object opens with `run_superseded`.
+- `decide(deps, actor, issue, {runId, objType, objName, decision, comment})` checks in this order:
+  - a decision kind or a comment outside its type throws a `TypeError` before anything is read (the resolver of Task 9 validates the payload);
+  - `unknown_run`: the run does not exist or belongs to another work item;
+  - `unknown_object`: the run holds no such object;
+  - the domain's `checkDecide` on the run as `effectiveRun` sees it.
+
+  It then appends the decision with the clock's time, the comment cut to 2,000 code points and the self-approval flag. It mirrors the gate and returns the work item's gate after the decision. `gateForIssue` is re-exported from `decide.ts`, as the brief imports it.
+- `listHistory(deps, objType, objName, excludeRunId | null, limit = HISTORY_LIMIT)` returns at most 20 earlier acceptances, newest first. They come from done runs of any work item, earlier runs of the same work item included (Task 5's F29 wording). `suggestedReviewer(history)` is the `decidedBy` of the newest entry with the decision `approved`, or null. Task 12's object-history action can call `listHistory` with `null`.
+
+**Ruling F1 (Task 7 part): the acknowledge path.**
+- When the current run is done and audited nothing, `PanelState.waveAck` offers the one wave-level acknowledgement: `{decision, decidedBy, decidedAt, selfApproval, decide}`, with its latest decision and whether the reader may decide it (the refusal the panel shows). For every other run it is null.
+- `decide` maps the key (`"UNKNOWN"`, `""`) to `waveAckTarget(run.id, rows)`, built from that run's own stored rows. Every other key is looked up among those rows.
+- All normal refusal rules apply. In the test the person who started a run on attachments is refused as `independent_approval_required`, a viewer as `not_permitted`, and an acknowledgement on a run that audited something as `not_a_review_object`. A decision on an inventory entry is no acknowledgement.
+- The latest decision on the key counts: an approval by another person clears the gate and is mirrored, and a later rejection blocks it again.
+- One test runs on two work items. SAP-1's run audited nothing and SAP-2's demo run audited something; an acknowledgement is refused on SAP-2's run and admitted on SAP-1's.
+
+**The Task 4 review's carry: the acknowledgement target is bound to its run (a domain change).**
+- `WaveAckTarget` gains `runId`. `waveAckTarget(runId, rows)` takes the run id first, and `checkDecide` now requires `target.runId === run.id` for an acknowledgement as it already did for a row.
+- When a row of the given rows belongs to another run (a bug), the target's `runId` is null and it is refused for every run (fail closed, as `checkDecide` already treats a row of another run). Tested both ways:
+  - a target built for run `r0` from `r0`'s rows is refused in `r1` and admitted in `r0`;
+  - a target built for `r1` from rows of `r0`, or from a mix of both, is refused.
+- The type also carries a compile-time brand (`declare const builtByWaveAckTarget: unique symbol`, no runtime value), so a literal `{runId, objType: "UNKNOWN", objName: "", auditedSomething: false}` no longer type-checks. A `@ts-expect-error` test pins that through `npm run typecheck`.
+- The brand goes beyond the carry's example. Without it, a literal with the right run id would still pass `checkDecide`, which is the very gap the review named.
+
+**Ruling F2: a dead run shows as failed.**
+- `readCurrentRun(deps, issueId, nowIso)`, new in `common.ts`, is the one reader of the current run: the latest run through `effectiveRun`, with its rows and decisions read only when it is done. `gateForIssue` and `getPanelState` both use it, so the panel and the gate cannot disagree.
+- A queued run older than 15 minutes shows as `failed` with `run_not_started` and its texts, and a stale running run as `run_interrupted`. The gate is `run_failed`, and `can.start` is true. The view writes nothing: the next start fails the stored run once (Task 6).
+- `getObjectDetail` and `decide` also see the run through `effectiveRun`.
+
+**Ruling F3: the mirror is best effort.** `decide` calls `mirrorIssueGate` (Task 6) after `appendDecision`. A failing mirror is logged as `mirror_failed` with the work item and the run, and `decide` still returns `ok` with the gate (tested).
+
+**Rulings F17 and F4a: the clear test.**
+- "Deciding every review object clears a wave without fails" runs on demo step 2 (`DEMO_OLD` against `DEMO_FIXED`, the recorded `extra:wave:demo_fixed`: 0 FAIL, 2 REVIEW objects). It asserts `cleared` unconditionally, the exact gate, that the last `decide` returned that gate, and that it was mirrored.
+- A step-1 variant asserts `blocked` with `fail_objects` and `fails > 0`; `fails` equals the number of FAIL objects (6), per F29.
+
+**Ruling F25: the demo in the history.** `HistoryEntry` gains `demoStep` next to `isDemo`, so each history item says whether it was the demo and which step. The port, the memory store and the store contract's history check carry it, and the contract's history check already holds a demo run (step 1), so it now asserts the step too. Task 8's `SqlStore.objectHistory` must select `runs.demo_step` (it joins `runs` anyway).
+
+**Ruling F26 (state part): notices and refusals.**
+- `Notice` gains `nothing_audited`: the done run audited no object.
+- `PanelState.serializerWarnings` (`{en, de}`) holds the stored footer's serializer warnings of a done run, and is empty for any other run.
+  - With `nothing_audited` they are the archive reader's own warnings: when nothing was audited there are no format-drift notes (README, "What the caller must do"), so the whole list is the reader's. Tested with a program outside the starting folder.
+  - `serializer_warnings` is the notice for a done run that audited something and has warnings (the reader's and the format-drift notes). The two notices are not given together, because the panel shows the same list under `nothing_audited`.
+- `decide` refuses with `unknown_run` and `unknown_object`. `getObjectDetail` answers null, as the brief has it.
+- The locale strings are Task 10's.
+
+**Rulings F14, F29 and the Task 6 carry.**
+- F14: `stats` is typed `WaveAudit["stats"]`. No confidence type is used in this task.
+- F29: `GateState.fails` counts FAIL objects (asserted in the step-1 variant).
+- The Task 6 carry: the panel shows the rows of a done run only. The test writes a result for a running run and then finishes it failed (as a worker refused by F23 would leave it): the panel shows no objects and no statistics, the detail opens nothing, and `decide` answers `run_not_done`.
+
+**Decisions of mine beyond the brief and the rulings.**
+- **`PanelState` beyond the brief:**
+  - `run` also picks `demoStep`, so that the panel can offer demo step 2 after step 1 (ruling F4a);
+  - `waveAck` (F1);
+  - `serializerWarnings` (F26);
+  - `Notice` has `nothing_audited`.
+
+  `attachments` holds only the attachments whose names end in `.zip` (any case), the test `checkStart` applies. `isZipName` is exported from `domain/inputs.ts` for it, so that the panel decides nothing (Task 10 shows "two selects over the issue's .zip attachments").
+- **The setting-up state** carries `independentApproval: true` (the default, as nothing was read) and `can` all false.
+- **Refusal order in `decide`:** `unknown_run`, then `unknown_object`, then the domain's order. The object is looked up among the run's stored rows whatever the run's state, so a stray row of a failed run is refused as `run_not_done`, and an acknowledgement on a run in progress too. An object key on a run without rows (queued) answers `unknown_object`. A viewer who names an object that does not exist learns `unknown_object` rather than `not_permitted`; the read-only panel shows them the objects anyway.
+- **The comment is cut, not trimmed.** "Trims the comment to 2,000 characters" is read as a cut to the first 2,000 characters. Characters are code points, as in Task 6's excerpts: a cut never splits a surrogate pair (tested with 2,001 emoji), and 2,000 code points fit a MySQL `VARCHAR(2000)` under utf8mb4 should Task 8 choose one (the plan has `TEXT`). Blanks and line breaks of a shorter comment are kept as they are.
+- **A decision kind or comment outside its type** throws a `TypeError` before anything is read, as `startDemoRun` does for a bad step: the store is append-only, and a decision of another kind would stay in it for ever.
+- **`decide` reads the gate twice** after the append: once in `mirrorIssueGate` (which reads it itself, by Task 6's design) and once for its answer. That costs three extra reads per decision on Forge SQL, which I accepted for the helper's simple contract.
+- **A missing latest run** (impossible while the run belongs to the work item) is passed to `checkDecide` as `""`, so it fails closed as `run_superseded`.
+- **Two decisions on one object at once** (Review Focus 1): both are appended and the later one counts (with the fixed clock, by the greater id). The panel row and the mirrored gate show it (tested with `Promise.all`).
+
+**Tests changed from the brief.** The brief's eight tests are kept, assertion for assertion, except where a ruling changes them:
+- every `makeDeps({demo: {old: DEMO_OLD, new: DEMO_NEW}})` became `makeDeps()`: `Deps.demo` also carries the step-2 archive (F4a), so `{old, new}` alone does not type-check, and `makeDeps()` bundles all three;
+- "deciding every review object clears a wave without fails ..." runs on demo step 2 and asserts `cleared` unconditionally instead of `g.fails > 0 ? "blocked" : "cleared"` (F17, F4a);
+- a step-1 variant was added next to it ("... of the recorded demo leaves it blocked by its FAIL objects");
+- the history test also asserts `isDemo: true, demoStep: 1` (F25);
+- `demoDone` takes the demo step as a fourth parameter.
+
+The brief's fallback ("use fixture pairs if the demo lacks a REVIEW or a FAIL object") is not needed: step 1 has 6 FAIL and 2 REVIEW objects, as the test file notes. Elsewhere:
+- In `domain.test.ts` the Task 4 tests that build an acknowledgement target pass the run id first and expect `runId` in the target.
+- In `storeContract.ts` the history entry carries `demoStep`.
+
+Added: 29 tests in `panel.test.ts` (37 in all; the brief has 8), 2 in `domain.test.ts` (the binding and the brand). Beyond the brief, `panel.test.ts` runs a run on attachments (`DEMO_OLD` against `DEMO_FIXED`: two REVIEW objects, not marked as the demo, so independent approval applies), archives of unknown files only, a program outside the starting folder, and a pair with a program inside and one outside the starting folder (built with `fflate`'s `zipSync` and the fixture builder's `.abapgit.xml`).
+
+**TDD.** The tests were written first. `npx vitest run test/app/panel.test.ts test/app/domain.test.ts test/app/store-contract.test.ts` failed with "Cannot find module '../../src/app/usecases/decide'", three domain failures ("objects.some is not a function": `waveAckTarget` still took the rows first) and three contract failures (the history without `demoStep`). After the domain change the domain tests passed, the `@ts-expect-error` included. After `ports.ts`, `memoryStore.ts`, `common.ts` and the four use cases, all 163 tests of the seven app test files passed on the first run.
+
+Because they passed at once, 31 mutants of the new code were run against `panel.test.ts`, `domain.test.ts`, `store-contract.test.ts` and `run.test.ts`. Each mutant was one of these defects:
+- no `effectiveRun` in the panel;
+- rows of any run shown;
+- no sort;
+- a start that ignores permission;
+- `can.decide` that checks permission only;
+- unfiltered attachments;
+- a setting-up panel that reads the settings;
+- both notices given together;
+- the first decision shown instead of the latest;
+- the acknowledgement offered for every run;
+- an acknowledgement built from no rows;
+- no work-item check in `decide` or the detail;
+- a cut by UTF-16 units;
+- no mirror;
+- a mirror that is not best effort;
+- no check of the decision kind;
+- self-approval always false;
+- no superseded check;
+- the object looked up by name only;
+- the acknowledgement key matched by type only;
+- a detail that opens a run which is not done;
+- the detail's decisions not filtered;
+- the first history entry suggested;
+- the run not left out of the history;
+- `checkDecide` without the acknowledgement's run check;
+- a target built from mixed rows still bound;
+- the memory store without `demoStep`;
+- `decide` without `effectiveRun`;
+- the panel's warnings read from a run that is not done.
+
+All but three were caught. The three that survived are each equivalent or malformed:
+- `decide` without `effectiveRun` is equivalent: a stale queued or running run is not done either way, so `checkDecide` refuses it as `run_not_done`. It is kept so that every use case sees the run as the gate does.
+- The panel's warnings read from a run that is not done is equivalent: only a `done` finish stores a header.
+- A first, malformed form of the history mutant (`"" || excludeRunId`, which still passes the id) survived. It was rerun in a proper form and caught.
+
+The script restored the files from in-memory copies and confirmed them byte-identical by SHA-256.
+
+**Verification.** Under Node 26.13.1 and under Node 24.22.3:
+- `npm test`: 6,471 passed in 29 files (6,432 before: +37 in `panel.test.ts`, +2 in `domain.test.ts`);
+- `npm run typecheck` and `npm run lint`: exit 0;
+- the byte check of ruling P8 prints nothing for the tracked files, and the same perl check over the new untracked files printed nothing before they were added. No `\u` escape was needed: the one non-ASCII test text is built with `String.fromCodePoint`.
+
+No Forge command was run; nothing was deployed.
+
+**Corrections to earlier sections.** Task 4's note "the decide use case maps the key to `waveAckTarget(await store.listObjectRows(runId))`" now reads `waveAckTarget(runId, rows)`: the target is bound to the run (above).
+
+**For later tasks.**
+- Task 8: `SqlStore.objectHistory` returns `demoStep` (`runs.demo_step`); the contract's history check asserts it.
+- Task 9:
+  - The `decide` resolver validates its payload before calling `decide`: the decision is `approved` or `rejected`, the comment is a string, the object type is one of the engine's, and the name is a string. `decide` throws a `TypeError` otherwise.
+  - The acknowledgement is decided with the object type `"UNKNOWN"` and the name `""`.
+  - `getObject` maps a null detail to "nothing to open".
+- Task 10: the panel renders the following from the state, and decides nothing itself:
+  - `waveAck`, as an acknowledge button with its refusal text;
+  - `serializerWarnings`, under `notice.nothing_audited` or `notice.serializer_warnings`;
+  - `run.demoStep`, to offer step 2;
+  - `refuse.unknown_run` and `refuse.unknown_object` for those refusals of `decide`.
+- Task 12: `listHistory(deps, type, name, null)` for the object-history action, with F11's per-item access check.
+- Open question for the coordinator: the panel's history (spec 5.6 item 1, "earlier runs in any issue") shows work-item keys, verdicts, deciders and dates of other work items without checking that the reader may browse them. The agent's action filters them (F11); the panel's resolver could do the same with F11's `IssueAccess` port once it exists.
