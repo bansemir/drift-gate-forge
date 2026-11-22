@@ -186,7 +186,10 @@ function run(lx: Lexer, source: string): Statement[] {
 /** Consume part of a physical line; return the unconsumed remainder or null. */
 function segment(lx: Lexer, seg: string, lineNo: number, atLineStart: boolean): string | null {
   if (lx.opaque) {
-    if (pyStrip(seg) !== "") lx.lastContentLine = lineNo;
+    // `if seg.strip():` without building the stripped text: isPySpace returns at the first unit that is
+    // not whitespace, so a block's segment costs its leading blanks only, never the rest of the line
+    // (pyStrip(seg) rescanned the line's trailing blanks once per EXEC SQL block on it).
+    if (seg !== "" && !isPySpace(seg)) lx.lastContentLine = lineNo;
     const match = ENDEXEC_RE.exec(seg);
     if (match === null) {
       lx.opaqueRaw.push(seg);

@@ -244,3 +244,49 @@ test("characters outside the BMP and lone surrogates beside quotes, escapes, com
     expect(got, JSON.stringify(src)).toEqual(want);
   }
 });
+
+// --- One long line of EXEC SQL blocks (ruling R41 of plan 1; fixed in plan 2, Task 0) --------------------
+// Inside EXEC SQL, `segment` asked whether the rest of the line held anything but blanks with
+// `pyStrip(seg) !== ""`, which rescans the rest of the line, trailing blanks included, once per block
+// on it: a 1 MiB line of blocks and blanks took about 40 s (the reference about 7 s). The statements
+// expected here are, for one block of each shape, what the reference interpreter prints (app/lang/lexer.py:
+// `EXEC SQL.ENDEXEC.` and `EXEC SQL.` + 64 blanks + `ENDEXEC.`, each one opaque statement on line 1; an
+// unterminated `EXEC SQL.` followed by blank lines ends on its own line).
+describe("a 1 MiB line of EXEC SQL blocks is lexed in linear time", () => {
+  const MIB = 1024 * 1024;
+  const PAIR = "EXEC SQL.ENDEXEC.";
+  const opaque = (raw: string, lineStart: number, lineEnd = lineStart): Statement => ({
+    raw, tokens: ["EXEC", "SQL", "..."], normalized: "EXEC SQL ...", keyword: "EXEC", line_start: lineStart,
+    line_end: lineEnd, pragmas: [], pseudo_comments: [], chain_head: null, comments: [], opaque: true,
+  });
+  const expectRepeated = (st: Statement[], n: number, one: Statement): void => {
+    expect(st).toHaveLength(n);
+    expect(new Set(st.map((s) => JSON.stringify(s))).size).toBe(1);
+    expect(st[0]).toEqual(one);
+  };
+
+  test("blocks, then blanks to the end of the line", () => {
+    const n = Math.floor(MIB / 2 / PAIR.length);
+    const src = PAIR.repeat(n) + " ".repeat(MIB - n * PAIR.length) + "\n";
+    expect(src.length).toBe(MIB + 1);
+    expectRepeated(lex(src), n, opaque(PAIR, 1));
+  }, 10_000);
+
+  test("blocks with blanks inside and between them", () => {
+    const block = "EXEC SQL." + " ".repeat(64) + "ENDEXEC.";
+    const unit = block + " ".repeat(64);
+    const n = Math.floor(MIB / unit.length);
+    expectRepeated(lex(unit.repeat(n) + "\n"), n, opaque(block, 1));
+  }, 10_000);
+
+  test("an unterminated block behind them ends on the last line with content", () => {
+    const n = Math.floor(MIB / 2 / PAIR.length);
+    const line = PAIR.repeat(n) + "EXEC SQL." + " ".repeat(MIB / 2);
+    const blankAfter = lex(line + "\n   \n\n");
+    expect(blankAfter).toHaveLength(n + 1);
+    expectRepeated(blankAfter.slice(0, n), n, opaque(PAIR, 1));
+    expect(blankAfter[n]).toEqual(opaque("EXEC SQL.", 1));
+    const contentAfter = lex(line + "\n   \nx\n");
+    expect(contentAfter[n]).toEqual(opaque("EXEC SQL." + " ".repeat(MIB / 2) + "\n   \nx", 1, 3));
+  }, 10_000);
+});
