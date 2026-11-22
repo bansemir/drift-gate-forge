@@ -4,8 +4,8 @@ Run by `run.sh` with the reference's interpreter after the reference's own tests
 under the recorder plugin. It installs the same wrappers (`golden_recorder.install`), so its
 records land in the same files, de-duplicated against the test-run records, and are tagged
 `extra:text:<n>`, `extra:archive:<name>`, `extra:wave:<name>`, `extra:stage:<name>[:...]`,
-`extra:xml:<name>`, `extra:fugr:<name>` and `extra:align:<name>`. At the end it completes
-`MANIFEST.json`.
+`extra:xml:<name>`, `extra:fugr:<name>`, `extra:align:<name>` and `extra:db:<name>`. At the end
+it completes `MANIFEST.json`.
 
 The archive hazards come in two lists. `hazard_archives` (recorded early) is built with
 `zipfile`. `zip_format_archives` (recorded last, so that adding it only appended records) is
@@ -34,6 +34,16 @@ the objects, the interleaving of new-only entries, and the three statement stage
 archives are written by `_raw_zip` with stored members. Each case names the outcome
 (container matches and pair confidences) the reference must produce, and the run fails if
 it produces another.
+
+`db_cases` (recorded after `align_cases`, so that adding it only appended records) are small
+old/new archive pairs aimed at the branches and the detail texts of
+`app/engines/detectors/db_rules.py`, written by `_raw_zip` with stored members. For each case
+the run builds the wave context and aligns every object that is not unchanged exactly as
+`run_audit` does, and records only the two DB detector calls (`detector__db_order_by`,
+`detector__db_where_conjunct`). `db_forged_cases` add five aligned objects built by hand for what
+no pair of archives can produce (a UNIQUE pair across two different db_keys, or across a
+non-database and a database statement), as the reference's own tests forge one. `DB_OUTCOMES`
+names the findings the reference must produce for each, and the run fails if it produces others.
 """
 from __future__ import annotations
 
@@ -42,6 +52,7 @@ import dataclasses
 import io
 import json
 import os
+import re
 import struct
 import subprocess
 import warnings
@@ -924,6 +935,449 @@ def record_align(rec: golden_recorder.Recorder) -> None:
             raise SystemExit(f"extra_cases: align case {name} gave {outcome}, expected {ALIGN_OUTCOMES[name]}")
 
 
+def _db_select(target: str, where: str) -> str:
+    return f"SELECT * FROM vbak INTO TABLE {target} WHERE {where}."
+
+
+def db_cases() -> list[tuple[str, bytes, bytes]]:
+    """(name, old archive, new archive) for the branches and texts of `db_rules.py`, see `DB_OUTCOMES`."""
+    from tests.fixture_builder import clas_files
+
+    s = _db_select
+    # whitespace to Python's str.split() (TAB, U+001F, U+00A0) and a character that is not (U+FEFF)
+    tab, unit_sep, zwnbsp, nbsp = chr(0x09), chr(0x1F), chr(0xFEFF), chr(0xA0)
+    join = "SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln"
+
+    def methods(*ms: tuple[str, list[str]]) -> str:
+        parts = [f"  METHOD {n}.\n" + "".join(f"    {line}\n" for line in body) + "  ENDMETHOD.\n" for n, body in ms]
+        return "CLASS zcl_db_nfc IMPLEMENTATION.\n" + "".join(parts) + "ENDCLASS."
+
+    literals = (("t", tab), ("u", unit_sep), ("f", zwnbsp), ("n", nbsp))
+    declarations = (
+        ("a", ["STATICS lt_a TYPE SORTED TABLE OF vbak WITH NON-UNIQUE KEY vbeln."]),
+        ("b", ["CLASS-DATA lt_b TYPE HASHED TABLE OF vbak WITH UNIQUE KEY vbeln."]),
+        ("c", ["CONSTANTS lt_c TYPE SORTED TABLE OF vbak WITH UNIQUE KEY vbeln VALUE IS INITIAL."]),
+        ("d", ["TYPES lt_d TYPE SORTED TABLE OF vbak WITH UNIQUE KEY vbeln."]),
+        ("e", ["TYPES standard TYPE SORTED TABLE OF vbak WITH UNIQUE KEY vbeln.",
+               "DATA lt_e TYPE STANDARD TABLE OF vbak."]),
+        ("f", ["DATA ty_f TYPE SORTED TABLE OF vbak WITH UNIQUE KEY vbeln.", "DATA lt_f TYPE ty_f."]),
+        ("g", ["DATA lt_g TYPE HASHED TABLE OF vbak WITH UNIQUE KEY vbeln.",
+               "DATA lt_g TYPE SORTED TABLE OF vbak WITH UNIQUE KEY vbeln."]),
+        ("h", ["TYPES ty_h TYPE HASHED TABLE OF vbak WITH UNIQUE KEY vbeln.", "DATA lt_h TYPE ty_h.",
+               "DATA lt_h TYPE SORTED TABLE OF vbak WITH UNIQUE KEY vbeln."]),
+        ("j", ["DATA lt_j TYPE REF TO data."]),
+    )
+    sorted_i = "DATA lt_i TYPE SORTED TABLE OF vbak WITH UNIQUE KEY vbeln."
+    two_types = ["TYPES ty_s TYPE SORTED TABLE OF vbak WITH UNIQUE KEY vbeln.",
+                 "TYPES ty_h TYPE HASHED TABLE OF vbak WITH UNIQUE KEY vbeln.", "DATA lt_t TYPE ty_s VALUE TYPE ty_h."]
+    # the ON-scan stop words of db_rules.py except WHERE (the WHERE clause is cut off before the scan)
+    stop_words = ("INTO", "UP", "ORDER", "GROUP", "HAVING", "FOR", "APPENDING", "CLIENT", "%_HINTS", "JOIN",
+                  "INNER", "LEFT", "RIGHT", "OUTER", "CROSS")
+
+    return [
+        # FAIL with two conjuncts removed; a duplicated conjunct counts once (set difference), and
+        # dropping one of two copies is no removal at all; substitutions with one and three new
+        # conjuncts (duplicates on the new side count once); a conjunct added only
+        ("where_counts",
+         _stored(_report("zdb_cnt",
+                         ("a", [s("lt_a", "vkorg = lv AND vbeln = lv2 AND posnr = lv3")]),
+                         ("b", [s("lt_b", "vkorg = lv AND vkorg = lv AND vbeln = lv2")]),
+                         ("c", [s("lt_c", "vkorg = lv AND vkorg = lv AND vbeln = lv2")]),
+                         ("d", [s("lt_d", "vkorg = lv AND vbeln = lv2")]),
+                         ("e", [s("lt_e", "vbeln = lv2")]),
+                         ("f", [s("lt_f", "vkorg = lv AND vbeln = lv2")]))),
+         _stored(_report("zdb_cnt",
+                         ("a", [s("lt_a", "posnr = lv3")]),
+                         ("b", [s("lt_b", "vbeln = lv2")]),
+                         ("c", [s("lt_c", "vkorg = lv AND vbeln = lv2")]),
+                         ("d", [s("lt_d", "vbeln = lv2 AND posnr = lv3 AND posnr = lv3")]),
+                         ("e", [s("lt_e", "vbeln = lv2 AND posnr = lv3")]),
+                         ("f", [s("lt_f", "vbeln = lv2 AND a = 1 AND b = 2 AND c = 3")])))),
+        # pure removals that may not FAIL: a renamed method (two conjuncts) and two SELECTs sharing
+        # one db_key (ambiguous pairs)
+        ("where_not_fail_capable",
+         _stored(clas_files("zcl_db_nfc", methods(
+             ("read", ["lv_a = 1.", "lv_b = 2.", s("lt_o", "vkorg = lv AND vbeln = lv2 AND posnr = lv3"),
+                       "WRITE lv_a."]),
+             ("amb", [s("lt_m", "vkorg = lv1 AND vbeln = lv2"), s("lt_m", "vkorg = lv3 AND vbeln = lv4")])))),
+         _stored(clas_files("zcl_db_nfc", methods(
+             ("read_orders", ["lv_a = 1.", "lv_b = 2.", s("lt_o", "posnr = lv3"), "WRITE lv_a."]),
+             ("amb", [s("lt_m", "vbeln = lv2"), s("lt_m", "vbeln = lv4")]))))),
+        # not the narrow form: a parenthesised conjunct dropped, an OR on the old side only, a
+        # parenthesised rewrite with two new conjuncts, an unbalanced "(" and ")"; and a genuine loss
+        # next to a parenthesised value list, which still FAILs
+        ("narrow_form_shapes",
+         _stored(_report("zdb_form",
+                         ("a", [s("lt_a", "( auart = 'PM01' ) AND werks = lv")]),
+                         ("b", [s("lt_b", "auart = 'A' OR auart = 'B' AND werks = lv")]),
+                         ("c", [s("lt_c", "( a = 1 ) AND b = 2")]),
+                         ("d", [s("lt_d", "b = 2 AND ( a = 1")]),
+                         ("e", [s("lt_e", "a = 1 ) AND b = 2")]),
+                         ("f", [s("lt_f", "matnr IN ( 'A', 'B' ) AND vkorg = lv")]))),
+         _stored(_report("zdb_form",
+                         ("a", [s("lt_a", "werks = lv")]),
+                         ("b", [s("lt_b", "werks = lv")]),
+                         ("c", [s("lt_c", "a = 1 AND b = 2 AND c = 3")]),
+                         ("d", [s("lt_d", "b = 2")]),
+                         ("e", [s("lt_e", "b = 2")]),
+                         ("f", [s("lt_f", "matnr IN ( 'A', 'B' )")])))),
+        # USING CLIENT added, USING ALL CLIENTS removed, CLIENT SPECIFIED on both sides (FAIL), and
+        # CLIENT SPECIFIED removed together with two conjuncts
+        ("client_clauses",
+         _stored(_report("zdb_cli",
+                         ("a", ["SELECT * FROM t000 INTO TABLE lt_a WHERE mandt = lv_client AND name = lv."]),
+                         ("b", ["SELECT * FROM t000 USING ALL CLIENTS INTO TABLE lt_b "
+                                "WHERE mandt IN lr_cl AND name = lv."]),
+                         ("c", ["SELECT * FROM t000 CLIENT SPECIFIED INTO TABLE lt_c "
+                                "WHERE mandt = lv_client AND name = lv."]),
+                         ("d", ["SELECT * FROM t000 CLIENT SPECIFIED INTO TABLE lt_d "
+                                "WHERE mandt = sy-mandt AND name = lv AND x = 1."]))),
+         _stored(_report("zdb_cli",
+                         ("a", ["SELECT * FROM t000 USING CLIENT lv_client INTO TABLE lt_a WHERE name = lv."]),
+                         ("b", ["SELECT * FROM t000 INTO TABLE lt_b WHERE name = lv."]),
+                         ("c", ["SELECT * FROM t000 CLIENT SPECIFIED INTO TABLE lt_c WHERE mandt = lv_client."]),
+                         ("d", ["SELECT * FROM t000 INTO TABLE lt_d WHERE x = 1."])))),
+        # the JOIN ... ON relocation: moved into the ON and filtered elsewhere as well (the ON wins),
+        # one of two removed conjuncts moved, a join that lost the condition (FAIL), the condition
+        # moved into a HAVING with no WHERE left (the ON scan stops at GROUP: FAIL), and the
+        # condition inside a sub-query's ON behind the WHERE (cut off: FAIL)
+        ("join_relocation",
+         _stored(_report("zdb_join",
+                         ("a", [f"{join} INTO TABLE lt_a WHERE a~vkorg = lv AND b~posnr = lv2."]),
+                         ("b", [f"{join} INTO TABLE lt_b WHERE a~vkorg = lv AND b~posnr = lv2 AND a~erdat = lv3."]),
+                         ("c", ["SELECT a~vbeln FROM vbak AS a LEFT OUTER JOIN vbap AS b ON a~vbeln = b~vbeln "
+                                "INTO TABLE lt_c WHERE a~vkorg = lv AND a~erdat = lv3."]),
+                         ("d", [f"{join} INTO TABLE lt_d WHERE a~vkorg = lv GROUP BY a~vbeln."]),
+                         ("e", ["SELECT * FROM vbak INTO TABLE lt_e WHERE vkorg = lv AND vbeln IN ( SELECT vbeln "
+                                "FROM vbap AS b INNER JOIN vbup AS c ON b~posnr = c~posnr AND vkorg = lv )."]))),
+         _stored(_report("zdb_join",
+                         ("a", [f"{join} AND b~posnr = lv2 INTO TABLE lt_a WHERE a~vkorg = lv.",
+                                "DELETE lt_a WHERE NOT b~posnr = lv2."]),
+                         ("b", [f"{join} AND b~posnr = lv2 INTO TABLE lt_b WHERE a~erdat = lv3."]),
+                         ("c", ["SELECT a~vbeln FROM vbak AS a LEFT OUTER JOIN vbap AS b ON a~vbeln = b~vbeln "
+                                "INTO TABLE lt_c WHERE a~erdat = lv3."]),
+                         ("d", [f"{join} INTO TABLE lt_d GROUP BY a~vbeln HAVING a~vkorg = lv."]),
+                         ("e", ["SELECT * FROM vbak INTO TABLE lt_e WHERE vbeln IN ( SELECT vbeln "
+                                "FROM vbap AS b INNER JOIN vbup AS c ON b~posnr = c~posnr AND vkorg = lv )."])))),
+        # filter shapes, one target per FORM: DELETE of another table (FAIL), IF and ELSEIF in a
+        # loop over the target, CHECK inside SELECT ... ENDSELECT over the target's entries (not a
+        # LOOP: FAIL), CHECK inside an IF on the target (FAIL), CHECK on another condition (FAIL),
+        # LOOP over another table WHERE the condition (FAIL), one of two removed conjuncts filtered
+        ("filter_shapes",
+         _stored(_report("zdb_flt", *[(f, [s(f"lt_{f}", "vkorg = lv AND vbeln = lv2")]) for f in "abcdefh"],
+                         ("g", [s("lt_g", "vkorg = lv AND posnr = lv3 AND vbeln = lv2")]))),
+         _stored(_report("zdb_flt",
+                         ("a", [s("lt_a", "vbeln = lv2"), "DELETE lt_other WHERE NOT vkorg = lv."]),
+                         ("b", [s("lt_b", "vbeln = lv2"), "LOOP AT lt_b INTO ls.", "IF ls-vkorg = lv.", "CONTINUE.",
+                                "ENDIF.", "ENDLOOP."]),
+                         ("c", [s("lt_c", "vbeln = lv2"), "LOOP AT lt_c INTO ls.", "IF ls-x = 1.", "lv_y = 2.",
+                                "ELSEIF ls-vkorg = lv.", "lv_y = 3.", "ENDIF.", "ENDLOOP."]),
+                         ("d", [s("lt_d", "vbeln = lv2"), "SELECT * FROM vbap INTO ls FOR ALL ENTRIES IN lt_d "
+                                "WHERE vbeln = lt_d-vbeln.", "CHECK ls-vkorg = lv.", "ENDSELECT."]),
+                         ("e", [s("lt_e", "vbeln = lv2"), "IF lt_e IS NOT INITIAL.", "CHECK vkorg = lv.", "ENDIF."]),
+                         ("f", [s("lt_f", "vbeln = lv2"), "LOOP AT lt_f INTO ls.", "CHECK ls-erdat = lv.",
+                                "ENDLOOP."]),
+                         ("h", [s("lt_h", "vbeln = lv2"), "LOOP AT lt_other INTO ls WHERE vkorg = lv.", "ENDLOOP."]),
+                         ("g", [s("lt_g", "vbeln = lv2"), "DELETE lt_g WHERE NOT posnr = lv3."])))),
+        # a removed FORM next to the rewritten SELECT, and the compensating filter in an added FORM
+        ("added_and_removed_containers",
+         _stored(_report("zdb_cont", ("gone", ["WRITE 'gone'.", "CLEAR lv_gone."]),
+                         ("a", [s("lt_a", "vkorg = lv AND vbeln = lv2")]))),
+         _stored(_report("zdb_cont", ("a", [s("lt_a", "vbeln = lv2")]),
+                         ("fresh", ["DELETE lt_a WHERE NOT vkorg = lv."])))),
+        # a removed conjunct whose literal holds whitespace (TAB, U+001F, U+00A0) splits apart under
+        # str.split() and can never be matched by a filter; U+FEFF is not whitespace to Python
+        ("literal_whitespace",
+         _stored(_report("zdb_lit", *[(f, [s(f"lt_{f}", f"name = 'A{ch}B' AND vbeln = lv2")])
+                                      for f, ch in literals])),
+         _stored(_report("zdb_lit", *[(f, [s(f"lt_{f}", "vbeln = lv2"), f"DELETE lt_{f} WHERE NOT name = 'A{ch}B'."])
+                                      for f, ch in literals]))),
+        # DR-DB-001 declarations: STATICS, CLASS-DATA, CONSTANTS and TYPES naming the target; a
+        # TYPES named like a keyword; an alias declared by DATA; the first direct declaration wins; a
+        # direct table type beats an earlier alias; REF TO; SORTED together with a SORT
+        ("order_by_declarations",
+         _stored(_report("zdb_decl", *[(f, [*decl, f"SELECT vbeln FROM vbak INTO TABLE lt_{f} ORDER BY vbeln."])
+                                       for f, decl in declarations],
+                         ("i", [sorted_i, "SELECT vbeln FROM vbak INTO TABLE lt_i ORDER BY vbeln."]))),
+         _stored(_report("zdb_decl", *[(f, [*decl, f"SELECT vbeln FROM vbak INTO TABLE lt_{f}."])
+                                       for f, decl in declarations],
+                         ("i", [sorted_i, "SELECT vbeln FROM vbak INTO TABLE lt_i.", "SORT lt_i BY vbeln."])))),
+        # DR-DB-001 statement shapes: OPEN CURSOR (not a SELECT key: no finding), SELECT SINGLE, an
+        # aggregate, ORDER BY only in a sub-query (removed; DR-DB-002 sees the WHERE end at that
+        # ORDER), the sub-query's ORDER BY kept, UP TO n ROWS, a CLEAR of the target (no SORT), and
+        # an inline declaration sorted afterwards
+        ("order_by_shapes",
+         _stored(_report("zdb_ord",
+                         ("a", ["OPEN CURSOR WITH HOLD @lv_c FOR SELECT * FROM vbak WHERE vkorg = lv ORDER BY vbeln."]),
+                         ("b", ["SELECT SINGLE * FROM vbak INTO ls_b WHERE vkorg = lv ORDER BY vbeln."]),
+                         ("c", ["SELECT COUNT( * ) FROM vbak INTO lv_c WHERE vkorg = lv GROUP BY vkorg ORDER BY vkorg."]),
+                         ("d", ["SELECT * FROM vbak INTO TABLE lt_d WHERE vbeln IN ( SELECT vbeln FROM vbap "
+                                "ORDER BY vbeln )."]),
+                         ("e", ["SELECT * FROM vbak INTO TABLE lt_e WHERE vbeln IN ( SELECT vbeln FROM vbap "
+                                "ORDER BY vbeln ) ORDER BY vbeln."]),
+                         ("f", ["SELECT * FROM vbak INTO TABLE lt_f UP TO 10 ROWS WHERE vkorg = lv ORDER BY PRIMARY KEY."]),
+                         ("h", ["SELECT * FROM vbak INTO TABLE lt_h ORDER BY vbeln."]),
+                         ("i", ["SELECT vbeln FROM vbak WHERE vkorg = @lv ORDER BY vbeln INTO TABLE @DATA(lt_i)."]))),
+         _stored(_report("zdb_ord",
+                         ("a", ["OPEN CURSOR WITH HOLD @lv_c FOR SELECT * FROM vbak WHERE vkorg = lv."]),
+                         ("b", ["SELECT SINGLE * FROM vbak INTO ls_b WHERE vkorg = lv."]),
+                         ("c", ["SELECT COUNT( * ) FROM vbak INTO lv_c WHERE vkorg = lv GROUP BY vkorg."]),
+                         ("d", ["SELECT * FROM vbak INTO TABLE lt_d WHERE vbeln IN ( SELECT vbeln FROM vbap )."]),
+                         ("e", ["SELECT * FROM vbak INTO TABLE lt_e WHERE vbeln IN ( SELECT vbeln FROM vbap "
+                                "ORDER BY vbeln )."]),
+                         ("f", ["SELECT * FROM vbak INTO TABLE lt_f UP TO 10 ROWS WHERE vkorg = lv."]),
+                         ("h", ["SELECT * FROM vbak INTO TABLE lt_h.", "CLEAR lt_h."]),
+                         ("i", ["SELECT vbeln FROM vbak WHERE vkorg = @lv INTO TABLE @DATA(lt_i).", "SORT lt_i."])))),
+        # near misses of DR-DB-001's narrowing tests: ORDER and BY on the new side without an ORDER BY
+        # clause (GROUP BY order), a SORT of another table BY a component named like the target,
+        # secondary SORTED/HASHED keys of a STANDARD table, and a declaration with two TYPEs (the
+        # first one names the type)
+        ("order_by_near_misses",
+         _stored(_report("zdb_near",
+                         ("a", ["SELECT order, COUNT( * ) FROM zorders INTO TABLE lt_n GROUP BY order ORDER BY order."]),
+                         ("b", ["SELECT vbeln FROM vbak INTO TABLE lt_s ORDER BY vbeln."]),
+                         ("c", ["DATA lt_k TYPE STANDARD TABLE OF vbak WITH NON-UNIQUE SORTED KEY by_date "
+                                "COMPONENTS erdat.", "SELECT vbeln FROM vbak INTO TABLE lt_k ORDER BY vbeln."]),
+                         ("d", ["DATA lt_h TYPE STANDARD TABLE OF vbak WITH UNIQUE HASHED KEY by_id COMPONENTS vbeln.",
+                                "SELECT vbeln FROM vbak INTO TABLE lt_h ORDER BY vbeln."]),
+                         ("e", [*two_types, "SELECT vbeln FROM vbak INTO TABLE lt_t ORDER BY vbeln."]))),
+         _stored(_report("zdb_near",
+                         ("a", ["SELECT order, COUNT( * ) FROM zorders INTO TABLE lt_n GROUP BY order."]),
+                         ("b", ["SELECT vbeln FROM vbak INTO TABLE lt_s.", "SORT lt_other BY lt_s."]),
+                         ("c", ["DATA lt_k TYPE STANDARD TABLE OF vbak WITH NON-UNIQUE SORTED KEY by_date "
+                                "COMPONENTS erdat.", "SELECT vbeln FROM vbak INTO TABLE lt_k."]),
+                         ("d", ["DATA lt_h TYPE STANDARD TABLE OF vbak WITH UNIQUE HASHED KEY by_id COMPONENTS vbeln.",
+                                "SELECT vbeln FROM vbak INTO TABLE lt_h."]),
+                         ("e", [*two_types, "SELECT vbeln FROM vbak INTO TABLE lt_t."])))),
+        # DR-DB-002: a changed client clause outranks a compensating filter, and a filter on a nested
+        # component (`ls-header-vkorg`) matches by the text after the last `-`
+        ("where_near_misses",
+         _stored(_report("zdb_wnear",
+                         ("a", ["SELECT * FROM t000 CLIENT SPECIFIED INTO TABLE lt_q WHERE mandt = lv_client "
+                                "AND name = lv."]),
+                         ("b", [s("lt_n", "vkorg = lv AND vbeln = lv2")]))),
+         _stored(_report("zdb_wnear",
+                         ("a", ["SELECT * FROM t000 INTO TABLE lt_q WHERE name = lv.",
+                                "DELETE lt_q WHERE NOT mandt = lv_client."]),
+                         ("b", [s("lt_n", "vbeln = lv2"), "LOOP AT lt_n INTO ls.", "CHECK ls-header-vkorg = lv.",
+                                "ENDLOOP."])))),
+        # every clause keyword that ends a JOIN ... ON scan, each followed by the removed condition:
+        # the scan stops there, so nothing re-applies it (FAIL)
+        ("on_clause_stop_words",
+         _stored(_report("zdb_stop", *[(f"k{i}", [f"{join} {k} vkorg = lv INTO TABLE lt_{i} WHERE vkorg = lv AND x = 1."])
+                                       for i, k in enumerate(stop_words)])),
+         _stored(_report("zdb_stop", *[(f"k{i}", [f"{join} {k} vkorg = lv INTO TABLE lt_{i} WHERE x = 1."])
+                                       for i, k in enumerate(stop_words)]))),
+    ]
+
+
+def db_forged_cases() -> list[tuple[str, Any]]:
+    """(name, aligned object) for what no alignment of two archives can produce: one MATCHED
+    container whose single UNIQUE pair joins two statements the aligner would never pair, as the
+    reference's own `test_belt_and_braces_db_key_guard_blocks_fail_on_a_synthetic_pair` does. The
+    new side also holds the given further statements."""
+    from app.engines.align import AlignedContainer, AlignedObject, StatementPair
+    from app.lang.lexer import find_blocks, lex
+    from app.models.enums import ContainerMatchKind, MatchConfidence, ObjectChange, ObjType
+    from app.models.lexcore import Container
+
+    def forged(old_src: str, new_src: str, *more: str) -> Any:
+        old, new = lex(old_src), lex("\n".join([new_src, *more]))
+        pair = StatementPair(old=old[0], new=new[0], confidence=MatchConfidence.UNIQUE)
+        container = AlignedContainer(
+            name="READ", kind="METHOD", match=ContainerMatchKind.MATCHED,
+            old=Container(kind="METHOD", name="READ", statements=old, blocks=find_blocks(old)),
+            new=Container(kind="METHOD", name="READ", statements=new, blocks=find_blocks(new)),
+            file="zcl_db_forged.clas.abap", pairs=[pair])
+        return AlignedObject(obj_type=ObjType.CLAS, obj_name="ZCL_DB_FORGED", change=ObjectChange.CHANGED,
+                             family_old=None, family_new=None, containers=[container])
+
+    return [
+        # the db_key half of the FAIL gate, target and kind: never FAIL across different keys
+        ("forged_key_target_differs",
+         forged("SELECT vbeln FROM vbak INTO TABLE lt_a ORDER BY vbeln.", "SELECT vbeln FROM vbak INTO TABLE lt_b.")),
+        ("forged_key_kind_differs",
+         forged("SELECT vbeln FROM vbak INTO TABLE lt_o ORDER BY vbeln.", "DELETE FROM vbak WHERE x = 1 INTO lt_o.")),
+        # the compensation scans follow the NEW statement's target: its declaration, its SORT, its filter
+        ("forged_new_target_declared",
+         forged("SELECT vbeln FROM vbak INTO TABLE lt_a ORDER BY vbeln.", "SELECT vbeln FROM vbak INTO TABLE lt_b.",
+                "DATA lt_b TYPE SORTED TABLE OF vbak WITH UNIQUE KEY vbeln.")),
+        ("forged_new_target_compensates",
+         forged("SELECT * FROM vbak INTO TABLE lt_a WHERE vkorg = lv AND vbeln = lv2 ORDER BY vbeln.",
+                "SELECT * FROM vbak INTO TABLE lt_b WHERE vbeln = lv2.", "SORT lt_b.", "DELETE lt_b WHERE NOT vkorg = lv.")),
+        # DR-DB-002 needs Open SQL on BOTH sides
+        ("forged_old_side_not_open_sql",
+         forged("DELETE lt_o WHERE vkorg = lv AND vbeln = lv2.", "DELETE FROM vbak WHERE vbeln = lv2.")),
+    ]
+
+
+#: Phrases of the detail texts of `db_rules.py` and the tags `db_outcome` names them by.
+_DB_PHRASES = (
+    ("narrow conjunct form", "form"), ("was rewritten", "subst"), ("client clause changed", "client"),
+    ("own JOIN", "join"), ("Another statement", "statement"), ("wider data set", "widening"),
+    ("No compensating filter", "uncompensated"), ("not exact/unique", "capped"),
+    ("SORTED table", "sorted"), ("sorts the read target explicitly", "sort"), ("no longer guaranteed", "unordered"),
+)
+
+#: For each `db_cases` name, per object that is not unchanged, in `match_objects` order (for a
+#: `db_forged_cases` name, its one object):
+#: "TYPE NAME change: " and its findings, DR-DB-001's before DR-DB-002's, each as rule, severity,
+#: confidence, line, the `_DB_PHRASES` tags of its English detail and the counts it names.
+#: Printed by the reference.
+DB_OUTCOMES: dict[str, list[str]] = {
+    'where_counts': [
+        'PROG ZDB_CNT changed: DR-DB-002 fail unique L3 widening+uncompensated 2; '
+        'DR-DB-002 fail unique L6 widening+uncompensated One; DR-DB-002 review unique L12 subst 1/1; '
+        'DR-DB-002 review unique L18 subst 1/3',
+    ],
+    'where_not_fail_capable': [
+        'CLAS ZCL_DB_NFC changed: DR-DB-002 review unique L5 uncompensated+capped 2/none; '
+        'DR-DB-002 review ambiguous L9 uncompensated+capped one/none; '
+        'DR-DB-002 review ambiguous L10 uncompensated+capped one/none',
+    ],
+    'narrow_form_shapes': [
+        'PROG ZDB_FORM changed: DR-DB-002 review unique L3 form one/none; '
+        'DR-DB-002 review unique L6 form one/none; DR-DB-002 review unique L9 form one/2; '
+        'DR-DB-002 review unique L12 form one/none; DR-DB-002 review unique L15 form one/none; '
+        'DR-DB-002 fail unique L18 widening+uncompensated One',
+    ],
+    'client_clauses': [
+        'PROG ZDB_CLI changed: DR-DB-002 review unique L3 client one/none; '
+        'DR-DB-002 review unique L6 client one/none; '
+        'DR-DB-002 fail unique L9 widening+uncompensated One; DR-DB-002 review unique L12 client 2/none',
+    ],
+    'join_relocation': [
+        'PROG ZDB_JOIN changed: DR-DB-002 review unique L3 join one/none; '
+        'DR-DB-002 review unique L7 join 2/none; DR-DB-002 fail unique L10 widening+uncompensated One; '
+        'DR-DB-002 fail unique L13 widening+uncompensated One; '
+        'DR-DB-002 fail unique L16 widening+uncompensated One',
+    ],
+    'filter_shapes': [
+        'PROG ZDB_FLT changed: DR-DB-002 fail unique L3 widening+uncompensated One; '
+        'DR-DB-002 review unique L7 statement one/none; DR-DB-002 review unique L15 statement one/none; '
+        'DR-DB-002 fail unique L25 widening+uncompensated One; '
+        'DR-DB-002 fail unique L31 widening+uncompensated One; '
+        'DR-DB-002 fail unique L37 widening+uncompensated One; '
+        'DR-DB-002 fail unique L43 widening+uncompensated One; '
+        'DR-DB-002 review unique L48 statement 2/none',
+    ],
+    'added_and_removed_containers': [
+        'PROG ZDB_CONT changed: DR-DB-002 review unique L3 statement one/none',
+    ],
+    'literal_whitespace': [
+        'PROG ZDB_LIT changed: DR-DB-002 fail unique L3 widening+uncompensated One; '
+        'DR-DB-002 fail unique L7 widening+uncompensated One; '
+        'DR-DB-002 review unique L11 statement one/none; '
+        'DR-DB-002 fail unique L15 widening+uncompensated One',
+    ],
+    'order_by_declarations': [
+        'PROG ZDB_DECL changed: DR-DB-001 info unique L4 sorted; DR-DB-001 info unique L12 sorted; '
+        'DR-DB-001 info unique L16 sorted; DR-DB-001 fail unique L21 unordered; '
+        'DR-DB-001 fail unique L26 unordered; DR-DB-001 info unique L37 sorted; '
+        'DR-DB-001 fail unique L41 unordered; DR-DB-001 info unique L45 sorted',
+    ],
+    'order_by_shapes': [
+        'PROG ZDB_ORD changed: DR-DB-001 fail unique L6 unordered; DR-DB-001 fail unique L9 unordered; '
+        'DR-DB-001 fail unique L12 unordered; DR-DB-001 fail unique L18 unordered; '
+        'DR-DB-001 fail unique L21 unordered; DR-DB-001 info unique L25 sort; '
+        'DR-DB-002 review unique L12 form one/one',
+    ],
+    'order_by_near_misses': [
+        'PROG ZDB_NEAR changed: DR-DB-001 fail unique L3 unordered; DR-DB-001 fail unique L6 unordered; '
+        'DR-DB-001 fail unique L11 unordered; DR-DB-001 fail unique L15 unordered; '
+        'DR-DB-001 info unique L21 sorted',
+    ],
+    'where_near_misses': [
+        'PROG ZDB_WNEAR changed: DR-DB-002 review unique L3 client one/none; '
+        'DR-DB-002 review unique L7 statement one/none',
+    ],
+    'on_clause_stop_words': [
+        'PROG ZDB_STOP changed: DR-DB-002 fail unique L3 widening+uncompensated One; '
+        'DR-DB-002 fail unique L6 widening+uncompensated One; '
+        'DR-DB-002 fail unique L9 widening+uncompensated One; '
+        'DR-DB-002 fail unique L12 widening+uncompensated One; '
+        'DR-DB-002 fail unique L15 widening+uncompensated One; '
+        'DR-DB-002 fail unique L18 widening+uncompensated One; '
+        'DR-DB-002 fail unique L21 widening+uncompensated One; '
+        'DR-DB-002 fail unique L24 widening+uncompensated One; '
+        'DR-DB-002 fail unique L27 widening+uncompensated One; '
+        'DR-DB-002 fail unique L30 widening+uncompensated One; '
+        'DR-DB-002 fail unique L33 widening+uncompensated One; '
+        'DR-DB-002 fail unique L36 widening+uncompensated One; '
+        'DR-DB-002 fail unique L39 widening+uncompensated One; '
+        'DR-DB-002 fail unique L42 widening+uncompensated One; '
+        'DR-DB-002 fail unique L45 widening+uncompensated One',
+    ],
+    'forged_key_target_differs': [
+        'CLAS ZCL_DB_FORGED changed: DR-DB-001 review unique L1 capped+unordered',
+    ],
+    'forged_key_kind_differs': [
+        'CLAS ZCL_DB_FORGED changed: DR-DB-001 review unique L1 capped+unordered',
+    ],
+    'forged_new_target_declared': [
+        'CLAS ZCL_DB_FORGED changed: DR-DB-001 info unique L1 sorted',
+    ],
+    'forged_new_target_compensates': [
+        'CLAS ZCL_DB_FORGED changed: DR-DB-001 info unique L1 sort; '
+        'DR-DB-002 review unique L1 statement one/none',
+    ],
+    'forged_old_side_not_open_sql': [
+        'CLAS ZCL_DB_FORGED changed: ',
+    ],
+}
+
+
+def _db_label(finding: Any) -> str:
+    detail = finding.detail_en
+    tags = "+".join(tag for phrase, tag in _DB_PHRASES if phrase in detail)
+    counts = "/".join(re.findall(r"\b(?:\d+|one|One|none)\b", detail))
+    return (f"{finding.rule_id} {finding.severity.value} {finding.match_confidence.value} "
+            f"L{finding.evidence.line_start} {tags}" + (f" {counts}" if counts else ""))
+
+
+def record_db(rec: golden_recorder.Recorder) -> None:
+    """Both DB detectors on `db_cases`, built and run as `run_audit` does; only the two detector
+    calls are recorded. An outcome other than the one `DB_OUTCOMES` names ends the run."""
+    from app.engines import align, object_matcher
+    from app.engines.detectors import DETECTOR_REGISTRY
+    from app.engines.moved_index import MovedIndex
+    from app.models.enums import ObjectChange
+    from app.parsers import zip_reader
+
+    cases = db_cases()
+    forged = db_forged_cases()
+    if sorted([name for name, _, _ in cases] + [name for name, _ in forged]) != sorted(DB_OUTCOMES):
+        raise SystemExit("extra_cases: db_cases, db_forged_cases and DB_OUTCOMES name different cases")
+    for name, old_zip, new_zip in cases:
+        rec.tag = None
+        old_side, new_side = zip_reader.parse_zip(old_zip), zip_reader.parse_zip(new_zip)
+        ctx = align.WaveContext(moved_index=MovedIndex.build(new_side),
+                                moved_index_old=MovedIndex.build(old_side))
+        outcome = []
+        for obj_type, obj_name, change, fam_old, fam_new in object_matcher.match_objects(old_side, new_side):
+            if change is ObjectChange.UNCHANGED:
+                continue
+            aligned = align.align_object(obj_type, obj_name, change, fam_old, fam_new)
+            rec.tag = f"extra:db:{name}"
+            findings = (DETECTOR_REGISTRY["db_order_by"](aligned, ctx)
+                        + DETECTOR_REGISTRY["db_where_conjunct"](aligned, ctx))
+            rec.tag = None
+            outcome.append(f"{obj_type.value} {obj_name} {change.value}: "
+                           + "; ".join(_db_label(f) for f in findings))
+        if outcome != DB_OUTCOMES[name]:
+            raise SystemExit(f"extra_cases: db case {name} gave {outcome}, expected {DB_OUTCOMES[name]}")
+    for name, aligned in forged:
+        rec.tag = f"extra:db:{name}"
+        ctx = align.WaveContext()
+        findings = (DETECTOR_REGISTRY["db_order_by"](aligned, ctx)
+                    + DETECTOR_REGISTRY["db_where_conjunct"](aligned, ctx))
+        rec.tag = None
+        outcome = [f"{aligned.obj_type.value} {aligned.obj_name} {aligned.change.value}: "
+                   + "; ".join(_db_label(f) for f in findings)]
+        if outcome != DB_OUTCOMES[name]:
+            raise SystemExit(f"extra_cases: db case {name} gave {outcome}, expected {DB_OUTCOMES[name]}")
+
+
 def write_manifest(out_dir: Path) -> None:
     import app
     from app.rules.drift_rules import CATALOG_VERSION
@@ -956,6 +1410,7 @@ def main() -> None:
     record_fugr(rec)
     record_zip_format(rec)
     record_align(rec)
+    record_db(rec)
     rec.tag = None
     write_manifest(out_dir)
     print(f"golden: extra cases wrote {rec.written} records")

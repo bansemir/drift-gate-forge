@@ -1,0 +1,13 @@
+REPORT zdb_lit.
+FORM t.
+  SELECT * FROM vbak INTO TABLE lt_t WHERE name = 'A	B' AND vbeln = lv2.
+ENDFORM.
+FORM u.
+  SELECT * FROM vbak INTO TABLE lt_u WHERE name = 'AB' AND vbeln = lv2.
+ENDFORM.
+FORM f.
+  SELECT * FROM vbak INTO TABLE lt_f WHERE name = 'A﻿B' AND vbeln = lv2.
+ENDFORM.
+FORM n.
+  SELECT * FROM vbak INTO TABLE lt_n WHERE name = 'A B' AND vbeln = lv2.
+ENDFORM.

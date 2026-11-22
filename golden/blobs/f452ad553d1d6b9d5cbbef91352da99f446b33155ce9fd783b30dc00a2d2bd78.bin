@@ -1,0 +1,27 @@
+REPORT zdb_ord.
+FORM a.
+  OPEN CURSOR WITH HOLD @lv_c FOR SELECT * FROM vbak WHERE vkorg = lv.
+ENDFORM.
+FORM b.
+  SELECT SINGLE * FROM vbak INTO ls_b WHERE vkorg = lv.
+ENDFORM.
+FORM c.
+  SELECT COUNT( * ) FROM vbak INTO lv_c WHERE vkorg = lv GROUP BY vkorg.
+ENDFORM.
+FORM d.
+  SELECT * FROM vbak INTO TABLE lt_d WHERE vbeln IN ( SELECT vbeln FROM vbap ).
+ENDFORM.
+FORM e.
+  SELECT * FROM vbak INTO TABLE lt_e WHERE vbeln IN ( SELECT vbeln FROM vbap ORDER BY vbeln ).
+ENDFORM.
+FORM f.
+  SELECT * FROM vbak INTO TABLE lt_f UP TO 10 ROWS WHERE vkorg = lv.
+ENDFORM.
+FORM h.
+  SELECT * FROM vbak INTO TABLE lt_h.
+  CLEAR lt_h.
+ENDFORM.
+FORM i.
+  SELECT vbeln FROM vbak WHERE vkorg = @lv INTO TABLE @DATA(lt_i).
+  SORT lt_i.
+ENDFORM.

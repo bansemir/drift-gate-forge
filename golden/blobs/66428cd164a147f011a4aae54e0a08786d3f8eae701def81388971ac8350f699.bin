@@ -1,0 +1,50 @@
+REPORT zdb_flt.
+FORM a.
+  SELECT * FROM vbak INTO TABLE lt_a WHERE vbeln = lv2.
+  DELETE lt_other WHERE NOT vkorg = lv.
+ENDFORM.
+FORM b.
+  SELECT * FROM vbak INTO TABLE lt_b WHERE vbeln = lv2.
+  LOOP AT lt_b INTO ls.
+  IF ls-vkorg = lv.
+  CONTINUE.
+  ENDIF.
+  ENDLOOP.
+ENDFORM.
+FORM c.
+  SELECT * FROM vbak INTO TABLE lt_c WHERE vbeln = lv2.
+  LOOP AT lt_c INTO ls.
+  IF ls-x = 1.
+  lv_y = 2.
+  ELSEIF ls-vkorg = lv.
+  lv_y = 3.
+  ENDIF.
+  ENDLOOP.
+ENDFORM.
+FORM d.
+  SELECT * FROM vbak INTO TABLE lt_d WHERE vbeln = lv2.
+  SELECT * FROM vbap INTO ls FOR ALL ENTRIES IN lt_d WHERE vbeln = lt_d-vbeln.
+  CHECK ls-vkorg = lv.
+  ENDSELECT.
+ENDFORM.
+FORM e.
+  SELECT * FROM vbak INTO TABLE lt_e WHERE vbeln = lv2.
+  IF lt_e IS NOT INITIAL.
+  CHECK vkorg = lv.
+  ENDIF.
+ENDFORM.
+FORM f.
+  SELECT * FROM vbak INTO TABLE lt_f WHERE vbeln = lv2.
+  LOOP AT lt_f INTO ls.
+  CHECK ls-erdat = lv.
+  ENDLOOP.
+ENDFORM.
+FORM h.
+  SELECT * FROM vbak INTO TABLE lt_h WHERE vbeln = lv2.
+  LOOP AT lt_other INTO ls WHERE vkorg = lv.
+  ENDLOOP.
+ENDFORM.
+FORM g.
+  SELECT * FROM vbak INTO TABLE lt_g WHERE vbeln = lv2.
+  DELETE lt_g WHERE NOT posnr = lv3.
+ENDFORM.

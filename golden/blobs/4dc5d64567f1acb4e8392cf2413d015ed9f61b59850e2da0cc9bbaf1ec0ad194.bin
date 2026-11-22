@@ -1,0 +1,11 @@
+REPORT zdb_wnear.
+FORM a.
+  SELECT * FROM t000 INTO TABLE lt_q WHERE name = lv.
+  DELETE lt_q WHERE NOT mandt = lv_client.
+ENDFORM.
+FORM b.
+  SELECT * FROM vbak INTO TABLE lt_n WHERE vbeln = lv2.
+  LOOP AT lt_n INTO ls.
+  CHECK ls-header-vkorg = lv.
+  ENDLOOP.
+ENDFORM.

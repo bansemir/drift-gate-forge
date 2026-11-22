@@ -1,0 +1,13 @@
+REPORT zdb_cli.
+FORM a.
+  SELECT * FROM t000 INTO TABLE lt_a WHERE mandt = lv_client AND name = lv.
+ENDFORM.
+FORM b.
+  SELECT * FROM t000 USING ALL CLIENTS INTO TABLE lt_b WHERE mandt IN lr_cl AND name = lv.
+ENDFORM.
+FORM c.
+  SELECT * FROM t000 CLIENT SPECIFIED INTO TABLE lt_c WHERE mandt = lv_client AND name = lv.
+ENDFORM.
+FORM d.
+  SELECT * FROM t000 CLIENT SPECIFIED INTO TABLE lt_d WHERE mandt = sy-mandt AND name = lv AND x = 1.
+ENDFORM.

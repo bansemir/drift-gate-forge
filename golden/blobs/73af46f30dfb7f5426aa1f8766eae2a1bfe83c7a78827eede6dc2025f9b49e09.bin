@@ -1,0 +1,12 @@
+CLASS zcl_db_nfc IMPLEMENTATION.
+  METHOD read.
+    lv_a = 1.
+    lv_b = 2.
+    SELECT * FROM vbak INTO TABLE lt_o WHERE vkorg = lv AND vbeln = lv2 AND posnr = lv3.
+    WRITE lv_a.
+  ENDMETHOD.
+  METHOD amb.
+    SELECT * FROM vbak INTO TABLE lt_m WHERE vkorg = lv1 AND vbeln = lv2.
+    SELECT * FROM vbak INTO TABLE lt_m WHERE vkorg = lv3 AND vbeln = lv4.
+  ENDMETHOD.
+ENDCLASS.

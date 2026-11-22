@@ -1,0 +1,22 @@
+REPORT zdb_near.
+FORM a.
+  SELECT order, COUNT( * ) FROM zorders INTO TABLE lt_n GROUP BY order.
+ENDFORM.
+FORM b.
+  SELECT vbeln FROM vbak INTO TABLE lt_s.
+  SORT lt_other BY lt_s.
+ENDFORM.
+FORM c.
+  DATA lt_k TYPE STANDARD TABLE OF vbak WITH NON-UNIQUE SORTED KEY by_date COMPONENTS erdat.
+  SELECT vbeln FROM vbak INTO TABLE lt_k.
+ENDFORM.
+FORM d.
+  DATA lt_h TYPE STANDARD TABLE OF vbak WITH UNIQUE HASHED KEY by_id COMPONENTS vbeln.
+  SELECT vbeln FROM vbak INTO TABLE lt_h.
+ENDFORM.
+FORM e.
+  TYPES ty_s TYPE SORTED TABLE OF vbak WITH UNIQUE KEY vbeln.
+  TYPES ty_h TYPE HASHED TABLE OF vbak WITH UNIQUE KEY vbeln.
+  DATA lt_t TYPE ty_s VALUE TYPE ty_h.
+  SELECT vbeln FROM vbak INTO TABLE lt_t.
+ENDFORM.

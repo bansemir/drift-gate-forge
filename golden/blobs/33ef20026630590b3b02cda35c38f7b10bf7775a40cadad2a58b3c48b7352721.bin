@@ -1,0 +1,19 @@
+REPORT zdb_cnt.
+FORM a.
+  SELECT * FROM vbak INTO TABLE lt_a WHERE vkorg = lv AND vbeln = lv2 AND posnr = lv3.
+ENDFORM.
+FORM b.
+  SELECT * FROM vbak INTO TABLE lt_b WHERE vkorg = lv AND vkorg = lv AND vbeln = lv2.
+ENDFORM.
+FORM c.
+  SELECT * FROM vbak INTO TABLE lt_c WHERE vkorg = lv AND vkorg = lv AND vbeln = lv2.
+ENDFORM.
+FORM d.
+  SELECT * FROM vbak INTO TABLE lt_d WHERE vkorg = lv AND vbeln = lv2.
+ENDFORM.
+FORM e.
+  SELECT * FROM vbak INTO TABLE lt_e WHERE vbeln = lv2.
+ENDFORM.
+FORM f.
+  SELECT * FROM vbak INTO TABLE lt_f WHERE vkorg = lv AND vbeln = lv2.
+ENDFORM.

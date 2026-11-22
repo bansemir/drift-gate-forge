@@ -1,0 +1,8 @@
+REPORT zdb_cont.
+FORM gone.
+  WRITE 'gone'.
+  CLEAR lv_gone.
+ENDFORM.
+FORM a.
+  SELECT * FROM vbak INTO TABLE lt_a WHERE vkorg = lv AND vbeln = lv2.
+ENDFORM.

@@ -1,0 +1,16 @@
+REPORT zdb_join.
+FORM a.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln INTO TABLE lt_a WHERE a~vkorg = lv AND b~posnr = lv2.
+ENDFORM.
+FORM b.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln INTO TABLE lt_b WHERE a~vkorg = lv AND b~posnr = lv2 AND a~erdat = lv3.
+ENDFORM.
+FORM c.
+  SELECT a~vbeln FROM vbak AS a LEFT OUTER JOIN vbap AS b ON a~vbeln = b~vbeln INTO TABLE lt_c WHERE a~vkorg = lv AND a~erdat = lv3.
+ENDFORM.
+FORM d.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln INTO TABLE lt_d WHERE a~vkorg = lv GROUP BY a~vbeln.
+ENDFORM.
+FORM e.
+  SELECT * FROM vbak INTO TABLE lt_e WHERE vkorg = lv AND vbeln IN ( SELECT vbeln FROM vbap AS b INNER JOIN vbup AS c ON b~posnr = c~posnr AND vkorg = lv ).
+ENDFORM.

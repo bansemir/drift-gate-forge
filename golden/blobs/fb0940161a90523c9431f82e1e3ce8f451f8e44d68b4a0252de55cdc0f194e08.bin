@@ -1,0 +1,12 @@
+CLASS zcl_db_nfc IMPLEMENTATION.
+  METHOD read_orders.
+    lv_a = 1.
+    lv_b = 2.
+    SELECT * FROM vbak INTO TABLE lt_o WHERE posnr = lv3.
+    WRITE lv_a.
+  ENDMETHOD.
+  METHOD amb.
+    SELECT * FROM vbak INTO TABLE lt_m WHERE vbeln = lv2.
+    SELECT * FROM vbak INTO TABLE lt_m WHERE vbeln = lv4.
+  ENDMETHOD.
+ENDCLASS.

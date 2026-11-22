@@ -1,0 +1,7 @@
+REPORT zdb_wnear.
+FORM a.
+  SELECT * FROM t000 CLIENT SPECIFIED INTO TABLE lt_q WHERE mandt = lv_client AND name = lv.
+ENDFORM.
+FORM b.
+  SELECT * FROM vbak INTO TABLE lt_n WHERE vkorg = lv AND vbeln = lv2.
+ENDFORM.

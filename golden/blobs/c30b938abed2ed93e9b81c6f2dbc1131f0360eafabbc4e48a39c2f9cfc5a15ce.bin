@@ -1,0 +1,7 @@
+REPORT zdb_cont.
+FORM a.
+  SELECT * FROM vbak INTO TABLE lt_a WHERE vbeln = lv2.
+ENDFORM.
+FORM fresh.
+  DELETE lt_a WHERE NOT vkorg = lv.
+ENDFORM.

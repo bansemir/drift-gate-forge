@@ -1,0 +1,17 @@
+REPORT zdb_lit.
+FORM t.
+  SELECT * FROM vbak INTO TABLE lt_t WHERE vbeln = lv2.
+  DELETE lt_t WHERE NOT name = 'A	B'.
+ENDFORM.
+FORM u.
+  SELECT * FROM vbak INTO TABLE lt_u WHERE vbeln = lv2.
+  DELETE lt_u WHERE NOT name = 'AB'.
+ENDFORM.
+FORM f.
+  SELECT * FROM vbak INTO TABLE lt_f WHERE vbeln = lv2.
+  DELETE lt_f WHERE NOT name = 'A﻿B'.
+ENDFORM.
+FORM n.
+  SELECT * FROM vbak INTO TABLE lt_n WHERE vbeln = lv2.
+  DELETE lt_n WHERE NOT name = 'A B'.
+ENDFORM.

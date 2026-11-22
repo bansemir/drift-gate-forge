@@ -1,0 +1,19 @@
+REPORT zdb_form.
+FORM a.
+  SELECT * FROM vbak INTO TABLE lt_a WHERE ( auart = 'PM01' ) AND werks = lv.
+ENDFORM.
+FORM b.
+  SELECT * FROM vbak INTO TABLE lt_b WHERE auart = 'A' OR auart = 'B' AND werks = lv.
+ENDFORM.
+FORM c.
+  SELECT * FROM vbak INTO TABLE lt_c WHERE ( a = 1 ) AND b = 2.
+ENDFORM.
+FORM d.
+  SELECT * FROM vbak INTO TABLE lt_d WHERE b = 2 AND ( a = 1.
+ENDFORM.
+FORM e.
+  SELECT * FROM vbak INTO TABLE lt_e WHERE a = 1 ) AND b = 2.
+ENDFORM.
+FORM f.
+  SELECT * FROM vbak INTO TABLE lt_f WHERE matnr IN ( 'A', 'B' ) AND vkorg = lv.
+ENDFORM.

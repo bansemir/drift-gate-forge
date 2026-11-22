@@ -1,0 +1,46 @@
+REPORT zdb_stop.
+FORM k0.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln INTO vkorg = lv INTO TABLE lt_0 WHERE vkorg = lv AND x = 1.
+ENDFORM.
+FORM k1.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln UP vkorg = lv INTO TABLE lt_1 WHERE vkorg = lv AND x = 1.
+ENDFORM.
+FORM k2.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln ORDER vkorg = lv INTO TABLE lt_2 WHERE vkorg = lv AND x = 1.
+ENDFORM.
+FORM k3.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln GROUP vkorg = lv INTO TABLE lt_3 WHERE vkorg = lv AND x = 1.
+ENDFORM.
+FORM k4.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln HAVING vkorg = lv INTO TABLE lt_4 WHERE vkorg = lv AND x = 1.
+ENDFORM.
+FORM k5.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln FOR vkorg = lv INTO TABLE lt_5 WHERE vkorg = lv AND x = 1.
+ENDFORM.
+FORM k6.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln APPENDING vkorg = lv INTO TABLE lt_6 WHERE vkorg = lv AND x = 1.
+ENDFORM.
+FORM k7.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln CLIENT vkorg = lv INTO TABLE lt_7 WHERE vkorg = lv AND x = 1.
+ENDFORM.
+FORM k8.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln %_HINTS vkorg = lv INTO TABLE lt_8 WHERE vkorg = lv AND x = 1.
+ENDFORM.
+FORM k9.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln JOIN vkorg = lv INTO TABLE lt_9 WHERE vkorg = lv AND x = 1.
+ENDFORM.
+FORM k10.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln INNER vkorg = lv INTO TABLE lt_10 WHERE vkorg = lv AND x = 1.
+ENDFORM.
+FORM k11.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln LEFT vkorg = lv INTO TABLE lt_11 WHERE vkorg = lv AND x = 1.
+ENDFORM.
+FORM k12.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln RIGHT vkorg = lv INTO TABLE lt_12 WHERE vkorg = lv AND x = 1.
+ENDFORM.
+FORM k13.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln OUTER vkorg = lv INTO TABLE lt_13 WHERE vkorg = lv AND x = 1.
+ENDFORM.
+FORM k14.
+  SELECT a~vbeln FROM vbak AS a INNER JOIN vbap AS b ON a~vbeln = b~vbeln CROSS vkorg = lv INTO TABLE lt_14 WHERE vkorg = lv AND x = 1.
+ENDFORM.
