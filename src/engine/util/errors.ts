@@ -5,7 +5,10 @@ export type EngineInputErrorCode =
   | "upload_too_large"
   | "decompressed_too_large"
   | "too_many_members"
-  | "unsupported_object_type";
+  | "unsupported_object_type"
+  | "invalid_config"
+  | "invalid_object_name"
+  | "invalid_source";
 
 export class EngineInputError extends Error {
   readonly code: EngineInputErrorCode;

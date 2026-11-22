@@ -15,8 +15,9 @@
 // "Not audited" is therefore never "clean": a degraded object that has no finding left is REVIEW.
 //
 // Port shape:
-// - `runAudit` is the engine's public boundary and validates both archives before it parses them
-//   (ruling R28, see its doc comment); everything after the validation is `run_audit`.
+// - `runAudit` is the engine's public boundary and validates the config and both archives before it
+//   parses them (ruling R28 and Task 16, see its doc comment); everything after the validation is
+//   `run_audit`. `auditMatchedObject` makes the detector registry complete itself (`loadAll()`).
 // - The body of the reference's per-object loop is `auditMatchedObject`, so that a single object can
 //   be audited on its own (Task 16); `runAudit` calls it once per match and does the rest of the
 //   loop: it appends the object and the policy's dropped entries to the audit.
@@ -51,7 +52,7 @@ import {
 } from "../models/audit";
 import type { FileRole, ObjectChange } from "../models/enums";
 import type { ObjectFamily } from "../models/parsed";
-import type { WaveConfig } from "../models/request";
+import { type WaveConfig, validateWaveConfig } from "../models/request";
 import { type ArchiveLimits, DEFAULT_LIMITS, validateArchive } from "../parsers/archiveGuard";
 import { guardFamilies } from "../parsers/serializerGuard";
 import { parseZip } from "../parsers/zipReader";
@@ -211,6 +212,7 @@ export interface ObjectOutcome {
  * An unchanged object is neither aligned nor checked: it has no findings and its verdict is PASS.
  */
 export function auditMatchedObject(match: ObjectMatch, ctx: WaveContext, config: WaveConfig): ObjectOutcome {
+  loadAll(); // the registry is complete whoever calls this first (runAudit, checkObjectPair, a test)
   const [objType, objName, change, famOld, famNew] = match;
   const obj = newObjectAudit({ obj_type: objType, obj_name: objName, change, verdict: "pass" });
   obj.files_old = famOld !== null ? sortedStr(famOld.files.keys()) : [];
@@ -253,7 +255,9 @@ export function auditMatchedObject(match: ObjectMatch, ctx: WaveContext, config:
 /**
  * Audit one wave: the old and the new abapGit export of the same objects.
  *
- * The engine's public boundary (ruling R28): both archives are first checked by validateArchive, the
+ * The engine's public boundary (ruling R28): the config is first validated (validateWaveConfig, which
+ * the reference's route does with `WaveConfig.model_validate_json`) and an invalid one ends the call
+ * with EngineInputError("invalid_config"); then both archives are checked by validateArchive, the
  * old one first, with `limits` (DEFAULT_LIMITS unless given), and an archive it refuses ends the call
  * with its EngineInputError (`invalid_zip`, `upload_too_large`, `decompressed_too_large` or
  * `too_many_members`, the text naming the part 'old' or 'new'); nothing is parsed before both pass.
@@ -271,22 +275,22 @@ export function runAudit(
   config: WaveConfig,
   limits: Readonly<ArchiveLimits> = DEFAULT_LIMITS,
 ): WaveAudit {
+  const cfg = validateWaveConfig(config); // before the archives, as the reference's route does
   validateArchive(oldZip, "old", limits);
   validateArchive(newZip, "new", limits);
-  loadAll();
   const oldSide = parseZip(oldZip);
   const newSide = parseZip(newZip);
   const matches = matchObjects(oldSide, newSide); // [type, name, change, fam_old, fam_new][]
   const ctx: WaveContext = { moved_index: buildMovedIndex(newSide), moved_index_old: buildMovedIndex(oldSide) };
-  const audit = newWaveAudit({ wave_name: config.wave_name, producer_declared: config.producer });
-  audit.policy_result.profile_name = config.policy_profile;
+  const audit = newWaveAudit({ wave_name: cfg.wave_name, producer_declared: cfg.producer });
+  audit.policy_result.profile_name = cfg.policy_profile;
   audit.footer = newAuditFooter({
     rule_catalog_version: CATALOG_VERSION,
     input_sha256_old: sha256Hex(oldZip),
     input_sha256_new: sha256Hex(newZip),
   });
   for (const match of matches) {
-    const outcome = auditMatchedObject(match, ctx, config);
+    const outcome = auditMatchedObject(match, ctx, cfg);
     for (const d of outcome.dropped) audit.policy_result.dropped.push(d);
     audit.objects.push(outcome.object);
   }
