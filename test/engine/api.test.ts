@@ -445,7 +445,10 @@ describe("the public entry point", () => {
 // The expected values were computed outside the port: the archives built below were written to disk and a
 // Python script (zipfile + hashlib.sha256) read them back, took every member under src/ whose file name
 // is `<name>.<type>.<...>` with a known type, and hashed, per (type, upper-cased name), the member names in
-// Python's string order (code point order) as UTF-8, one zero byte, the member's bytes, one zero byte.
+// Python's string order (code point order), each as: the name as UTF-8, one zero byte, the member's length
+// in bytes as decimal ASCII digits, one zero byte, the member's bytes (no trailing zero byte). The first
+// layout of this task (name, zero byte, bytes, zero byte, without the length) gave the same value for two
+// different file sets, see the collision tests below; the script printed both layouts for those archives.
 
 const CLS = "CLASS zcl_x DEFINITION PUBLIC.\nENDCLASS.\nCLASS zcl_x IMPLEMENTATION.\nENDCLASS.\n";
 
@@ -466,19 +469,19 @@ describe("objectFileHashes", () => {
 
   test("the layout, against values computed with Python's hashlib", () => {
     expect(Object.fromEntries(engine.objectFileHashes(a1()))).toEqual({
-      "PROG:ZDEMO": "2abfb90fdbdbe72b2b376d710d8f7755f3d19e434374cc23cda2f3a4065f3963",
-      "PROG:ZOTHER": "30f8d99c74647ce27aec2245296bc9c18b9eb1dbf098814868b6c8aa5a0f829a",
+      "PROG:ZDEMO": "4108976f4635fdfab53c84a021633f7ff34aca56cb8db140715f4aebd28ff1f8",
+      "PROG:ZOTHER": "a8d2b6cbad87cd3c34e477db2a0fc325a8314b8af98383c327388bd8f19a250b",
     });
     expect(Object.fromEntries(engine.objectFileHashes(buildZip(a2Files())))).toEqual({
-      "CLAS:ZCL_X": "9c61d083bb41d4f4ebae39c9549c8245ad08fbaffb0d9e76a0cd7f6d8f52930f",
+      "CLAS:ZCL_X": "27084407ec9a15bbfde6d9db500e35f87e6c93d5a85a30d3d057c782ebf61a9b",
     });
   });
 
   test("file names in code point order, not UTF-16 order, and a non-ASCII name; unknown files get no entry", () => {
     // U+1F600 (UTF-16 D83D DE00) sorts before U+FF5E in UTF-16 order and after it in code point order
     expect(Object.fromEntries(engine.objectFileHashes(buildZip(a3Files())))).toEqual({
-      "PROG:ZX": "b5eda4e95a037f8cabfc0e7a906acd5c63aca366c1e1a3361ad88bd83bc6fc64",
-      "PROG:Z\u00c4B": "f8f1c398f7e163d1cbc998cfce5d3de35b800fe08fffc28dfb5df46e07de7562",
+      "PROG:ZX": "8850e60e82d4f5a8d456c6d8f8a408caa63346fc27b5b838bdc250ebc17e27d8",
+      "PROG:Z\u00c4B": "e0736bd56795eab8bda4df599e7831bf4ec923dad0274d8b472438d4da9e8cb1",
     });
   });
 
@@ -501,8 +504,8 @@ describe("objectFileHashes", () => {
     expect(h2.get("PROG:ZDEMO")).toBe(h1.get("PROG:ZDEMO"));
     expect([...h2.keys()].sort()).toEqual(["PROG:ZDEMO", "PROG:ZOTHER"]); // the unknown file is no object
     expect(Object.fromEntries(h2)).toEqual({
-      "PROG:ZDEMO": "2abfb90fdbdbe72b2b376d710d8f7755f3d19e434374cc23cda2f3a4065f3963",
-      "PROG:ZOTHER": "30f8d99c74647ce27aec2245296bc9c18b9eb1dbf098814868b6c8aa5a0f829a",
+      "PROG:ZDEMO": "4108976f4635fdfab53c84a021633f7ff34aca56cb8db140715f4aebd28ff1f8",
+      "PROG:ZOTHER": "a8d2b6cbad87cd3c34e477db2a0fc325a8314b8af98383c327388bd8f19a250b",
     });
   });
 
@@ -513,6 +516,68 @@ describe("objectFileHashes", () => {
     const changed = { ...a2Files(), "zcl_x.clas.testclasses.abap": u8("CLASS ltc DEFINITION FOR TESTING.\nENDCLASS.\n\n") };
     for (const files of [withoutLocals, changed]) {
       expect(engine.objectFileHashes(buildZip(files)).get("CLAS:ZCL_X")).not.toBe(base.get("CLAS:ZCL_X"));
+    }
+  });
+
+  test("a file set cannot imitate another: contents that look like the next file do not collide", () => {
+    // The first layout (name, 0, bytes, 0) hashed both pairs of archives below to one value each
+    // (Python: 1bf6f064...65d4 and ef68e82c...c2f43e); with the byte count in front of the bytes they differ.
+    const nul = "\u0000";
+    // the reviewer's pair: two files "A" and "X", against one file whose content imitates the second
+    const two = engine.objectFileHashes(buildZip({ "zx.prog.abap": u8("A"), "zx.prog.xml": u8("X") }));
+    const one = engine.objectFileHashes(buildZip({ "zx.prog.abap": u8("A" + nul + "zx.prog.xml" + nul + "X") }));
+    expect(two.get("PROG:ZX")).toBe("65054fdf1d40cc23df4ddfd7dc09f3c1b012e640eeae1fa2c7aa49d284541cf0");
+    expect(one.get("PROG:ZX")).toBe("71597863137064a810cf407fdfc0f06aaec89c70cd9984a23a7182282a483453");
+    expect(two.get("PROG:ZX")).not.toBe(one.get("PROG:ZX"));
+    // an empty file next to a file whose name sorts after it, against one file imitating the pair
+    const empty = engine.objectFileHashes(buildZip({ "zx.prog.abap": u8(""), "zx.prog.xml": u8("X") }));
+    const imitation = engine.objectFileHashes(buildZip({ "zx.prog.abap": u8(nul + "zx.prog.xml" + nul + "X") }));
+    expect(empty.get("PROG:ZX")).toBe("72183f58bf2d292434b58daead7a5487b2326885fb463f7a4c34306b5b606c14");
+    expect(imitation.get("PROG:ZX")).toBe("8f8ae18789d4834a8002e0b50f138ae4a62cc085fa47c02f7c78743c4457b7aa");
+    expect(empty.get("PROG:ZX")).not.toBe(imitation.get("PROG:ZX"));
+  });
+
+  test("what changes the value and what does not: bytes, a file added or removed, a lower-cased base name; not the order, the folder, the case or other objects", () => {
+    const base = { ...progFiles("ZDEMO", OLD) };
+    const h = (files: Record<string, Uint8Array>, opts?: { wrapper?: string }): string | undefined =>
+      engine.objectFileHashes(buildZip(files, opts)).get("PROG:ZDEMO");
+    const reference = h(base);
+    // changes
+    expect(h({ ...base, "zdemo.prog.abap": u8(OLD + "\n") })).not.toBe(reference);
+    expect(h({ ...base, "zdemo.prog.i18n.de.abap": u8("x") })).not.toBe(reference); // a file added
+    const withoutXml = { ...base };
+    delete withoutXml["zdemo.prog.xml"];
+    expect(h(withoutXml)).not.toBe(reference); // a file removed
+    const renamed = { ...base };
+    renamed["zdemo.prog.other.xml"] = renamed["zdemo.prog.xml"]!;
+    delete renamed["zdemo.prog.xml"];
+    expect(h(renamed)).not.toBe(reference); // a file under another lower-cased base name
+    // no change
+    expect(h(Object.fromEntries(Object.entries(base).reverse()))).toBe(reference); // member order
+    expect(h(base, { wrapper: "project" })).toBe(reference); // the archive's wrapper folder
+    expect(h({ "SUB/zdemo.prog.abap": base["zdemo.prog.abap"]!, "sub/zdemo.prog.xml": base["zdemo.prog.xml"]! })).toBe(reference); // a sub-folder of the starting folder
+    expect(h({ "ZDEMO.PROG.ABAP": base["zdemo.prog.abap"]!, "ZDEMO.PROG.XML": base["zdemo.prog.xml"]! })).toBe(reference); // the case of the names
+    expect(h({ ...base, ...progFiles("ZOTHER", "REPORT zother.\n") })).toBe(reference); // another object
+  });
+
+  test("a file name with a zero byte is refused, not hashed (the archive reader cannot produce one)", async () => {
+    vi.resetModules();
+    const real = await vi.importActual<typeof import("../../src/engine/parsers/zipReader")>("../../src/engine/parsers/zipReader");
+    vi.doMock("../../src/engine/parsers/zipReader", () => ({
+      ...real,
+      parseZip: () => {
+        const side = real.parseZip(buildZip(progFiles("ZDEMO", OLD)));
+        const fam = [...side.families.values()][0]!;
+        fam.files.set("zdemo\u0000x.prog.abap", fam.files.get("zdemo.prog.abap")!);
+        return side;
+      },
+    }));
+    try {
+      const mod = await vi.importActual<typeof import("../../src/engine/engines/checkObjectPair")>("../../src/engine/engines/checkObjectPair");
+      expect(() => mod.objectFileHashes(Uint8Array.of(0))).toThrow(expect.objectContaining({ code: "invalid_zip" }) as Error);
+    } finally {
+      vi.doUnmock("../../src/engine/parsers/zipReader");
+      vi.resetModules();
     }
   });
 

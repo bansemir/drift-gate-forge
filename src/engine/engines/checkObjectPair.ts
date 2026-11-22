@@ -187,14 +187,23 @@ const ZERO = Uint8Array.of(0);
 /**
  * A fingerprint for every object family of an archive: the key is `${obj_type}:${obj_name}` (the
  * names parseZip gives, e.g. "PROG:ZDEMO" or "CLAS:/NS/CL_X"), the value the SHA-256, lower-case
- * hexadecimal, over the family's files in code-point order of the file name, each as the file name
- * in UTF-8, one zero byte, the file's raw bytes, one zero byte.
+ * hexadecimal, over the family's files in code-point order of the file name, each written as the file
+ * name in UTF-8, one zero byte, the number of the file's bytes as decimal ASCII digits (no sign, no
+ * leading zeros, "0" for an empty file), one zero byte, and the file's raw bytes (no byte after them).
+ * A file name cannot hold a zero byte (the archive reader cuts names there), so the stream reads back
+ * in one way only and two different file sets never give the same stream: contents may hold any bytes,
+ * a zero byte and something that looks like the next file included, because the byte count says where
+ * they end. A name with a zero byte is refused with `invalid_zip` rather than hashed.
  *
- * So the value changes when a file of the object is added, removed, renamed or changed in a byte, and
- * does not depend on the order of the archive's members or on anything else in the archive. Unknown
- * files (those parseZip lists as `unknown_files`: names outside the object-type whitelist, the
- * starting folder and `.abapgit.xml` among them) are not objects and have no entry; an archive
- * without an auditable object gives an empty Map.
+ * The value changes when a file is added to the object or removed from it, when the bytes of a file
+ * change, and when a file's lower-cased base name changes (a file under another name is another file).
+ * It does not change with the order of the archive's members, with the folder a member sits in (a
+ * wrapper folder, a sub-folder of the starting folder; a member that leaves the starting folder is no
+ * longer a file of the object, that is a removal), with the case of a member's name (the names are
+ * lower-cased, as parseZip does), or with any other object in the archive. Unknown files (those parseZip
+ * lists as `unknown_files`: names outside the object-type whitelist, the starting folder and
+ * `.abapgit.xml` among them) are not objects and have no entry; an archive without an auditable object
+ * gives an empty Map.
  *
  * Precondition: the archive has passed `validateArchive`. The function reads it with `parseZip`,
  * which applies no limits (a member that declares 4 GiB is read as declared), and throws what
@@ -207,9 +216,15 @@ export function objectFileHashes(data: Uint8Array): Map<string, string> {
     const parts: Uint8Array[] = [];
     let length = 0;
     for (const name of sortedStr(fam.files.keys())) {
-      const nameBytes = ENCODER.encode(name);
+      if (name.includes("\u0000")) {
+        throw new EngineInputError(
+          "invalid_zip",
+          "The archive holds a file name with a zero byte.",
+          "Das Archiv enth\u00e4lt einen Dateinamen mit einem Nullbyte.",
+        );
+      }
       const raw = fam.files.get(name)!.raw;
-      for (const part of [nameBytes, ZERO, raw, ZERO]) {
+      for (const part of [ENCODER.encode(name), ZERO, ENCODER.encode(String(raw.length)), ZERO, raw]) {
         parts.push(part);
         length += part.length;
       }
