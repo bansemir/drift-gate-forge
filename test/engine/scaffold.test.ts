@@ -1,15 +1,9 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { ENGINE_VERSION } from "../../src/engine/index";
-
-function files(dir: string): string[] {
-  return readdirSync(dir).flatMap((n) => {
-    const p = join(dir, n);
-    return statSync(p).isDirectory() ? files(p) : [p];
-  });
-}
+import { listFiles as files } from "../helpers/files";
 
 test("engine exposes its version", () => {
   expect(ENGINE_VERSION).toBe("0.1.0");

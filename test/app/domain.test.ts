@@ -1,0 +1,380 @@
+import { describe, expect, test } from "vitest";
+import { checkDecide, waveAckTarget } from "../../src/app/domain/decisions";
+import { auditedSomething, computeGate, effectiveRun, latestDecisions, objectKey, WAVE_ACK_KEY } from "../../src/app/domain/gate";
+import { buildWaveConfig, checkStart, MAX_WAVE_NAME, MAX_ZIP_BYTES, PRODUCERS, STALE_RUN_MS } from "../../src/app/domain/inputs";
+import { RUN_ERROR_ACTIONS, validatorMessage } from "../../src/app/domain/messages";
+import type { Actor, Decision, ObjectRow, Run, Settings } from "../../src/app/domain/types";
+import { checkObjectPair, DEFAULT_LIMITS, defaultWaveConfig } from "../../src/engine";
+import type { Language } from "../../src/engine";
+
+// The brief's tests (plan 2, Task 4), with two changes forced by rulings: `run()` carries `demoStep`
+// (F4b) and the em dash of the blocked validator message is an escape (F19). Everything after the
+// brief's tests comes from the rulings F1, F2, F6, F7 and F29.
+
+const run = (over: Partial<Run> = {}): Run => ({
+  id: "r1", issueId: "10001", issueKey: "SAP-1", projectId: "10000", status: "done", isDemo: false, demoStep: null,
+  startedBy: "alice", startedAt: "2026-12-01T10:00:00.000Z", claimedAt: "2026-12-01T10:00:01.000Z", finishedAt: "2026-12-01T10:00:05.000Z",
+  config: { wave_name: "wave", producer: "unknown", target_release: "pce_2023", policy_profile: "default", language: "en" },
+  oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip",
+  sha256Old: "a".repeat(64), sha256New: "b".repeat(64), identicalInputs: false,
+  catalogVersion: "2026-08-17.1", engineVersion: "0.1.0", waveVerdict: "review", auditHeader: null,
+  errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, ...over,
+});
+const row = (objName: string, verdict: ObjectRow["verdict"]): ObjectRow => ({
+  runId: "r1", seq: 0, objType: "CLAS", objName, change: "changed", verdict,
+  fails: verdict === "fail" ? 1 : 0, reviews: verdict === "review" ? 1 : 0, infos: 0, notAudited: false,
+  fileHashOld: "0".repeat(64), fileHashNew: "1".repeat(64),
+});
+const dec = (objName: string, decision: Decision["decision"], decidedAt: string, accountId = "bob"): Decision => ({
+  id: `${objName}-${decidedAt}`, runId: "r1", objType: "CLAS", objName, decision, accountId, decidedAt, comment: "", selfApproval: false,
+});
+const settings: Settings = { projectId: "10000", independentApproval: true, confluenceSpaceId: null };
+const alice: Actor = { accountId: "alice", canEdit: true, canTransition: true };
+const bob: Actor = { accountId: "bob", canEdit: true, canTransition: true };
+
+describe("gate", () => {
+  test("no run, running and failed runs", () => {
+    expect(computeGate(null, [], [])).toMatchObject({ status: "none", reason: "no_run" });
+    expect(computeGate(run({ status: "queued" }), [], [])).toMatchObject({ status: "blocked", reason: "run_in_progress" });
+    expect(computeGate(run({ status: "running" }), [], [])).toMatchObject({ status: "blocked", reason: "run_in_progress" });
+    expect(computeGate(run({ status: "failed" }), [], [])).toMatchObject({ status: "blocked", reason: "run_failed" });
+  });
+
+  test("a FAIL object blocks whatever was decided", () => {
+    const g = computeGate(run(), [row("ZCL_A", "fail"), row("ZCL_B", "review")], [dec("ZCL_B", "approved", "2026-12-01T11:00:00.000Z")]);
+    expect(g).toMatchObject({ status: "blocked", reason: "fail_objects", fails: 1, openReviews: 0, rejected: 0 });
+  });
+
+  test("open and rejected reviews block; all approved clears", () => {
+    const objs = [row("ZCL_A", "pass"), row("ZCL_B", "review"), row("ZCL_C", "review")];
+    expect(computeGate(run(), objs, [])).toMatchObject({ status: "blocked", reason: "reviews_open", openReviews: 2 });
+    expect(computeGate(run(), objs, [dec("ZCL_B", "approved", "T1"), dec("ZCL_C", "rejected", "T1")]))
+      .toMatchObject({ status: "blocked", reason: "review_rejected", rejected: 1, openReviews: 0 });
+    expect(computeGate(run(), objs, [dec("ZCL_B", "approved", "T1"), dec("ZCL_C", "approved", "T1")]))
+      .toMatchObject({ status: "cleared", reason: "cleared", fails: 0, rejected: 0, openReviews: 0 });
+  });
+
+  test("the latest decision per object counts", () => {
+    const ds = [dec("ZCL_B", "rejected", "2026-12-01T11:00:00.000Z"), dec("ZCL_B", "approved", "2026-12-01T12:00:00.000Z")];
+    expect(latestDecisions(ds).get("CLAS:ZCL_B")!.decision).toBe("approved");
+    expect(computeGate(run(), [row("ZCL_B", "review")], ds).status).toBe("cleared");
+  });
+
+  test("a wave with only passes clears without anyone deciding", () => {
+    expect(computeGate(run({ waveVerdict: "pass" }), [row("ZCL_A", "pass")], []).status).toBe("cleared");
+  });
+});
+
+describe("decide", () => {
+  const review = row("ZCL_B", "review");
+  test("refusals, in order", () => {
+    expect(checkDecide({ ...bob, canTransition: false }, run(), "r1", review, settings)).toEqual({ ok: false, reason: "not_permitted" });
+    expect(checkDecide(bob, run(), "r2", review, settings)).toEqual({ ok: false, reason: "run_superseded" });
+    expect(checkDecide(bob, run({ status: "running" }), "r1", review, settings)).toEqual({ ok: false, reason: "run_not_done" });
+    expect(checkDecide(bob, run(), "r1", row("ZCL_A", "fail"), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
+    expect(checkDecide(bob, run(), "r1", row("ZCL_A", "pass"), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
+    expect(checkDecide(alice, run(), "r1", review, settings)).toEqual({ ok: false, reason: "independent_approval_required" });
+  });
+  test("an independent person may decide; the starter may when the setting is off or the run is the demo", () => {
+    expect(checkDecide(bob, run(), "r1", review, settings)).toEqual({ ok: true, selfApproval: false });
+    expect(checkDecide(alice, run(), "r1", review, { ...settings, independentApproval: false })).toEqual({ ok: true, selfApproval: true });
+    expect(checkDecide(alice, run({ isDemo: true }), "r1", review, settings)).toEqual({ ok: true, selfApproval: true });
+  });
+});
+
+describe("start", () => {
+  const atts = [{ id: "1", filename: "old.ZIP", size: 100, created: "T" }, { id: "2", filename: "new.zip", size: 100, created: "T" },
+    { id: "3", filename: "notes.txt", size: 10, created: "T" }, { id: "4", filename: "big.zip", size: 20 * 1024 * 1024 + 1, created: "T" }];
+  const now = "2026-12-01T12:00:00.000Z";
+  test("refusals, in order", () => {
+    expect(checkStart({ ...alice, canEdit: false }, null, now, atts, "1", "2")).toEqual({ ok: false, reason: "not_permitted" });
+    expect(checkStart(alice, run({ status: "running", claimedAt: "2026-12-01T11:55:00.000Z" }), now, atts, "1", "2")).toEqual({ ok: false, reason: "run_in_progress" });
+    expect(checkStart(alice, null, now, atts, "1", "9")).toEqual({ ok: false, reason: "attachment_not_on_issue" });
+    expect(checkStart(alice, null, now, atts, "1", "3")).toEqual({ ok: false, reason: "not_a_zip" });
+    expect(checkStart(alice, null, now, atts, "1", "4")).toEqual({ ok: false, reason: "too_large" });
+  });
+  test("allowed: normal start, the same attachment twice, and over a stale run", () => {
+    expect(checkStart(alice, null, now, atts, "1", "2")).toMatchObject({ ok: true });
+    expect(checkStart(alice, null, now, atts, "1", "1")).toMatchObject({ ok: true });
+    expect(checkStart(alice, run({ status: "running", claimedAt: "2026-12-01T11:40:00.000Z" }), now, atts, "1", "2")).toMatchObject({ ok: true });
+    expect(checkStart(alice, run({ status: "done" }), now, atts, "1", "2")).toMatchObject({ ok: true });
+  });
+});
+
+test("validator messages", () => {
+  expect(validatorMessage(computeGate(null, [], []))).toBe("Drift Gate: no acceptance run yet. Open the Drift Gate panel on this work item and start a run.");
+  expect(validatorMessage(computeGate(run({ status: "running" }), [], []))).toBe("Drift Gate: an acceptance run is still in progress.");
+  expect(validatorMessage(computeGate(run({ status: "failed" }), [], []))).toBe("Drift Gate: the last acceptance run failed. Start a new run.");
+  expect(validatorMessage(computeGate(run(), [row("ZCL_A", "fail"), row("ZCL_B", "review")], [])))
+    .toBe("Drift Gate: blocked \u2014 1 failed, 0 rejected, 1 open review(s). Open the Drift Gate panel on this work item.");
+  expect(validatorMessage(computeGate(run(), [row("ZCL_A", "pass")], []))).toBeNull();
+});
+
+// ---- additions from the rulings -------------------------------------------------------------------
+
+const T1 = "2026-12-01T11:00:00.000Z";
+const T2 = "2026-12-01T12:00:00.000Z";
+/** An inventory entry of an object type outside the audit (its name is the file path, never empty). */
+const unknownRow = (objName: string): ObjectRow => ({ ...row(objName, "pass"), objType: "UNKNOWN", notAudited: true });
+/** A decision on the wave-level key of ruling F1. */
+const ack = (decision: Decision["decision"], decidedAt: string, accountId = "bob"): Decision => ({ ...dec("", decision, decidedAt, accountId), objType: "UNKNOWN" });
+
+describe("gate details", () => {
+  test("the whole state: run id, wave verdict and counts", () => {
+    expect(computeGate(null, [], [])).toEqual({ status: "none", reason: "no_run", runId: null, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 });
+    expect(computeGate(run({ waveVerdict: "fail" }), [row("ZCL_A", "fail"), row("ZCL_B", "review"), row("ZCL_C", "review")], [dec("ZCL_C", "rejected", T1)]))
+      .toEqual({ status: "blocked", reason: "fail_objects", runId: "r1", waveVerdict: "fail", fails: 1, rejected: 1, openReviews: 1 });
+    expect(computeGate(run({ status: "queued", waveVerdict: null }), [], []))
+      .toEqual({ status: "blocked", reason: "run_in_progress", runId: "r1", waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 });
+  });
+
+  test("fails counts FAIL objects, not findings (ruling F29)", () => {
+    const many = { ...row("ZCL_A", "fail"), fails: 3, reviews: 2 };
+    expect(computeGate(run({ waveVerdict: "fail" }), [many, row("ZCL_B", "fail")], [])).toMatchObject({ reason: "fail_objects", fails: 2 });
+  });
+
+  test("ties in decidedAt go to the later decision in the list", () => {
+    const ds = [dec("ZCL_B", "approved", T1), dec("ZCL_B", "rejected", T1)];
+    expect(latestDecisions(ds).get(objectKey("CLAS", "ZCL_B"))!.decision).toBe("rejected");
+    expect(latestDecisions([...ds].reverse()).get(objectKey("CLAS", "ZCL_B"))!.decision).toBe("approved");
+    expect(latestDecisions([dec("ZCL_B", "approved", T2), dec("ZCL_B", "rejected", T1)]).get("CLAS:ZCL_B")!.decision).toBe("approved");
+  });
+
+  test("objects are told apart by type and name", () => {
+    const intf: ObjectRow = { ...row("ZCL_B", "review"), objType: "INTF" };
+    expect(computeGate(run(), [row("ZCL_B", "review"), intf], [dec("ZCL_B", "approved", T1)])).toMatchObject({ reason: "reviews_open", openReviews: 1 });
+  });
+
+  test("a decision made in another run does not count", () => {
+    const earlier: Decision = { ...dec("ZCL_B", "approved", T1), runId: "r0" };
+    expect(computeGate(run(), [row("ZCL_B", "review")], [earlier])).toMatchObject({ status: "blocked", reason: "reviews_open", openReviews: 1 });
+  });
+
+  test("decisions on PASS and FAIL objects change nothing", () => {
+    expect(computeGate(run(), [row("ZCL_A", "pass")], [dec("ZCL_A", "rejected", T1)])).toMatchObject({ status: "cleared", rejected: 0 });
+    expect(computeGate(run(), [row("ZCL_A", "fail")], [dec("ZCL_A", "approved", T1)])).toMatchObject({ reason: "fail_objects", fails: 1 });
+  });
+});
+
+describe("gate rule 1: a run clears only if it audited something (ruling F1)", () => {
+  test("audited something = an object whose type is not UNKNOWN", () => {
+    expect(auditedSomething([])).toBe(false);
+    expect(auditedSomething([unknownRow("src/package.devc.xml")])).toBe(false);
+    expect(auditedSomething([unknownRow("src/package.devc.xml"), row("ZCL_A", "pass")])).toBe(true);
+    // an object of an audited type whose export is incomplete still counts (README, "What the caller must do")
+    const incomplete: ObjectRow = { ...row("ZCL_A", "review"), notAudited: true };
+    expect(auditedSomething([incomplete])).toBe(true);
+  });
+
+  test("a done run with no object, or with UNKNOWN entries only, is blocked; one acknowledgement clears it", () => {
+    const unknowns = [unknownRow("src/package.devc.xml"), unknownRow("src/zz.dtel.xml")];
+    expect(computeGate(run({ waveVerdict: "pass" }), [], []))
+      .toEqual({ status: "blocked", reason: "nothing_audited", runId: "r1", waveVerdict: "pass", fails: 0, rejected: 0, openReviews: 0 });
+    expect(computeGate(run({ waveVerdict: "pass" }), unknowns, [])).toMatchObject({ status: "blocked", reason: "nothing_audited" });
+    expect(computeGate(run({ waveVerdict: "pass" }), unknowns, [ack("approved", T1)])).toMatchObject({ status: "cleared", reason: "cleared" });
+    expect(computeGate(run({ waveVerdict: "pass" }), [], [ack("approved", T1)])).toMatchObject({ status: "cleared", reason: "cleared" });
+  });
+
+  test("the acknowledgement follows the latest-decision rule and belongs to its run", () => {
+    expect(computeGate(run({ waveVerdict: "pass" }), [], [ack("rejected", T1)])).toMatchObject({ status: "blocked", reason: "nothing_audited" });
+    expect(computeGate(run({ waveVerdict: "pass" }), [], [ack("approved", T1), ack("rejected", T2)])).toMatchObject({ reason: "nothing_audited" });
+    expect(computeGate(run({ waveVerdict: "pass" }), [], [ack("rejected", T1), ack("approved", T2)])).toMatchObject({ reason: "cleared" });
+    expect(computeGate(run({ waveVerdict: "pass" }), [], [{ ...ack("approved", T1), runId: "r0" }])).toMatchObject({ reason: "nothing_audited" });
+  });
+
+  test("a decision on an inventory entry is no acknowledgement", () => {
+    const entry = unknownRow("src/package.devc.xml");
+    const onEntry: Decision = { ...dec(entry.objName, "approved", T1), objType: "UNKNOWN" };
+    expect(computeGate(run({ waveVerdict: "pass" }), [entry], [onEntry])).toMatchObject({ reason: "nothing_audited" });
+  });
+
+  test("the wave-level key", () => {
+    expect(WAVE_ACK_KEY).toBe("UNKNOWN:");
+    expect(objectKey("UNKNOWN", "")).toBe(WAVE_ACK_KEY);
+    expect(waveAckTarget([unknownRow("src/readme")])).toEqual({ objType: "UNKNOWN", objName: "", auditedSomething: false });
+    expect(waveAckTarget([row("ZCL_A", "pass")])).toEqual({ objType: "UNKNOWN", objName: "", auditedSomething: true });
+  });
+
+  test("identical archives: the verdict stands without an acknowledgement, unless nothing was audited", () => {
+    const same = run({ identicalInputs: true, sha256New: "a".repeat(64), waveVerdict: "pass" });
+    expect(computeGate(same, [{ ...row("ZCL_A", "pass"), change: "unchanged" }], [])).toMatchObject({ status: "cleared" });
+    expect(computeGate(same, [], [])).toMatchObject({ status: "blocked", reason: "nothing_audited" });
+  });
+
+  test("the acknowledgement is decided under the rules of a review object, and only when nothing was audited", () => {
+    const nothing = waveAckTarget([unknownRow("src/readme")]);
+    expect(checkDecide(bob, run(), "r1", nothing, settings)).toEqual({ ok: true, selfApproval: false });
+    expect(checkDecide(bob, run(), "r1", waveAckTarget([]), settings)).toEqual({ ok: true, selfApproval: false });
+    expect(checkDecide({ ...bob, canEdit: false }, run(), "r1", nothing, settings)).toEqual({ ok: false, reason: "not_permitted" });
+    expect(checkDecide(bob, run(), "r2", nothing, settings)).toEqual({ ok: false, reason: "run_superseded" });
+    expect(checkDecide(bob, run({ status: "failed" }), "r1", nothing, settings)).toEqual({ ok: false, reason: "run_not_done" });
+    expect(checkDecide(bob, run(), "r1", waveAckTarget([row("ZCL_A", "pass")]), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
+    expect(checkDecide(alice, run(), "r1", nothing, settings)).toEqual({ ok: false, reason: "independent_approval_required" });
+    expect(checkDecide(alice, run(), "r1", nothing, { ...settings, independentApproval: false })).toEqual({ ok: true, selfApproval: true });
+    expect(checkDecide(alice, run({ isDemo: true, demoStep: 1 }), "r1", nothing, settings)).toEqual({ ok: true, selfApproval: true });
+  });
+});
+
+describe("decide details", () => {
+  const review = row("ZCL_B", "review");
+  test("deciding needs edit and transition permission", () => {
+    expect(checkDecide({ ...bob, canEdit: false }, run(), "r1", review, settings)).toEqual({ ok: false, reason: "not_permitted" });
+  });
+  test("a row of another run is not a review object of this run", () => {
+    expect(checkDecide(bob, run(), "r1", { ...review, runId: "r0" }, settings)).toEqual({ ok: false, reason: "not_a_review_object" });
+  });
+  test("an inventory entry is not decided", () => {
+    expect(checkDecide(bob, run(), "r1", unknownRow("src/readme"), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
+  });
+});
+
+describe("start details", () => {
+  const atts = [{ id: "1", filename: "old.zip", size: MAX_ZIP_BYTES, created: "T" }, { id: "2", filename: "new.Zip", size: 0, created: "T" },
+    { id: "3", filename: "notes.txt", size: 10, created: "T" }, { id: "5", filename: "zip", size: 10, created: "T" }];
+  const now = "2026-12-01T12:00:00.000Z";
+  test("the size limit is the engine's (ruling F29), and a file of exactly the limit is accepted", () => {
+    expect(MAX_ZIP_BYTES).toBe(DEFAULT_LIMITS.max_zip_bytes);
+    expect(MAX_ZIP_BYTES).toBe(20 * 1024 * 1024);
+    expect(checkStart(alice, null, now, atts, "1", "2")).toEqual({ ok: true, old: atts[0], new: atts[1] });
+  });
+  test("starting needs edit and transition permission", () => {
+    expect(checkStart({ ...alice, canTransition: false }, null, now, atts, "1", "2")).toEqual({ ok: false, reason: "not_permitted" });
+  });
+  test("a missing attachment is reported before a wrong file type", () => {
+    expect(checkStart(alice, null, now, atts, "3", "9")).toEqual({ ok: false, reason: "attachment_not_on_issue" });
+    expect(checkStart(alice, null, now, atts, "9", "1")).toEqual({ ok: false, reason: "attachment_not_on_issue" });
+    expect(checkStart(alice, null, now, atts, "3", "1")).toEqual({ ok: false, reason: "not_a_zip" });
+    expect(checkStart(alice, null, now, atts, "1", "5")).toEqual({ ok: false, reason: "not_a_zip" });
+  });
+  test("a queued run counts from its start, and a run is stale only when older than STALE_RUN_MS", () => {
+    expect(STALE_RUN_MS).toBe(15 * 60 * 1000);
+    const queued = (startedAt: string): Run => run({ status: "queued", startedAt, claimedAt: null, finishedAt: null, waveVerdict: null });
+    expect(checkStart(alice, queued("2026-12-01T11:50:00.000Z"), now, atts, "1", "2")).toEqual({ ok: false, reason: "run_in_progress" });
+    expect(checkStart(alice, queued("2026-12-01T11:40:00.000Z"), now, atts, "1", "2")).toMatchObject({ ok: true });
+    expect(checkStart(alice, run({ status: "running", claimedAt: "2026-12-01T11:45:00.000Z" }), now, atts, "1", "2")).toEqual({ ok: false, reason: "run_in_progress" });
+    expect(checkStart(alice, run({ status: "running", claimedAt: "2026-12-01T11:44:59.999Z" }), now, atts, "1", "2")).toMatchObject({ ok: true });
+    expect(checkStart(alice, run({ status: "failed" }), now, atts, "1", "2")).toMatchObject({ ok: true });
+  });
+  test("an unreadable time is never stale", () => {
+    expect(checkStart(alice, run({ status: "running", claimedAt: "not a time" }), now, atts, "1", "2")).toEqual({ ok: false, reason: "run_in_progress" });
+  });
+});
+
+describe("a run that never reports back is not accepted (ruling F2)", () => {
+  const now = "2026-12-01T12:00:00.000Z";
+  const running = (claimedAt: string | null): Run => run({ status: "running", claimedAt, finishedAt: null, waveVerdict: null });
+  test("a running run older than STALE_RUN_MS counts as failed with run_interrupted, and the gate stays closed", () => {
+    const stale = running("2026-12-01T11:44:59.999Z");
+    const eff = effectiveRun(stale, now);
+    expect(eff).toEqual({ ...stale, status: "failed", errorCode: "run_interrupted", errorEn: RUN_ERROR_ACTIONS.run_interrupted.en, errorDe: RUN_ERROR_ACTIONS.run_interrupted.de });
+    expect(stale.status).toBe("running");
+    expect(computeGate(eff, [], [])).toMatchObject({ status: "blocked", reason: "run_failed" });
+    expect(validatorMessage(computeGate(eff, [], []))).toBe("Drift Gate: the last acceptance run failed. Start a new run.");
+  });
+  test("its age counts from the claim, or from the start when there is no claim", () => {
+    expect(effectiveRun(run({ status: "running", startedAt: "2026-12-01T11:00:00.000Z", claimedAt: null }), now).status).toBe("failed");
+    expect(effectiveRun(run({ status: "running", startedAt: "2026-12-01T11:00:00.000Z", claimedAt: "2026-12-01T11:50:00.000Z" }), now).status).toBe("running");
+  });
+  test("a fresh running run, a queued run, a finished run and no run are left as they are", () => {
+    const fresh = running("2026-12-01T11:45:00.000Z");
+    expect(effectiveRun(fresh, now)).toBe(fresh);
+    expect(computeGate(effectiveRun(fresh, now), [], [])).toMatchObject({ reason: "run_in_progress" });
+    const queued = run({ status: "queued", startedAt: "2026-12-01T09:00:00.000Z", claimedAt: null });
+    expect(effectiveRun(queued, now)).toBe(queued);
+    const done = run({ claimedAt: "2026-12-01T09:00:00.000Z" });
+    expect(effectiveRun(done, now)).toBe(done);
+    expect(effectiveRun(null, now)).toBeNull();
+  });
+  test("an unreadable time is never stale", () => {
+    expect(effectiveRun(running("not a time"), now).status).toBe("running");
+    expect(effectiveRun(running("2026-12-01T09:00:00.000Z"), "not a time").status).toBe("running");
+  });
+});
+
+describe("run error texts (ruling F6)", () => {
+  const ARCHIVE_CODES = ["invalid_zip", "upload_too_large", "decompressed_too_large", "too_many_members", "xml_doctype"] as const;
+  test("every code has an English and a German text", () => {
+    expect(Object.keys(RUN_ERROR_ACTIONS).sort()).toEqual([
+      "attachment_unavailable", "decompressed_too_large", "internal_error", "invalid_config", "invalid_object_name", "invalid_source",
+      "invalid_zip", "result_too_large", "run_interrupted", "too_many_members", "unsupported_object_type", "upload_too_large", "xml_doctype",
+    ]);
+    for (const [code, t] of Object.entries(RUN_ERROR_ACTIONS)) {
+      expect(Object.keys(t).sort(), code).toEqual(["de", "en"]);
+      expect(t.en.length, code).toBeGreaterThan(40);
+      expect(t.de.length, code).toBeGreaterThan(40);
+      expect(t.de, code).not.toBe(t.en);
+      expect(t.en, code).toMatch(/[.)]$/);
+      expect(t.de, code).toMatch(/[.)]$/);
+    }
+  });
+  test("the texts that the plan and the rulings fix", () => {
+    expect(RUN_ERROR_ACTIONS.xml_doctype.en.startsWith("abapGit does not write DOCTYPE declarations. Export the package again with abapGit, attach it and start a new run.")).toBe(true);
+    expect(RUN_ERROR_ACTIONS.run_interrupted.en).toBe("The run did not finish, probably because the archives exceeded the platform's time or memory limit. It is not accepted. Check the archives and start a new run.");
+    expect(RUN_ERROR_ACTIONS.attachment_unavailable).toEqual({
+      en: "An attachment could not be read. It may have been deleted or replaced. Choose the attachments again and start a new run.",
+      de: "Ein Anhang konnte nicht gelesen werden. Er wurde m\u00f6glicherweise gel\u00f6scht oder ersetzt. W\u00e4hle die Anh\u00e4nge erneut und starte einen neuen Lauf.",
+    });
+    expect(RUN_ERROR_ACTIONS.internal_error).toEqual({
+      en: "The run stopped because of an unexpected error. Start a new run; if it fails again, the archive pair may contain something the engine does not handle.",
+      de: "Der Lauf wurde wegen eines unerwarteten Fehlers abgebrochen. Starte einen neuen Lauf; schl\u00e4gt er erneut fehl, enth\u00e4lt das Archivpaar m\u00f6glicherweise etwas, das die Engine nicht verarbeitet.",
+    });
+  });
+  test("the archive texts say which archive the engine's 'old' and 'new' are", () => {
+    for (const code of ARCHIVE_CODES) {
+      expect(RUN_ERROR_ACTIONS[code].en, code).toContain("('old' is the before archive, 'new' the after archive.)");
+      expect(RUN_ERROR_ACTIONS[code].de, code).toContain("('old' ist das Vorher-Archiv, 'new' das Nachher-Archiv.)");
+    }
+  });
+  test("every text after an engine message tells what to do next", () => {
+    for (const code of [...ARCHIVE_CODES, "invalid_config", "unsupported_object_type", "invalid_object_name", "invalid_source"] as const) {
+      expect(RUN_ERROR_ACTIONS[code].en, code).toMatch(/\b(start a new run|check again)\b/);
+      expect(RUN_ERROR_ACTIONS[code].de, code).toMatch(/(starte einen neuen Lauf|pr\u00fcfe erneut)/);
+    }
+  });
+});
+
+test("validator message when nothing was audited (ruling F1)", () => {
+  expect(validatorMessage(computeGate(run({ waveVerdict: "pass" }), [], [])))
+    .toBe("Drift Gate: the last acceptance run audited no object. Open the Drift Gate panel on this work item: check the archives, or acknowledge the run.");
+  expect(validatorMessage(computeGate(run({ waveVerdict: "pass" }), [], [ack("approved", T1)]))).toBeNull();
+  expect(validatorMessage(computeGate(run(), [row("ZCL_B", "review")], [dec("ZCL_B", "rejected", T1)])))
+    .toBe("Drift Gate: blocked \u2014 0 failed, 1 rejected, 0 open review(s). Open the Drift Gate panel on this work item.");
+});
+
+describe("the wave configuration is built from typed values (ruling F7)", () => {
+  test("the name, the producer and the language over the engine's defaults", () => {
+    expect(buildWaveConfig({ waveName: "Wave 3", producer: "joule_abap_ai" }, "de"))
+      .toEqual({ ...defaultWaveConfig(), wave_name: "Wave 3", producer: "joule_abap_ai", language: "de" });
+    expect(buildWaveConfig({ waveName: "  W  ", producer: "unknown" }, "en")!.wave_name).toBe("W");
+    expect(buildWaveConfig({ waveName: "", producer: "unknown" }, "en")).toEqual({ ...defaultWaveConfig(), language: "en" });
+    expect(buildWaveConfig({ waveName: "   ", producer: "unknown" }, "en")!.wave_name).toBe(defaultWaveConfig().wave_name);
+    expect(MAX_WAVE_NAME).toBe(120);
+    expect(buildWaveConfig({ waveName: "x".repeat(MAX_WAVE_NAME), producer: "other" }, "en")!.wave_name).toHaveLength(MAX_WAVE_NAME);
+    expect(buildWaveConfig({ waveName: "Welle \u00e4\u00f6\u00fc \ud83d\ude00", producer: "other" }, "de")!.wave_name).toBe("Welle \u00e4\u00f6\u00fc \ud83d\ude00");
+  });
+  test("other fields of the payload never reach the config", () => {
+    const payload = { waveName: "w", producer: "other", target_release: "btp", policy_profile: "lax", language: "de" };
+    expect(buildWaveConfig(payload, "en")).toEqual({ ...defaultWaveConfig(), wave_name: "w", producer: "other", language: "en" });
+  });
+  test("every producer of the engine is offered and accepted", () => {
+    expect([...PRODUCERS].sort()).toEqual(["copilot_generic", "joule_abap_ai", "other", "panaya", "sap_ccm_agent", "smartshift", "unknown"]);
+    for (const p of PRODUCERS) expect(buildWaveConfig({ waveName: "w", producer: p }, "en")!.producer).toBe(p);
+  });
+  test("invalid input gives null", () => {
+    const ok = { waveName: "w", producer: "unknown" };
+    for (const waveName of [3, null, undefined, {}, ["w"], true, "x".repeat(MAX_WAVE_NAME + 1)]) {
+      expect(buildWaveConfig({ ...ok, waveName }, "en"), String(waveName)).toBeNull();
+    }
+    for (const c of [0, 9, 10, 13, 0x1f, 0x7f, 0x85, 0x9f, 0x2028, 0x2029, 0xd800, 0xdc00]) {
+      expect(buildWaveConfig({ ...ok, waveName: `a${String.fromCharCode(c)}b` }, "en"), c.toString(16)).toBeNull();
+    }
+    for (const producer of ["UNKNOWN", "Unknown", " unknown", "", "toString", "__proto__", "constructor", null, undefined, 1, {}]) {
+      expect(buildWaveConfig({ ...ok, producer }, "en"), String(producer)).toBeNull();
+    }
+    for (const lang of ["fr", "EN", "", undefined] as unknown as Language[]) expect(buildWaveConfig(ok, lang), String(lang)).toBeNull();
+  });
+  test("the engine accepts what it builds", () => {
+    const config = buildWaveConfig({ waveName: "Welle \u00e4 \ud83d\ude00", producer: "smartshift" }, "de")!;
+    expect(() => checkObjectPair("PROG", "ZX", "REPORT zx.", "REPORT zx.", config)).not.toThrow();
+  });
+});

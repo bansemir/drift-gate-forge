@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import * as engine from "../../src/engine/index";
@@ -7,6 +7,7 @@ import type { ObjType } from "../../src/engine/models/enums";
 import { validateWaveConfig, type WaveConfig } from "../../src/engine/models/request";
 import { buildZip, clasFiles, progFiles } from "./helpers/fixtureBuilder";
 import { canon, loadCalls } from "./helpers/golden";
+import { listFiles } from "../helpers/files";
 
 const u8 = (s: string): Uint8Array => new TextEncoder().encode(s);
 
@@ -434,14 +435,7 @@ describe("the public entry point", () => {
   test("no file under src/engine imports the index (no cycle)", () => {
     const root = resolve(__dirname, "../../src/engine");
     const indexFile = join(root, "index.ts");
-    const files: string[] = [];
-    const walk = (dir: string): void => {
-      for (const e of readdirSync(dir, { withFileTypes: true })) {
-        if (e.isDirectory()) walk(join(dir, e.name));
-        else if (e.name.endsWith(".ts")) files.push(join(dir, e.name));
-      }
-    };
-    walk(root);
+    const files = listFiles(root).filter((p) => p.endsWith(".ts"));
     const offenders: string[] = [];
     for (const file of files) {
       for (const m of readFileSync(file, "utf8").matchAll(/from\s+"(\.[^"]*)"/g)) {

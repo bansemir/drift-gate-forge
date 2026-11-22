@@ -1,0 +1,93 @@
+// Texts the domain owns: what a failed run tells the user to do next, and the workflow validator's
+// message. The panel's own texts are translation keys in locales/ (plan 2, Task 10).
+import type { EngineInputErrorCode } from "../../engine";
+import type { GateState } from "./types";
+
+/** Every code a failed run can carry: the engine's input errors and the app's own four. */
+export type RunErrorCode = EngineInputErrorCode | "attachment_unavailable" | "internal_error" | "run_interrupted" | "result_too_large";
+
+const ARCHIVE_PARTS = { en: " ('old' is the before archive, 'new' the after archive.)", de: " ('old' ist das Vorher-Archiv, 'new' das Nachher-Archiv.)" };
+const SMALLER = {
+  en: "Audit a smaller package, for example one sub-package per run: export its before and after states with abapGit, attach both to this work item and start a new run." + ARCHIVE_PARTS.en,
+  de: "Pr\u00fcfe ein kleineres Paket, zum Beispiel ein Unterpaket je Lauf: Exportiere seinen Vorher- und Nachher-Stand mit abapGit, h\u00e4nge beide an diesen Vorgang an und starte einen neuen Lauf." + ARCHIVE_PARTS.de,
+};
+
+/**
+ * What the user should do after a failed run, per error code (ruling F6). The type lists every code,
+ * so the compiler reports a code without a text. For an engine code the text follows the engine's own
+ * message, which says what is wrong (executeRun stores `message_en + " " + en`, the same in German);
+ * the engine names the archives 'old' and 'new', so the archive texts say which is which. For the
+ * app's four codes there is no engine message: the text is the whole message.
+ */
+export const RUN_ERROR_ACTIONS: Readonly<Record<RunErrorCode, Readonly<{ en: string; de: string }>>> = {
+  invalid_zip: {
+    en: "Export the package again with abapGit as a ZIP file without a password, attach it to this work item and start a new run." + ARCHIVE_PARTS.en,
+    de: "Exportiere das Paket erneut mit abapGit als ZIP-Datei ohne Passwort, h\u00e4nge sie an diesen Vorgang an und starte einen neuen Lauf." + ARCHIVE_PARTS.de,
+  },
+  upload_too_large: SMALLER,
+  decompressed_too_large: SMALLER,
+  too_many_members: SMALLER,
+  xml_doctype: {
+    en: "abapGit does not write DOCTYPE declarations. Export the package again with abapGit, attach it and start a new run." + ARCHIVE_PARTS.en,
+    de: "abapGit schreibt keine DOCTYPE-Deklarationen. Exportiere das Paket erneut mit abapGit, h\u00e4nge es an und starte einen neuen Lauf." + ARCHIVE_PARTS.de,
+  },
+  invalid_config: {
+    en: "Check the wave name and the producer (the tool that made the change), then start a new run.",
+    de: "Pr\u00fcfe den Namen der Welle und die Angabe, welches Werkzeug die \u00c4nderung erzeugt hat, und starte einen neuen Lauf.",
+  },
+  unsupported_object_type: {
+    en: "Give the source of a PROG, CLAS or INTF object and check again. A function group (FUGR) is audited only from two abapGit archives; other object types are not audited.",
+    de: "Gib den Quelltext eines PROG-, CLAS- oder INTF-Objekts an und pr\u00fcfe erneut. Eine Funktionsgruppe (FUGR) wird nur aus zwei abapGit-Archiven gepr\u00fcft; andere Objekttypen werden nicht gepr\u00fcft.",
+  },
+  invalid_object_name: {
+    en: "Give the object name as SAP shows it, for example ZCL_EXAMPLE or /NS/ZCL_EXAMPLE, and check again.",
+    de: "Gib den Objektnamen so an, wie SAP ihn anzeigt, zum Beispiel ZCL_EXAMPLE oder /NS/ZCL_EXAMPLE, und pr\u00fcfe erneut.",
+  },
+  invalid_source: {
+    en: "Give the before and the after source as text and check again.",
+    de: "Gib den Vorher- und den Nachher-Quelltext als Text an und pr\u00fcfe erneut.",
+  },
+  attachment_unavailable: {
+    en: "An attachment could not be read. It may have been deleted or replaced. Choose the attachments again and start a new run.",
+    de: "Ein Anhang konnte nicht gelesen werden. Er wurde m\u00f6glicherweise gel\u00f6scht oder ersetzt. W\u00e4hle die Anh\u00e4nge erneut und starte einen neuen Lauf.",
+  },
+  internal_error: {
+    en: "The run stopped because of an unexpected error. Start a new run; if it fails again, the archive pair may contain something the engine does not handle.",
+    de: "Der Lauf wurde wegen eines unerwarteten Fehlers abgebrochen. Starte einen neuen Lauf; schl\u00e4gt er erneut fehl, enth\u00e4lt das Archivpaar m\u00f6glicherweise etwas, das die Engine nicht verarbeitet.",
+  },
+  run_interrupted: {
+    en: "The run did not finish, probably because the archives exceeded the platform's time or memory limit. It is not accepted. Check the archives and start a new run.",
+    de: "Der Lauf wurde nicht abgeschlossen, vermutlich weil die Archive das Zeit- oder Speicherlimit der Plattform \u00fcberschritten haben. Er gilt nicht als abgenommen. Pr\u00fcfe die Archive und starte einen neuen Lauf.",
+  },
+  result_too_large: {
+    en: "The result of one object is too large to store, even with every code excerpt left out, because the object has very many findings. The run is not accepted. Split the change into smaller steps, attach the before and after archives of each step to this work item and audit each step in its own run.",
+    de: "Das Ergebnis eines Objekts ist zu gro\u00df zum Speichern, selbst wenn alle Code-Ausz\u00fcge weggelassen werden, weil das Objekt sehr viele Befunde hat. Der Lauf gilt nicht als abgenommen. Teile die \u00c4nderung in kleinere Schritte auf, h\u00e4nge f\u00fcr jeden Schritt das Vorher- und das Nachher-Archiv an diesen Vorgang an und pr\u00fcfe jeden Schritt in einem eigenen Lauf.",
+  },
+};
+
+/**
+ * The workflow validator's error message for a gate that is not cleared, or null when it is. English
+ * only: the validator's payload carries neither the user nor a locale (ruling F24).
+ */
+export function validatorMessage(gate: GateState): string | null {
+  switch (gate.reason) {
+    case "cleared":
+      return null;
+    case "no_run":
+      return "Drift Gate: no acceptance run yet. Open the Drift Gate panel on this work item and start a run.";
+    case "run_in_progress":
+      return "Drift Gate: an acceptance run is still in progress.";
+    case "run_failed":
+      return "Drift Gate: the last acceptance run failed. Start a new run.";
+    case "nothing_audited":
+      return "Drift Gate: the last acceptance run audited no object. Open the Drift Gate panel on this work item: check the archives, or acknowledge the run.";
+    case "fail_objects":
+    case "review_rejected":
+    case "reviews_open":
+      return `Drift Gate: blocked \u2014 ${gate.fails} failed, ${gate.rejected} rejected, ${gate.openReviews} open review(s). Open the Drift Gate panel on this work item.`;
+    default: {
+      const unknown: never = gate.reason;
+      return `Drift Gate: blocked (${String(unknown)}). Open the Drift Gate panel on this work item.`;
+    }
+  }
+}

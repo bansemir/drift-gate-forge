@@ -1,0 +1,84 @@
+// What a start needs: who may start, over which latest run, on which attachments, with which
+// configuration. Pure rules; the use case startRun (plan 2, Task 6) reads the inputs and applies them.
+import { DEFAULT_LIMITS, defaultWaveConfig } from "../../engine";
+import type { Language, Producer, WaveConfig } from "../../engine";
+import type { Actor, AttachmentInfo, Run } from "./types";
+
+/** The engine's own upload limit (ruling F29: one value, not a second constant). */
+export const MAX_ZIP_BYTES = DEFAULT_LIMITS.max_zip_bytes;
+/** A queued or running run older than this no longer blocks a new start, and a running one counts as interrupted (domain/gate.ts). */
+export const STALE_RUN_MS = 15 * 60 * 1000;
+/** The longest wave name a user may give, in characters (code points). */
+export const MAX_WAVE_NAME = 120;
+
+export type StartRefusal = "not_permitted" | "run_in_progress" | "attachment_not_on_issue" | "not_a_zip" | "too_large";
+
+/**
+ * True when the run's last sign of life (its claim, or its start before a claim) lies more than
+ * STALE_RUN_MS before `nowIso`. A time that does not parse is never stale: the run keeps blocking.
+ */
+export function runIsStale(run: Pick<Run, "claimedAt" | "startedAt">, nowIso: string): boolean {
+  return Date.parse(nowIso) - Date.parse(run.claimedAt ?? run.startedAt) > STALE_RUN_MS;
+}
+
+const isZipName = (filename: string): boolean => filename.toLowerCase().endsWith(".zip");
+
+/**
+ * Whether `actor` may start a run on the attachments `oldId` and `newId` of the work item. Refusals in
+ * the order of StartRefusal. Starting needs the permission to edit and to transition the work item
+ * (spec 5.3 item 4). The two ids may be the same attachment (identical inputs are a valid run).
+ */
+export function checkStart(
+  actor: Actor,
+  latestRun: Run | null,
+  nowIso: string,
+  attachments: readonly AttachmentInfo[],
+  oldId: string,
+  newId: string,
+): { ok: true; old: AttachmentInfo; new: AttachmentInfo } | { ok: false; reason: StartRefusal } {
+  if (!actor.canEdit || !actor.canTransition) return { ok: false, reason: "not_permitted" };
+  if (latestRun && (latestRun.status === "queued" || latestRun.status === "running") && !runIsStale(latestRun, nowIso)) {
+    return { ok: false, reason: "run_in_progress" };
+  }
+  const oldAtt = attachments.find((a) => a.id === oldId);
+  const newAtt = attachments.find((a) => a.id === newId);
+  if (!oldAtt || !newAtt) return { ok: false, reason: "attachment_not_on_issue" };
+  if (!isZipName(oldAtt.filename) || !isZipName(newAtt.filename)) return { ok: false, reason: "not_a_zip" };
+  if (oldAtt.size > MAX_ZIP_BYTES || newAtt.size > MAX_ZIP_BYTES) return { ok: false, reason: "too_large" };
+  return { ok: true, old: oldAtt, new: newAtt };
+}
+
+// The engine's Producer values. A Record over the union, so the compiler reports a value missing here.
+const PRODUCER_NAMES: Readonly<Record<Producer, true>> = {
+  sap_ccm_agent: true, joule_abap_ai: true, smartshift: true, panaya: true, copilot_generic: true, other: true, unknown: true,
+};
+const LANGUAGES: Readonly<Record<Language, true>> = { en: true, de: true };
+
+/** The producers a user can declare, for the panel's select. */
+export const PRODUCERS: readonly Producer[] = Object.freeze(Object.keys(PRODUCER_NAMES) as Producer[]);
+
+/** A character a one-line name must not hold: C0 and C1 controls, DEL, the two Unicode line breaks, half a surrogate pair. */
+function isBadChar(ch: string): boolean {
+  const c = ch.codePointAt(0)!;
+  return c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029 || (c >= 0xd800 && c <= 0xdfff);
+}
+
+/**
+ * The engine configuration of a run, built from typed values (handoff 8.2 rule 4, ruling F7): the wave
+ * name and the producer from the user's input, the language from the user's locale, every other field
+ * from defaultWaveConfig(). Nothing else of a payload reaches the engine. The name is trimmed; an
+ * empty one takes the default name. Null when the name is not a string, is longer than MAX_WAVE_NAME,
+ * or holds a line break, a control character or a lone surrogate, when the producer is not exactly
+ * one of the engine's values, or when the language is neither "en" nor "de".
+ */
+export function buildWaveConfig({ waveName, producer }: { waveName: unknown; producer: unknown }, lang: Language): WaveConfig | null {
+  if (typeof waveName !== "string" || typeof producer !== "string" || typeof lang !== "string") return null;
+  if (!Object.hasOwn(PRODUCER_NAMES, producer) || !Object.hasOwn(LANGUAGES, lang)) return null;
+  const chars = Array.from(waveName.trim());
+  if (chars.length > MAX_WAVE_NAME || chars.some(isBadChar)) return null;
+  const config = defaultWaveConfig();
+  if (chars.length > 0) config.wave_name = chars.join("");
+  config.producer = producer as Producer;
+  config.language = lang;
+  return config;
+}
