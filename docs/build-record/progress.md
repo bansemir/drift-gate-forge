@@ -996,3 +996,94 @@ Branch `feat/forge-cut-a`. The first code under `src/app/domain`: five pure file
 - Task 6's F1 test ("a pair with unknown files only finishes done and is blocked") cannot use the golden record `extra:wave:pipe_unknown_files`: besides eight UNKNOWN entries it holds the program `ZUK_P` (unchanged, PASS), so by the README's definition it audited something. Of the golden waves only `extra:wave:pipe_empty_wave` audits nothing; a pair with unknown files only has to be built (for example with `buildZip` of the fixture builder).
 - Task 7: apply `effectiveRun` before `computeGate` in `getPanelState` and `gateForIssue`; map the wave-level key to `waveAckTarget` (above).
 - Task 10: the new reason `nothing_audited` needs `gate.nothing_audited`, `notice.nothing_audited` and an acknowledge button (ruling F26); `PRODUCERS` is the producer select's list.
+
+## 2026-11-22 — Plan 2, Task 5: ports, in-memory store and the store contract
+
+Branch `feat/forge-cut-a`. This task adds the interfaces the use cases will call (`src/app/ports.ts`), an in-memory `Store` for the unit tests, the fakes of the other ports, and the store contract: a list of named checks that pins what any `Store` must do. The same contract runs under Vitest against `MemoryStore` now, and inside a Forge function against the Forge SQL store in Task 8, on the site. Nothing here imports Forge; the layering test already walks `src/app/testing` and `ports.ts`. The coordinator's rulings F2 (store part), the override of F13, F15, F23 (store part), F29 (parts), F4b and F19/P8 amend the brief. The sections below say what each changed.
+
+**What the contract demands of a store, and why each rule can be one SQL statement.** Forge SQL has no transactions. So every write in `Store` is a single guarded `UPDATE` (its affected-row count is the boolean answer), an `INSERT`, or an upsert. The contract checks only things such a store can do.
+- `createRun` answers `{ok: true}`, or `{ok: false, reason: "run_in_progress"}` when the issue already has an active (queued or running) run. That answer is a typed result, not a database error.
+- `claimRun(id, now)` claims a `queued` run only.
+- `finishRun` changes a `running` run only and returns a boolean.
+- `failStaleRun(id, staleBefore, patch)` fails a stale queued or running run once and returns a boolean.
+- `replaceObjectResults` is one upsert per object, `appendDecision` is one insert, and `saveSettings` is one upsert.
+
+**Ruling F2, store part: no blind retry.** `claimRun` lost its third parameter: a running run is never taken over, however old its claim. A run that never reported back is ended by `failStaleRun` instead, and the domain's `effectiveRun` already shows such a run as failed.
+- **Age measure: COALESCE.** The coordinator asked me to pick one. The store measures a run's age as the domain does (`runIsStale`, `effectiveRun`: `claimedAt ?? startedAt`), in SQL `COALESCE(claimed_at, started_at) < ?`. "Before" is strict, as in the domain (15:00.000 is fresh). I did not pick the alternative, "a running run always has a claim time". `createRun` accepts a run in any status, so a running run without a claim time can exist, and with COALESCE the store and the gate can never disagree about which runs are interrupted. A contract check pins the measure: a fresh claim beats an old start, and a running run without a claim ages by its start.
+- **Deviation: `failStaleRun` also fails a stale *queued* run** (guard `status IN ('queued','running')`, not the ruling's `status='running'`). This is forced by the one-active-run rule below. Suppose `enqueueRun` throws after `createRun`, or the event is lost. The run then stays queued and keeps its issue's slot. `checkStart` lets a person start over it after 15 minutes, but `createRun` would refuse that start for ever. Failing the stale queued run frees the slot. A late event for that run then finds it failed, so the claim fails and the job is skipped. No race exists between this statement and `claimRun`: if the claim comes first, the fresh `claimed_at` makes the run not stale; if `failStaleRun` comes first, the status is no longer `queued`.
+- Contract checks as the ruling words them: "claim succeeds only for a queued run" (it also covers two simultaneous claims: exactly one wins) and "a stale running run is failed once; a fresh one is left". One check is added: "a run's age is its claim, else its start, and a stale queued run is failed too".
+
+**The coordinator's override of F13: two simultaneous starts create one run.** The store allows at most one active run per issue.
+- **How Forge SQL does it.** A unique nullable column `active_issue_id` holds the issue id while the run is queued or running, and NULL otherwise. MySQL and TiDB unique indexes allow many NULLs. The column is set by the `INSERT` when the run is created queued or running. The guarded `finishRun` and `failStaleRun` statements set it to NULL; they are the only statements that end an active run. A duplicate-key error on that index is translated into the typed refusal. A duplicate run id stays an error.
+- **The in-memory store** derives the same rule from the stored statuses (equivalent, because only those two methods end an active run).
+- **Contract checks:**
+  - "of two simultaneous creates for one issue exactly one succeeds": `Promise.all` of two creates; the refused run is not stored; a running run also holds the issue;
+  - "after finish or fail a new create succeeds; other issues are independent": after a done finish, a failed finish, a stale running run failed, and a stale queued run failed; a run created done or failed never holds its issue.
+- **Fallback.** If the site's database does not enforce the rule, the fallback is "the newest startedAt wins": `latestRunForIssue` already defines the current run that way. Then `createRun` never refuses, and only the adapter and the first of the two checks change; the use cases keep their refusal branch. Task 8 verifies the real behaviour on the site.
+
+**Rulings F15, F23, F29, F4b.**
+- F15: the store keeps a decision's `objType` and `objName`; `listDecisions` returns them without a join. The wave-level acknowledgement (`UNKNOWN`, `""`) is part of the decisions check.
+- F23 (store part): `finishRun` is guarded by `status='running'` and returns a boolean. A check shows that a worker that comes back after its run was failed as stale cannot overwrite it. The record job's idempotency (`record_job_id`) is Task 13's and is not built.
+- F29: the history check reads "history lists done runs of other runs, any issue, newest first, with the latest decision". The brief said "of other issues"; history excludes only the given run, so earlier runs on the same work item appear (spec 5.6 item 1: "earlier runs in any issue"). `makeDeps(over?: Partial<TestDeps>): TestDeps` is in this task's `fakes.ts`. `TestDeps` types the store as `MemoryStore`, the Jira as `FakeJira` (`mirrored`, `attached`), the queue as `FakeQueue` (`runs`, `records`) and the clock as `FixedClock` (`advance`).
+- F4b: the store keeps `demoStep` (the round-trip check stores 1, 2 and null).
+
+**Decisions of mine beyond the rulings.**
+- `Deps.demo` is a `DemoArchives`, `{old, new, fixed}`: step 1 audits `old` against `new`, and step 2 (ruling F4a) audits `old` against `fixed`. `executeRun` needs the step-2 bytes, and the port should not change again in Task 6. `makeDeps` defaults to the bundled demo, so `makeDeps()` alone can run a demo. The plan's Task 6/7 tests that pass `demo: {old, new}` must add `fixed` or leave the default.
+- New port types: `FailPatch` (`finishedAt`, `errorCode`, `errorEn`, `errorDe`; the use case chooses the code, so the store owns no domain codes) and `CreateRunResult`.
+- Object names compare exactly. Two names that differ only in case or in a trailing blank are two objects; a check pins it. A Forge SQL store that compared `obj_name` under a case-insensitive or PAD SPACE collation would merge them. Keying by the SHA-256 `obj_key` (plan, Task 8) avoids that: never compare `obj_name` in SQL.
+- `replaceObjectResults` is specified as "each result over the stored result of the same object; the same set twice leaves one set". What happens to stored rows absent from a smaller second set is left open (the upserts keep them), because a run is executed by one claim only and the engine is deterministic.
+- Stores hold values, not the caller's objects. Changing an object handed in or out changes nothing stored; checks cover runs and object results. The memory store copies through JSON, as the JSON columns do.
+- Orders: `latestRunForIssue` uses the greatest `startedAt` and breaks ties by the greater id. `listDecisions` sorts by `decidedAt`, then id, which is the order `latestDecisions` in the domain reads. `objectHistory` puts the newest `finishedAt` first, breaks ties by the greater run id, takes each object's latest decision by (`decidedAt`, id), and respects `limit` (0 gives none).
+- Ten checks beyond the brief's fourteen:
+  - the store is ready;
+  - the age measure;
+  - finish guarded;
+  - two creates, and after finish or fail;
+  - the record ids;
+  - case and trailing blank;
+  - text outside ASCII (umlauts, CJK, a character outside the BMP: needs utf8mb4);
+  - an audit of about 881,000 UTF-8 bytes, just under ruling F8's 900,000-byte limit (a size check for the 1 MiB statement limit on the site);
+  - the history limit.
+
+  24 in all.
+- Contract ids are `prefix` + 8 random hex digits + a 4-digit counter. With `contract-` that is 21 characters, within the schema's 32. Every key the contract writes by (run, issue, project and decision ids, and the object names the history checks query) starts with the prefix. Two runs on one database do not collide, and a leftover of a crashed run cannot either.
+
+**Contract checks: the brief's list and what changed.**
+- Kept verbatim: "create and get round-trip a run", "latest run is the one started last", "finish stores verdict, header and error fields", "replaceObjectResults twice leaves one set", "object rows come back in seq order and without the audit", "getObjectResult returns the audit unchanged", "an object name with slash, quote and 300 characters round-trips", "decisions are append-only and ordered", "history excludes the given run and unfinished runs", "settings default to independent approval on", "settings round-trip".
+- Replaced by ruling F2: "claim succeeds once for a queued run" became "claim succeeds only for a queued run"; "claim takes over a stale running run and not a fresh one" became "a stale running run is failed once; a fresh one is left".
+- Reworded by ruling F29: "history lists done runs of other issues, newest first, with the latest decision" became "history lists done runs of other runs, any issue, newest first, with the latest decision".
+- The brief's test file is kept as it was. It is extended by tests that check the contract itself:
+  - 13 mutants, each `MemoryStore` with one plausible defect, each caught by the check named for it: a second active run; a stale running run taken over by a claim; the age by the claim alone; an unguarded finish; rows that carry the audit; names folded by a case-insensitive collation; a history that keeps the excluded run; a history of other issues only; runs handed out by reference; the latest run by insertion order; decisions overwritten by id; decisions in insertion order; independent approval off by default;
+  - a check that every key starts with the prefix and fits 32 characters;
+  - two contract runs on one store;
+  - four tests of the fakes.
+
+  A temporary probe printed each mutant's failing checks and messages; each mutant failed for the intended reason, and the probe was deleted.
+
+**For later tasks.**
+- Task 6:
+  - `startRun`: when `checkStart` passes over a stale queued or running latest run, call `failStaleRun(latest.id, now − STALE_RUN_MS, …)` before `createRun`, and answer `run_in_progress` when `createRun` refuses (enqueue nothing).
+  - Choose the code and text for a stale *queued* run. `run_interrupted`'s text speaks of the platform's time or memory limit, which does not fit a run whose job never came.
+  - `executeRun`, on a `running` run: `failStaleRun`, giving `"failed"` when it returns true and `"skipped"` otherwise (F2). On a `finishRun` that returns false: the run was failed as stale meanwhile.
+  - The plan's test calls `claimRun` with three arguments; it has two now (F2 rewrites that test anyway).
+- Task 7: `objectHistory` includes earlier runs on the same issue (F29).
+- Task 8 (`SqlStore`):
+  - Schema additions to the plan's: `runs.demo_step TINYINT NULL`; `runs.active_issue_id VARCHAR(32) NULL` with `CREATE UNIQUE INDEX IF NOT EXISTS uq_runs_active ON runs (active_issue_id)`; `decisions.obj_type VARCHAR(8) NOT NULL` and `decisions.obj_name VARCHAR(1024) NOT NULL` (F15).
+  - Statements:
+    - `claimRun`: `UPDATE runs SET status='running', claimed_at=? WHERE run_id=? AND status='queued'`.
+    - `finishRun`: `UPDATE runs SET status=?, finished_at=?, sha256_old=?, sha256_new=?, identical_inputs=?, wave_verdict=?, audit_header=?, error_code=?, error_en=?, error_de=?, active_issue_id=NULL WHERE run_id=? AND status='running'`.
+    - `failStaleRun`: `UPDATE runs SET status='failed', finished_at=?, error_code=?, error_en=?, error_de=?, active_issue_id=NULL WHERE run_id=? AND status IN ('queued','running') AND COALESCE(claimed_at, started_at) < ?`.
+    - `latestRunForIssue`: `… WHERE issue_id=? ORDER BY started_at DESC, run_id DESC LIMIT 1`.
+    - `listDecisions`: `… ORDER BY decided_at, decision_id`.
+    - `objectHistory`: a join of `object_results` (by `obj_key`) and `runs` (`status='done' AND run_id<>?`), ordered `finished_at DESC, run_id DESC LIMIT ?`, then the decisions of those runs by `obj_key`, the latest per run chosen in code.
+  - Ids and times are ASCII, so their SQL order equals the JavaScript string order under any collation that does not fold case. Ids are lower-case hex, contract ids lower-case too.
+  - One contract run makes 216 store calls (about 240 statements, with one upsert per object and two reads per history). At tens of milliseconds each that is several seconds inside the 25-second resolver limit; if `diag` comes close, run the contract from a queue job.
+
+**TDD.** The contract and the brief's test were written first. `npx vitest run test/app/store-contract.test.ts` failed with "Cannot find module '../../src/app/testing/memoryStore'". After `ports.ts`, `memoryStore.ts` and `fakes.ts` it passed on the first run. Because it passed at once, the mutant tests were added to show that the checks can fail.
+
+**Verification.** Under Node 24.22.3 and under Node 26.13.1:
+- `npm test`: 6,384 passed in 27 files (6,364 before: +20 in `store-contract.test.ts`);
+- `npm run typecheck` and `npm run lint`: exit 0;
+- the byte check of ruling P8 prints nothing, and the same perl check over the new untracked files printed nothing before they were added. The non-ASCII test texts are built with `String.fromCodePoint`, so no `\u` escape had to survive an editing tool.
+
+No Forge command was run; nothing was deployed.
