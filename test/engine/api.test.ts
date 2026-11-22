@@ -21,6 +21,20 @@ test("the public surface is exactly the documented one", () => {
   ]);
 });
 
+test("EngineInputErrorCode is exported and names exactly the codes the engine throws", () => {
+  // A Record over the exported type: `npm run typecheck` fails when a code is added to the type or removed
+  // from it without this list changing too.
+  const codes: Record<engine.EngineInputErrorCode, true> = {
+    invalid_zip: true, upload_too_large: true, decompressed_too_large: true, too_many_members: true,
+    xml_doctype: true, unsupported_object_type: true, invalid_config: true, invalid_object_name: true,
+    invalid_source: true,
+  };
+  expect(Object.keys(codes)).toHaveLength(9);
+  let code: engine.EngineInputErrorCode | null = null;
+  try { engine.validateArchive(new Uint8Array(4), "old"); } catch (e) { if (e instanceof engine.EngineInputError) code = e.code; }
+  expect(code === null ? null : codes[code]).toBe(true);
+});
+
 test("object file hashes change exactly when an object's files change", () => {
   const a = engine.objectFileHashes(buildZip({ ...progFiles("ZDEMO", OLD), ...progFiles("ZOTHER", "REPORT zother.\n") }));
   const b = engine.objectFileHashes(buildZip({ ...progFiles("ZOTHER", "REPORT zother.\n"), ...progFiles("ZDEMO", NEW) }));

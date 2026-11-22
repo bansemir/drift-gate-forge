@@ -12,6 +12,7 @@ export type { ArchiveLimits } from "./parsers/archiveGuard";
 export { defaultWaveConfig } from "./models/request";
 export type { WaveConfig } from "./models/request";
 export { EngineInputError } from "./util/errors";
+export type { EngineInputErrorCode } from "./util/errors";
 export type { Evidence, Finding, ObjectAudit, WaveAudit } from "./models/audit";
 export type {
   FindingSeverity, Language, ObjectChange, ObjectVerdict, ObjType, Producer, TargetRelease,

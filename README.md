@@ -22,7 +22,7 @@ Everything a caller may use is exported from `src/engine/index.ts` (the thirteen
 | `ENGINE_VERSION` | the engine version, `"0.1.0"` |
 | `EngineInputError` | the error class for malformed input |
 
-Types: `WaveAudit`, `ObjectAudit`, `Finding`, `Evidence`, `WaveConfig`, `ObjectCheck`, `ArchiveLimits`, `DriftRule`, `DocRef`, `ObjType`, `ObjectVerdict`, `FindingSeverity`, `ObjectChange`, `Language`, `Producer`, `TargetRelease`. Data are plain objects, `Map`, `Set` and `Uint8Array` with the reference's snake_case field names and enum string values.
+Types: `WaveAudit`, `ObjectAudit`, `Finding`, `Evidence`, `WaveConfig`, `ObjectCheck`, `ArchiveLimits`, `DriftRule`, `DocRef`, `ObjType`, `ObjectVerdict`, `FindingSeverity`, `ObjectChange`, `Language`, `Producer`, `TargetRelease`, `EngineInputErrorCode` (the union of the codes below). Data are plain objects, `Map`, `Set` and `Uint8Array` with the reference's snake_case field names and enum string values.
 
 ### `runAudit(oldZip: Uint8Array, newZip: Uint8Array, config: WaveConfig, limits = DEFAULT_LIMITS): WaveAudit`
 
@@ -56,7 +56,7 @@ Returns when the archive is acceptable, else throws `EngineInputError`. It check
 
 ### Errors
 
-Malformed input is an `EngineInputError` (`code`, `message_en`, `message_de`); nothing else is turned into one.
+Malformed input is an `EngineInputError` (`code`, `message_en`, `message_de`); nothing else is turned into one. `code` has the exported type `EngineInputErrorCode`, the union of the nine codes in this table, so a caller can map each code to its own message and have the compiler report a code it does not handle.
 
 | Function | Codes it throws |
 |---|---|

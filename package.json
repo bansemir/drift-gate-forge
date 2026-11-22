@@ -13,7 +13,7 @@
     "golden": "bash tools/golden/run.sh"
   },
   "dependencies": {
-    "saxes": "^6.0.0"
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
