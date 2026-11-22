@@ -1188,7 +1188,7 @@ All of it is pure TypeScript tested against the in-memory fakes. Nothing imports
   - the domain's `checkDecide` on the run as `effectiveRun` sees it.
 
   It then appends the decision with the clock's time, the comment cut to 2,000 code points and the self-approval flag. It mirrors the gate and returns the work item's gate after the decision. `gateForIssue` is re-exported from `decide.ts`, as the brief imports it.
-- `listHistory(deps, objType, objName, excludeRunId | null, limit = HISTORY_LIMIT)` returns at most 20 earlier acceptances, newest first. They come from done runs of any work item, earlier runs of the same work item included (Task 5's F29 wording). `suggestedReviewer(history)` is the `decidedBy` of the newest entry with the decision `approved`, or null. Task 12's object-history action can call `listHistory` with `null`.
+- `listHistory(deps, objType, objName, {excludeRunId, viewerIssueId, limit = HISTORY_LIMIT})` returns at most 20 earlier acceptances, newest first. They come from done runs of any work item, earlier runs of the same work item included (Task 5's F29 wording), and only from work items the reader may browse (security fix, at the end of this section). `suggestedReviewer(history)` is the `decidedBy` of the newest entry with the decision `approved`, or null.
 
 **Ruling F1 (Task 7 part): the acknowledge path.**
 - When the current run is done and audited nothing, `PanelState.waveAck` offers the one wave-level acknowledgement: `{decision, decidedBy, decidedAt, selfApproval, decide}`, with its latest decision and whether the reader may decide it (the refusal the panel shows). For every other run it is null.
@@ -1320,5 +1320,53 @@ No Forge command was run; nothing was deployed.
   - `serializerWarnings`, under `notice.nothing_audited` or `notice.serializer_warnings`;
   - `run.demoStep`, to offer step 2;
   - `refuse.unknown_run` and `refuse.unknown_object` for those refusals of `decide`.
-- Task 12: `listHistory(deps, type, name, null)` for the object-history action, with F11's per-item access check.
-- Open question for the coordinator: the panel's history (spec 5.6 item 1, "earlier runs in any issue") shows work-item keys, verdicts, deciders and dates of other work items without checking that the reader may browse them. The agent's action filters them (F11); the panel's resolver could do the same with F11's `IssueAccess` port once it exists.
+- Task 12: the object-history action calls `listHistory(deps, type, name)` without a viewed work item, so every work item in the result is checked (at most ten, the rest dropped), which is F11's rule. With no `objectType` it queries each type and should keep the ten-check bound across the calls. The `IssueAccess` port exists now (security fix, below).
+
+### Security fix (Task 7, after the first commit): the object history showed work items the reader may not browse
+
+**The finding.** The commit security-review hook flagged `src/app/usecases/objectDetail.ts`, [MEDIUM] cross-project information disclosure. `listHistory(deps, objType, objName, run.id)` returned history entries of other work items and projects that the reader may not be allowed to browse: their issue keys, deciders (`decidedBy`) and verdicts. `suggestedReviewer(history)` was derived from those entries too. The spec's rule is that a user sees only what Jira lets them see, and ruling F11 already requires the same filtering for the agent's history action. The coordinator asked for the fix in this task; it is in this section (first commit `347d343`, fix commit after it).
+
+**The fix.**
+- **A port**, `IssueAccess` in `ports.ts`, with F11's shape: `browse(issueIdOrKey): Promise<IssueRef | null>`. The adapter (Task 8 or 9) reads the issue as the user (`asUser()`, never as the app) and answers null on any refusal or exception. `Deps` gains `access`.
+  - The parameter takes an id or a key, as Jira's REST API does, where F11 names a key. The history passes the stored issue id: an id survives a move to another project and is never reused, while a stored key can be stale.
+  - In a queue consumer there is no user, so every check answers null.
+- **A fake**, `fakeAccess()` in `testing/fakes.ts`, with `checked` (every call), `denied` and `failing` (a check that throws). `makeDeps` provides one that grants every work item.
+- **The filter.** `listHistory(deps, objType, objName, {excludeRunId, viewerIssueId, limit})` now returns only the items of work items the reader may browse:
+  - The items of the work item being viewed (`viewerIssueId`) are kept without a check. The resolver takes that work item from the Forge context of the panel, which Jira shows only to a user who may browse it.
+  - Every other work item is checked as the user, by its stored id. At most `MAX_ACCESS_CHECKS` = 10 distinct work items are checked, in the order of their newest item, and the checks run at once.
+  - Items of a work item that is not checked, that the reader may not browse, or whose check throws are dropped (fail closed). A throwing check is logged as `access_check_failed` with the issue id and the error (ruling F18).
+  - A denied work item still uses its check: the next one is not checked in its place, so one call makes at most ten requests.
+- **`getObjectDetail`** calls `listHistory` with the run to leave out and the viewed work item. `suggestedReviewer` is computed from the filtered list, so it never names a person from a hidden work item. The old positional `listHistory(deps, type, name, excludeRunId, limit)` became the options object.
+
+**Tests** (in `panel.test.ts`, written first; the three new ones and the changed `listHistory` test failed before the filter):
+- "an acceptance in a work item the reader may not browse is left out, and no reviewer is suggested from it":
+  - with access, the history has the other work item's entry;
+  - when that work item is denied, the history is empty and the suggestion is null;
+  - neither the hidden key (`SAP-2`), its id, its run id nor the decider (`bob`) appears as a value anywhere in the JSON of the answer;
+  - the check was made by the issue id.
+- "a check that fails leaves the acceptance out and is logged".
+- "at most ten distinct work items are checked; the acceptances of the others are left out":
+  - with twelve other work items, the newest holding two runs, exactly the ten newest are checked, each once;
+  - the history keeps both entries of the newest work item, and neither key nor id of the two oldest appears;
+  - with the newest denied, still ten checks are made, and nine work items remain.
+- The F25/F29 history test also asserts that no check is made for the viewed work item's own earlier runs.
+
+Ten mutants of the fix were caught:
+- the filter removed;
+- the bound removed;
+- entries counted instead of distinct work items;
+- the viewed work item checked too;
+- a throwing check rethrown;
+- a throwing check not logged;
+- the check made by key instead of id (a first, malformed form of this mutant changed nothing and survived; rerun in a proper form, it was caught);
+- a denied work item freeing a slot;
+- the detail without the viewed work item.
+
+**Verification after the fix.** Under Node 26.13.1 and Node 24.22.3:
+- `npm test`: 6,474 passed in 29 files (+3 over the first commit; `panel.test.ts` has 40 tests);
+- `npm run typecheck` and `npm run lint`: exit 0;
+- the byte check prints nothing.
+
+**For later tasks.**
+- Task 8: `makeForgeDeps` provides `access`, an `IssueAccess` that calls `GET /rest/api/3/issue/{idOrKey}?fields=summary` with `asUser()` and answers null on any non-200 or exception. It is built per resolver invocation, as the user is.
+- Task 12: the agent's access rule ("read the issue as the user; on any failure return `ACCESS_REFUSAL`") can use the same port. The object-history action reuses `listHistory` without `viewerIssueId`.
