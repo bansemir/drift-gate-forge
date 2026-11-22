@@ -1,5 +1,10 @@
 {
   "panel.title": "Drift Gate",
   "panel.installed": "Drift Gate ist installiert.",
-  "panel.unavailable": "Drift Gate konnte nicht geladen werden."
+  "panel.unavailable": "Drift Gate konnte nicht geladen werden.",
+  "panel.spike.run": "Demo-Prüfung ausführen (Spike)",
+  "panel.spike.failed": "Die Demo-Prüfung ist fehlgeschlagen:",
+  "panel.spike.verdict": "Urteil der Welle",
+  "panel.spike.objects": "Objekte",
+  "panel.spike.ms": "Laufzeit der Engine in der Funktion"
 }

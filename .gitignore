@@ -4,3 +4,4 @@ coverage/
 __pycache__/
 *.pyc
 .forge/
+.forge_app_inspect_stats.json

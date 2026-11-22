@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "golden": "bash tools/golden/run.sh",
+    "build:demo": "node tools/build-demo.mjs",
     "forge:lint": "forge lint",
     "forge:deploy": "forge deploy -e development",
     "forge:eligibility": "forge eligibility -e development"

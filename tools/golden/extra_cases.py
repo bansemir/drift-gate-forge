@@ -467,6 +467,12 @@ def _wave_zip(objects: dict[str, tuple[str, str]]) -> bytes:
     return build_zip([builders[key](name, src) for key, (name, src) in objects.items()])
 
 
+#: The demo's "new" tree with the causes of its six FAIL objects corrected and its REVIEW
+#: objects left as they are (the Forge app's second demo step, "corrected code"). A copy of
+#: the reference's `fixtures/demo_wave/new`, byte for byte, except for the corrected sources.
+DEMO_FIXED_DIR = Path(__file__).resolve().parent / "demo_fixed"
+
+
 def waves() -> list[tuple[str, bytes, bytes, Any]]:
     from app.api.routes import DEMO_DIR, zip_dir
     from app.models.enums import Language
@@ -482,6 +488,8 @@ def waves() -> list[tuple[str, bytes, bytes, Any]]:
         ("demo_de", demo_old, demo_new, WaveConfig(language=Language.DE)),
         ("invalid_utf8_new", clean, archives["invalid_utf8"], WaveConfig()),
         ("second", _wave_zip(SECOND_OLD), _wave_zip(SECOND_NEW), WaveConfig()),
+        # appended last, so that the records of the waves above keep their order
+        ("demo_fixed", demo_old, zip_dir(DEMO_FIXED_DIR), WaveConfig()),
     ]
 
 
