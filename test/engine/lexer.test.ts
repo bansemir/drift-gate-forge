@@ -76,3 +76,76 @@ test("tokens, pragma ids and pseudo-comment ids are upper-cased as CPython 3.12 
   expect(b.map((s) => [s.tokens, s.pragmas])).toEqual([[["DATA", g + "SS", "TYPE", "I"], ["STRASSE"]]]);
   expect(normalizeTokens(["@" + g, "\xdf", `'${g}'`, "lt", "@@", ","])).toEqual([g, "SS", `'${g}'`, "<"]);
 });
+
+// Spread-into-call regressions (final review of the branch). A spread into a call passes one
+// argument per element, and V8 throws `RangeError: Maximum call stack size exceeded` above roughly
+// 120,000 arguments; the lexer had three such sites. Each test puts 200,000 elements at one of them.
+// Expected values: what the reference (app/lang/lexer.py) prints for the same shape at n = 3 and
+// n = 1,000, with the relation to n written out (tools/differential/fixwave/spread_ref.py <n> <dir>
+// prints them); the full 200,000-element results were compared once with the reference's in scratch.
+describe("200,000 elements at a former spread site of the lexer", () => {
+  const N = 200_000;
+  const ids = ["A", "B", "C"];
+  const pragmas = (n: number) => Array.from({ length: n }, (_, i) => `##${ids[i % 3]}`);
+  const tail = {
+    raw: "DATA: b.",
+    tokens: ["DATA", "B"],
+    normalized: "DATA B",
+    keyword: "DATA",
+    chain_head: "DATA",
+    comments: [],
+    opaque: false,
+  };
+
+  test("pragmas of an empty chain element (chain orphan pragmas)", () => {
+    const st = lex("DATA: " + pragmas(N).map((p) => p + " ").join("") + ", b.\n");
+    expect(st).toEqual([{ ...tail, line_start: 1, line_end: 1, pragmas: ids, pseudo_comments: [] }]);
+  }, 30_000);
+
+  test("pragmas of a chain element", () => {
+    const st = lex("DATA: a " + pragmas(N).map((p) => p + " ").join("") + ", b.\n");
+    expect(st).toHaveLength(2);
+    expect(st[0]!.raw).toBe("DATA: a " + pragmas(N).join(" ")); // length 7 + 4n
+    expect(st[0]!.raw).toHaveLength(7 + 4 * N);
+    const { raw: _raw, ...first } = st[0]!;
+    void _raw;
+    expect(first).toEqual({
+      tokens: ["DATA", "A"],
+      normalized: "DATA A",
+      keyword: "DATA",
+      line_start: 1,
+      line_end: 1,
+      pragmas: ids,
+      pseudo_comments: [],
+      chain_head: "DATA",
+      comments: [],
+      opaque: false,
+    });
+    expect(st[1]).toEqual({ ...tail, line_start: 1, line_end: 1, pragmas: ids, pseudo_comments: [] });
+  }, 30_000);
+
+  test('"#EC pseudo comments of a chain element, one per line', () => {
+    const lines = Array.from({ length: N }, (_, i) => `"#EC ${ids[i % 3]}`);
+    const st = lex("DATA: a\n" + lines.map((l) => l + "\n").join("") + "  , b.\n");
+    expect(st).toHaveLength(2);
+    expect(st[0]!.raw).toBe("DATA: a\n" + lines.join("\n")); // length 7 + 7n
+    expect(st[0]!.comments).toHaveLength(N);
+    expect(st[0]!.comments.slice(0, 4)).toEqual(["#EC A", "#EC B", "#EC C", "#EC A"]);
+    expect(st[0]!.comments[N - 1]).toBe(`#EC ${ids[(N - 1) % 3]}`);
+    const { raw: _raw, comments: _comments, ...first } = st[0]!;
+    void _raw;
+    void _comments;
+    expect(first).toEqual({
+      tokens: ["DATA", "A"],
+      normalized: "DATA A",
+      keyword: "DATA",
+      line_start: 1,
+      line_end: N + 2,
+      pragmas: [],
+      pseudo_comments: ids,
+      chain_head: "DATA",
+      opaque: false,
+    });
+    expect(st[1]).toEqual({ ...tail, line_start: N + 2, line_end: N + 2, pragmas: [], pseudo_comments: ids });
+  }, 30_000);
+});

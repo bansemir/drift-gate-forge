@@ -62,7 +62,7 @@ export function splitContainers(statements: readonly Statement[]): Container[] {
 
   const result: Container[] = [];
   if (toplevel.statements.length > 0) result.push(toplevel);
-  result.push(...named);
+  for (const container of named) result.push(container); // a spread would pass one argument per container
   for (const container of result) {
     container.blocks = findBlocks(container.statements);
   }

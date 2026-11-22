@@ -536,7 +536,7 @@ function finalizeElement(lx: Lexer, lineNo: number): void {
   flushToken(lx);
   if (lx.tokens.length === 0) {
     // Empty element (e.g. a dangling comma): keep its pragmas for the union.
-    lx.chainOrphanPragmas.push(...lx.pragmas);
+    for (const pragma of lx.pragmas) lx.chainOrphanPragmas.push(pragma); // no spread into a call: one argument per element
     resetElement(lx);
     return;
   }
@@ -568,8 +568,8 @@ function emitChain(lx: Lexer): void {
   const pragmas = [...lx.chainOrphanPragmas];
   const pseudo = [...lx.chainOrphanPseudo];
   for (const element of lx.chainElements) {
-    pragmas.push(...element.pragmas);
-    pseudo.push(...element.pseudo);
+    for (const pragma of element.pragmas) pragmas.push(pragma); // loops, not spreads into a call
+    for (const id of element.pseudo) pseudo.push(id);
   }
   const sharedPragmas = dedup(pragmas);
   const sharedPseudo = dedup(pseudo);

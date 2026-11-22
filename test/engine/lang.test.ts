@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { splitContainers } from "../../src/engine/lang/containers";
+import { lex } from "../../src/engine/lang/lexer";
 import { conjuncts, dbKey } from "../../src/engine/lang/whereClause";
 import type { Statement } from "../../src/engine/models/lexcore";
 import { replay } from "./helpers/golden";
@@ -74,3 +75,27 @@ test("conjuncts and db_key accept prototype-key tokens as ordinary tokens", () =
     "CONSTRUCTOR",
   ]);
 });
+
+// Spread-into-call regression (final review of the branch): `result.push(...named)` threw
+// `RangeError: Maximum call stack size exceeded` above roughly 120,000 containers. The reference
+// (app/lang/containers.py) gives n FORM containers named A for n times `FORM a. ENDFORM.`, each with
+// its two statements and no blocks, and no TOPLEVEL container (printed for n = 3 and n = 1,000 by
+// tools/differential/fixwave/spread_ref.py; the 200,000-container result was compared once in scratch).
+test("splitContainers on 200,000 FORMs", () => {
+  const N = 200_000;
+  const st = lex("FORM a. ENDFORM.\n".repeat(N));
+  expect(st).toHaveLength(2 * N);
+  const parts = splitContainers(st);
+  expect(parts).toHaveLength(N);
+  for (let i = 0; i < N; i++) {
+    const c = parts[i]!;
+    if (c.kind !== "FORM" || c.name !== "A" || c.statements.length !== 2 || c.blocks.length !== 0) {
+      throw new Error(`container ${i}: ${c.kind} ${c.name} ${c.statements.length} ${c.blocks.length}`);
+    }
+    if (c.statements[0] !== st[2 * i] || c.statements[1] !== st[2 * i + 1]) throw new Error(`container ${i}: statements`);
+  }
+  expect(parts[N - 1]!.statements.map((s) => [s.raw, s.line_start, s.line_end])).toEqual([
+    ["FORM a.", N, N],
+    ["ENDFORM.", N, N],
+  ]);
+}, 30_000);
