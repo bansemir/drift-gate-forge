@@ -1,0 +1,21 @@
+REPORT zr_s13.
+FORM ren.
+  lv_1 = 1.
+  lv_2 = 2.
+  lv_3 = 3.
+  k8 = 1.
+  WRITE lv.
+ENDFORM.
+FORM u1.
+ENDFORM.
+FORM u2.
+  k6 = 0.
+ENDFORM.
+FORM v1.
+  k7 = 0.
+ENDFORM.
+FORM v2.
+ENDFORM.
+FORM w.
+  k8 = 0.
+ENDFORM.

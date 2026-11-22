@@ -1,0 +1,6 @@
+REPORT zr_s4.
+FORM a.
+  lv_m = 1 ##FOO.
+  lv_n = 2. "#EC CI_SUBRC
+  lv_o = 3.
+ENDFORM.

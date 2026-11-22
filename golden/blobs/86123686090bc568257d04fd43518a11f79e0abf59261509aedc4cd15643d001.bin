@@ -1,0 +1,27 @@
+REPORT zr_t4.
+FORM a.
+  SELECT * FROM vbak INTO ls WHERE vbeln = lv.
+  COMMIT WORK.
+  ENDSELECT.
+ENDFORM.
+FORM b.
+  SELECT * FROM vbak INTO ls WHERE vbeln = lv.
+  COMMIT WORK.
+  ENDSELECT.
+ENDFORM.
+FORM fresh.
+  SELECT * FROM vbak INTO ls WHERE vbeln = lv.
+  COMMIT WORK.
+  COMMIT WORK.
+  ENDSELECT.
+ENDFORM.
+FORM renamed.
+  lv_1 = 1.
+  lv_2 = 2.
+  lv_3 = 3.
+  SELECT * FROM vbak INTO ls WHERE vbeln = lv.
+  COMMIT WORK.
+  COMMIT WORK.
+  ENDSELECT.
+  WRITE lv.
+ENDFORM.

@@ -1,0 +1,68 @@
+REPORT zr_qt.
+FORM a.
+  SELECT * FROM vbak INTO ls WHERE vbeln = lv.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq q
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq q
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq😀qqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqq😀qqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq😀qqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqq😀qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqq　qqqqqqqqq qqqqqqqqqqqqqqqqqqqq	qqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq   qqqqqqqqqqqqqqqqqqq   qqqqqqqqqqqqqqqqqqq   qqqqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " q﻿qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqq😀qq qqqqqqqqqqqqqqqq qqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+    qqqqqqqqqqqqqqqqqqq
+    AND WAIT.
+  COMMIT WORK
+    " qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+  qqqqqqqqqqqqqqqqqqq
+  qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+    AND WAIT.
+  ENDSELECT.
+ENDFORM.

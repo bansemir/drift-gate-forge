@@ -1,0 +1,10 @@
+REPORT zr_s7.
+FORM a.
+  lv = 0.
+  lv = 1 + 2. "#EC CI_NOORDER
+  lv = 1 ##NEEDED. "#EC CI_SUBRC
+  lv = 1 + 3. "#EC CI_NOORDER
+  lv = 1. "#EC CI_NOORDER
+  lv = '😀'. "#EC CI_NOORDER
+  lv = '￠'. "#EC CI_NOORDER
+ENDFORM.

@@ -1,0 +1,23 @@
+REPORT zr_s13.
+FORM renamed.
+  lv_1 = 1.
+  lv_2 = 2.
+  lv_3 = 3.
+  k8 = 1. "#EC CI_NOORDER
+  WRITE lv.
+ENDFORM.
+FORM u1.
+  k6 = 1. "#EC CI_NOWHERE
+ENDFORM.
+FORM u2.
+  k6 = 1. "#EC CI_NOWHERE
+ENDFORM.
+FORM v1.
+  k7 = 1. "#EC CI_NOWHERE
+ENDFORM.
+FORM v2.
+  k7 = 1. "#EC CI_NOWHERE
+ENDFORM.
+FORM w.
+  k8 = 1. "#EC CI_NOORDER
+ENDFORM.

@@ -1,0 +1,28 @@
+REPORT zr_ql.
+FORM a.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq '.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq '.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqq😀qqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqq😀qqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqq😀qq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqq😀😀qqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq😀qqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqq😀qqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqq　qqqqqqqqq qqqqqqqqqqqqqqqqqqqq	qqqqqqqqqqqqqqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqq   qqqqqqqqqqqqqqqqqqq   qqqqqqqqqqqqqqqqqqq   qqqqqqqqqqqqqqqqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'q﻿qqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqq😀qq qqqqqqqqqqqqqqqq qqqqqqqqqqqqqqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqq
+    qqqqqqqqqqqqqqqqqqq
+    qqqqqqq'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqq
+  qqqqqqqqqqqqqqqqqqq
+  qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+  qqqqqqq'.
+ENDFORM.

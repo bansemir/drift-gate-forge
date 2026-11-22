@@ -1,0 +1,11 @@
+REPORT zr_s3.
+FORM a.
+  lv_a = 1. "#EC CI_NOORDER
+  lv_b = 2. "#EC CI_NOORDER
+  lv_c = 3.
+  lv_d = 4 ##NEEDED.
+  lv_e = 5.
+ENDFORM.
+FORM b.
+  lv_f = 6. "#EC CI_NOORDER
+ENDFORM.

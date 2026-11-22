@@ -1,0 +1,6 @@
+REPORT zr_s5.
+FORM b.
+  lv = 0.
+  lv_q = 7.
+  lv_p = 4.
+ENDFORM.

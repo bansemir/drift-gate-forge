@@ -1,0 +1,15 @@
+REPORT zr_t2.
+FORM a.
+  COMMIT WORK.
+ENDFORM.
+FORM b.
+  SELECT * FROM vbak INTO ls WHERE vbeln = lv.
+  COMMIT WORK.
+  ENDSELECT.
+ENDFORM.
+FORM c.
+  lv = 1.
+ENDFORM.
+FORM d.
+  lv = 1.
+ENDFORM.

@@ -1,0 +1,14 @@
+REPORT zr_s1.
+FORM a.
+  lv = 1.
+  lv_a = 2. "#EC CI_NOORDER
+  lv_b = 3. "#EC ci_stdseq
+  lv_c = 4. "#EC *
+  lv_d = 5 ##NEEDED.
+  lv_e = 6 ##no_text.
+  lv_f = 7. "#EC CI_NOWHERE
+  lv_g = 8. "#EC CONSTRUCTOR
+  lv_h = 9 ##__PROTO__.
+  lv_i = 10 ##FOO. "#EC CI_SUBRC NEEDED
+  DATA: x1 TYPE i ##NEEDED, x2 TYPE i.
+ENDFORM.

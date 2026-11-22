@@ -1,0 +1,22 @@
+REPORT zr_mov.
+FORM gone.
+  CLEAR ls.
+  CLEAR lt.
+  AUTHORITY-CHECK OBJECT 'Z_OBJ' ID 'ACTVT' FIELD '04'.
+  CALL FUNCTION 'ENQUEUE_GONE' EXPORTING mode_vbak = 'E' vbeln = lv.
+  ROLLBACK WORK.
+  lv_x = lv_y + 1.
+  READ TABLE lt INTO ls INDEX 1.
+  APPEND ls TO lt_log.
+  IF sy-subrc <> 0.
+  RETURN.
+  ENDIF.
+ENDFORM.
+FORM a.
+  AUTHORITY-CHECK OBJECT 'Z_OBJ' ID 'ACTVT' FIELD '02'.
+  CALL FUNCTION 'ENQUEUE_EZ' EXPORTING mode_vbak = 'E' vbeln = lv.
+  lv = 1.
+ENDFORM.
+FORM b.
+  AUTHORITY-CHECK OBJECT 'Z_OBJ' ID 'ACTVT' FIELD '03'.
+ENDFORM.

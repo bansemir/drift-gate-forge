@@ -4,7 +4,8 @@ Run by `run.sh` with the reference's interpreter after the reference's own tests
 under the recorder plugin. It installs the same wrappers (`golden_recorder.install`), so its
 records land in the same files, de-duplicated against the test-run records, and are tagged
 `extra:text:<n>`, `extra:archive:<name>`, `extra:wave:<name>`, `extra:stage:<name>[:...]`,
-`extra:xml:<name>`, `extra:fugr:<name>`, `extra:align:<name>` and `extra:db:<name>`. At the end
+`extra:xml:<name>`, `extra:fugr:<name>`, `extra:align:<name>`, `extra:db:<name>` and
+`extra:rules:<name>`. At the end
 it completes `MANIFEST.json`.
 
 The archive hazards come in two lists. `hazard_archives` (recorded early) is built with
@@ -44,6 +45,18 @@ the run builds the wave context and aligns every object that is not unchanged ex
 no pair of archives can produce (a UNIQUE pair across two different db_keys, or across a
 non-database and a database statement), as the reference's own tests forge one. `DB_OUTCOMES`
 names the findings the reference must produce for each, and the run fails if it produces others.
+
+`rule_cases` (recorded after `db_cases`, so that adding it only appended records) are small old/new
+archive pairs aimed at the branches and the detail texts of `auth_lock_rules.py`, `txn_rules.py` and
+`suppression_rules.py`, written by `_raw_zip` with stored members: the two counts and the three
+texts of the AUTHORITY-CHECK and lock rules, the look-alike lock calls, a COMMIT WORK counted per
+SELECT loop, the three container kinds, the cases of the suppression docstring and the quotation of a
+statement around its limit of 120 code points (`_cut_statements`: a character outside the BMP, assorted
+blanks, a statement over several lines). For each case the run builds the wave context and aligns
+every object that is not unchanged exactly as `run_audit` does, and records only the four detector
+calls (`detector__auth_count`, `detector__lock_count`, `detector__txn_commit_in_select`,
+`detector__sup_new`). `RULE_OUTCOMES` names the findings the reference must produce for each case (rule,
+severity, line, branch, and the length of a cut quotation), and the run fails if it produces others.
 """
 from __future__ import annotations
 
@@ -1378,6 +1391,672 @@ def record_db(rec: golden_recorder.Recorder) -> None:
             raise SystemExit(f"extra_cases: db case {name} gave {outcome}, expected {DB_OUTCOMES[name]}")
 
 
+def _auth(value: str = "02", obj: str = "Z_OBJ") -> str:
+    return f"AUTHORITY-CHECK OBJECT '{obj}' ID 'ACTVT' FIELD '{value}'."
+
+
+def _lock(name: str = "ENQUEUE_EZ") -> str:
+    return f"CALL FUNCTION '{name}' EXPORTING mode_vbak = 'E' vbeln = lv."
+
+
+def _select_loop(*inner: str, head: str = "SELECT * FROM vbak INTO ls WHERE vbeln = lv.") -> list[str]:
+    return [head, *inner, "ENDSELECT."]
+
+
+def _collapsed(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _sized(head: str, tail: str, total: int, spaces: tuple[int, ...] = (), *, emoji: tuple[int, ...] = (),
+           sep: str = " ", seps: tuple[str, ...] = ()) -> str:
+    """A statement `head` + payload + `tail` whose collapsed text (`" ".join(raw.split())`) is exactly
+    `total` code points long. In the collapsed text the payload holds a space at each index of
+    `spaces` and a character outside the BMP at each index of `emoji`; every other payload character
+    is a letter. A position outside the payload is ignored. Each space is written as `sep` (or, in turn, one of `seps`) in the raw text."""
+    skeleton = _collapsed(head + "x" + tail)
+    start = skeleton.index("x")
+    size = total - len(skeleton) + 1
+    chars = ["q"] * size
+    for index in spaces:
+        if 0 <= index - start < size:          # a position inside the frame's own tail is left out
+            chars[index - start] = " "
+    for index in emoji:
+        if 0 <= index - start < size:
+            chars[index - start] = _ASTRAL
+    out, used = [], 0
+    for ch in chars:
+        if ch == " ":
+            out.append(seps[used % len(seps)] if seps else sep)
+            used += 1
+        else:
+            out.append(ch)
+    raw = head + "".join(out) + tail
+    got = _collapsed(raw)
+    if len(got) != total or got[: len(skeleton) - 1 - len(tail)] != skeleton[: len(skeleton) - 1 - len(tail)]:
+        raise SystemExit(f"extra_cases: _sized built {len(got)} code points, expected {total}")
+    return raw
+
+
+def _cut_statements(head: str, tail: str) -> list[str]:
+    """Statements around the quotation limit of 120 code points and the cut at a word boundary
+    (the cut counts only past the middle, index 60), for one rule's statement frame."""
+    nbsp, ideographic, em, nel, bom = chr(0xA0), chr(0x3000), chr(0x2003), chr(0x85), chr(0xFEFF)
+
+    def s(total: int, spaces: tuple[int, ...] = (), **kw: Any) -> str:
+        return _sized(head, tail, total, spaces, **kw)
+
+    tail_len = len(_collapsed("x" + tail)) - 1       # collapsed length of the frame's tail
+    # the last payload index of a statement of 120 code points, and of one of 120 + tail_len; a blank
+    # there would run into a tail that starts with one
+    last = 119 - tail_len - tail[:1].isspace()
+    edge = 119 - tail[:1].isspace()
+
+    return [
+        s(119, (90,)),                       # shorter than the limit: no cut
+        s(120, (70, last)),                  # exactly the limit: no cut
+        s(120 + tail_len, (70, edge)),       # over the limit, a blank at the end of the kept part
+        s(121 + tail_len, (70,)),            # over the limit, the only blank is past the middle
+        s(121, (70,)),                       # exactly one over the limit
+        s(120, (70,), emoji=(50,)),          # at the limit with a character outside the BMP: 121 UTF-16 units
+        s(130, (60,), emoji=(10, 40)),       # head kept: 120 code points, not 120 units
+        s(130, (60,)),                       # the blank at 60 is not past the middle: head kept
+        s(130, (61,)),                       # the blank at 61 is: cut there
+        s(130),                              # no blank but the frame's own: head kept
+        s(125, (100,), emoji=(119,)),        # a character outside the BMP is the last one kept
+        s(125, (100,), emoji=(120,)),        # ... the first one dropped
+        s(125, (110,), emoji=(118, 119)),    # two of them at the end
+        s(125, (100,), emoji=(80,)),         # one before the cut: the cut index counts code points
+        s(125, (62, 100, 119), emoji=(30, 119)),
+        s(130, (70, 80, 90, 100, 112), seps=(nbsp, ideographic, em, nel, "\t")),   # other blanks
+        s(130, (70, 90, 110), sep="   "),    # runs collapse
+        s(130, (70, 95, 112), emoji=(92,)).replace("q", "q" + bom, 1),             # U+FEFF is no blank
+        s(100, (70, 90), sep="\n    "),      # a statement over several lines
+        s(135, (70, 90, 125), sep="\r\n  "),
+    ]
+
+
+def rule_cases() -> list[tuple[str, bytes, bytes]]:
+    """(name, old archive, new archive) for the branches and texts of `auth_lock_rules.py`,
+    `txn_rules.py` and `suppression_rules.py`, see `RULE_OUTCOMES`."""
+    from tests.fixture_builder import clas_files, prog_files
+
+    st = _stored
+    rep = _report
+    nbsp = chr(0xA0)
+    cases: list[tuple[str, bytes, bytes]] = []
+
+    def add(name: str, old: bytes, new: bytes) -> None:
+        cases.append((name, old, new))
+
+    # --- AUTHORITY-CHECK and lock calls: the three texts and the two counts -------------
+    # text vanished, count went up (1 -> 2): "has not decreased"; the lock has the same shape
+    add("count_modified_more",
+        st(rep("zr_mod", ("a", [_auth("02"), _lock("ENQUEUE_EZ")]))),
+        st(rep("zr_mod", ("a", [_auth("03"), _auth("01"), _lock("ENQUEUE_EZ2"), _lock("DEQUEUE_EZ")]))))
+    # one of 3 + 1 checks stays: a vanished text counted per surplus occurrence (3 findings, one
+    # text), the count falls 4 -> 1
+    add("count_multiset",
+        st(rep("zr_mul", ("a", [_auth("02"), _auth("02"), _auth("03"), _lock("ENQUEUE_EZ")]),
+               ("b", [_auth("02"), _lock("ENQUEUE_EZ")]))),
+        st(rep("zr_mul", ("a", [_auth("03")]), ("b", ["lv = 1."]))))
+    # texts that differ only beyond the BMP / above U+FFE0: code-point order, not UTF-16 order
+    add("count_sort_order",
+        st(rep("zr_ord", ("a", [_auth(chr(0x1F600)), _auth(chr(0xFFE0)), _auth("A")]))),
+        st(rep("zr_ord", ("a", ["lv = 1."]))))
+    # the statements that are lock calls and the look-alikes that are not
+    add("lock_matching",
+        st(rep("zr_lck", ("a", [
+            _lock("ENQUEUE_EZ"), _lock("enqueue_low"), _lock("Dequeue_Stra" + chr(0xDF) + "e"), _lock("ENQUEUE_"),
+            "CALL FUNCTION `ENQUEUE_BQ` EXPORTING x = 1.", "CALL FUNCTION lv_fm EXPORTING x = 1.",
+            "CALL TRANSACTION 'ENQUEUE_TX'.", "WRITE FUNCTION 'ENQUEUE_X'.", "DATA FUNCTION 'DEQUEUE_X'.",
+            _lock("ENQUEUEX"), _lock("X_ENQUEUE_Y"), "CALL FUNCTION '' EXPORTING x = 1.",
+            "CALL FUNCTION 'DEQUEUE_ALL'.", "CALL FUNCTION.", "CALL METHOD zcl=>enqueue_ez.",
+            "EXEC SQL.\n  CALL FUNCTION 'ENQUEUE_NATIVE'\nENDEXEC."]))),
+        st(rep("zr_lck", ("a", ["lv = 1."]))))
+    # the count is object-wide: a statement moved to another container (also an added one) leaves it
+    # unchanged, a removed container and its lock leave a decrease; objects of the wave
+    add("count_container_moves",
+        st(rep("zr_mov", ("gone", ["CLEAR ls.", "CLEAR lt.", _auth("04"), _lock("ENQUEUE_GONE"), "ROLLBACK WORK.",
+                                   "lv_x = lv_y + 1.", "READ TABLE lt INTO ls INDEX 1.", "APPEND ls TO lt_log.",
+                                   "IF sy-subrc <> 0.", "RETURN.", "ENDIF."]),
+               ("a", [_auth("02"), _lock("ENQUEUE_EZ"), "lv = 1."]), ("b", [_auth("03")]))),
+        st(rep("zr_mov", ("new", [_lock("ENQUEUE_EZ"), "WRITE lv."]), ("a", ["lv = 1."]),
+               ("b", [_auth("03"), _auth("02")]))))
+    # moved to another object of the wave: REVIEW, found in the new wave; a text that is only
+    # in a third object's OLD side stays a removal
+    add("count_moved_object",
+        st(rep("zr_a", ("a", [_auth("02"), _lock("ENQUEUE_EZ"), _auth("05")])),
+           rep("zr_b", ("b", ["lv = 1."])),
+           rep("zr_c", ("c", [_auth("05"), _lock("ENQUEUE_OLDONLY")]))),
+        st(rep("zr_a", ("a", ["lv = 1."])),
+           rep("zr_b", ("b", [_auth("02"), _lock("ENQUEUE_EZ")])),
+           rep("zr_c", ("c", ["lv = 1."]))))
+    # both families are needed: a new and a deleted object give nothing
+    # the totals count every occurrence: three of one text on the new side (1 before, 3 after), and a
+    # fall from 5 to 2 with the new side holding one text twice
+    add("count_duplicates_new",
+        st(rep("zr_dupa", ("a", [_auth("02"), _lock("ENQUEUE_EZ")])),
+           rep("zr_dupb", ("a", [_auth("02")] * 5 + [_lock("ENQUEUE_EZ")] * 5))),
+        st(rep("zr_dupa", ("a", [_auth("03")] * 3 + [_lock("ENQUEUE_EZ2")] * 3)),
+           rep("zr_dupb", ("a", [_auth("03"), _auth("03"), _lock("ENQUEUE_EZ2"), _lock("ENQUEUE_EZ2")]))))
+    add("count_object_sides",
+        st(rep("zr_keep", ("a", [_auth("02")])), rep("zr_del", ("a", [_auth("02"), _lock("ENQUEUE_EZ")]))),
+        st(rep("zr_keep", ("a", ["lv = 1."])), rep("zr_fresh", ("a", ["lv = 1."]))))
+
+    # --- quotation: the same frame as every rule's detail text ---------------------------
+    auth_head, auth_tail = "AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD '", "'."
+    lock_head, lock_tail = "CALL FUNCTION 'ENQUEUE_EZ' EXPORTING v = '", "'."
+    add("quote_auth",
+        st(rep("zr_qa", ("a", _cut_statements(auth_head, auth_tail)))),
+        st(rep("zr_qa", ("a", ["lv = 1."]))))
+    add("quote_lock",
+        st(rep("zr_ql", ("a", _cut_statements(lock_head, lock_tail)))),
+        st(rep("zr_ql", ("a", ["lv = 1."]))))
+
+    # --- COMMIT WORK in SELECT loops -------------------------------------------------------
+    commit, wait = "COMMIT WORK.", "COMMIT WORK AND WAIT."
+    # a second loop holding the same text counts (new count 2, old count 1: the newest is reported);
+    # three in one loop against one (the two newest)
+    add("txn_multiset",
+        st(rep("zr_t1", ("a", [*_select_loop(commit)]), ("b", [*_select_loop(commit), "lv = 1."]))),
+        st(rep("zr_t1", ("a", [*_select_loop(commit), *_select_loop(commit)]),
+               ("b", [*_select_loop(commit, commit, "lv = 2.", commit), "lv = 1."]))))
+    # nested and overlapping loops count a statement once; the plain text and AND WAIT are two texts
+    add("txn_nested_and_kinds",
+        st(rep("zr_t2", ("a", [commit]), ("b", [*_select_loop(commit)]), ("c", ["lv = 1."]), ("d", ["lv = 1."]))),
+        st(rep("zr_t2", ("a", [*_select_loop(*_select_loop(commit), head="SELECT * FROM vbap INTO ls2 WHERE vbeln = lv.")]),
+               ("b", [*_select_loop(wait)]),
+               ("c", ["LOOP AT lt INTO ls.", *_select_loop(commit), "ENDLOOP.", "commit work."]),
+               ("d", ["IF lv = 1.", *_select_loop("COMMIT   WORK AND WAIT. \"#EC CI_NOORDER"), "ENDIF."]))))
+    # what is not a SELECT loop: SINGLE, INTO TABLE, an aggregate, a loop never closed, a LOOP
+    # AT, a COMMIT after the loop; PACKAGE SIZE is one
+    add("txn_loop_shapes",
+        st(rep("zr_t3", ("a", ["lv = 1."]))),
+        st(rep("zr_t3", ("a", [
+            "SELECT SINGLE * FROM vbak INTO ls WHERE vbeln = lv.", commit,
+            "SELECT * FROM vbak INTO TABLE lt WHERE vbeln = lv.", commit,
+            "SELECT COUNT( * ) FROM vbak INTO lv_n.", commit,
+            "SELECT * FROM vbak INTO ls WHERE vbeln = lv.", commit,
+            "LOOP AT lt INTO ls.", commit, "ENDLOOP.",
+            *_select_loop("lv = 1."), commit,
+            *_select_loop(wait, head="SELECT * FROM vbak INTO TABLE lt PACKAGE SIZE 100 WHERE vbeln = lv.")]))))
+    # the loop is already there on the old side without a COMMIT, or the COMMIT sat outside; a
+    # container removed with its loop; a new container; a renamed one
+    # several texts in one loop are reported in code-point order of the statement text, not in the order
+    # of the source or UTF-16 order; U+FFE0 and a character outside the BMP differ there
+    add("txn_text_order",
+        st(rep("zr_t8", ("a", ["lv = 1."]))),
+        st(rep("zr_t8", ("a", [*_select_loop(wait, commit, f"COMMIT CONNECTION '{_ASTRAL}'.",
+                                              f"COMMIT CONNECTION '{_BMP_HIGH}'.")]))))
+    add("txn_container_kinds",
+        st(rep("zr_t4", ("a", [*_select_loop("lv = 1.")]), ("b", [commit, *_select_loop("lv = 2.")]),
+               ("gone", [*_select_loop(commit)]),
+               ("ren", ["lv_1 = 1.", "lv_2 = 2.", "lv_3 = 3.", *_select_loop(commit), "WRITE lv."]))),
+        st(rep("zr_t4", ("a", [*_select_loop(commit)]), ("b", [*_select_loop(commit)]),
+               ("fresh", [*_select_loop(commit, commit)]),
+               ("renamed", ["lv_1 = 1.", "lv_2 = 2.", "lv_3 = 3.", *_select_loop(commit, commit), "WRITE lv."]))))
+    # a new and a deleted object
+    add("txn_object_sides",
+        st(rep("zr_t5", ("a", ["lv = 1."])), rep("zr_t6", ("a", [*_select_loop(commit)]))),
+        st(rep("zr_t5", ("a", [*_select_loop(commit)])), rep("zr_t7", ("a", [*_select_loop(commit)]))))
+    # quotation inside the COMMIT statement (a comment line carries the length)
+    txn_head, txn_tail = 'COMMIT WORK\n    " ', "\n    AND WAIT."
+    add("quote_txn",
+        st(rep("zr_qt", ("a", ["lv = 1."]))),
+        st(rep("zr_qt", ("a", [*_select_loop(*_cut_statements(txn_head, txn_tail))]))))
+
+    # --- new suppressions ----------------------------------------------------------------
+    def sup(stmt: str, pragma: str = "", pseudo: str = "") -> str:
+        """`stmt` (without its period) with pragmas before the period and a pseudo comment after it."""
+        pragmas = "".join(" ##" + name for name in pragma.split())
+        return stmt + pragmas + "." + (' "#EC ' + pseudo if pseudo else "")
+
+    pn = "CI_NOORDER"
+    # no counterpart: cataloged id FAIL, unknown id REVIEW; the case of an id, the catalog's "*" and
+    # names that are keys of a plain object; several ids on one statement; a chain
+    add("sup_new_statement",
+        st(rep("zr_s1", ("a", ["lv = 1."]))),
+        st(rep("zr_s1", ("a", [
+            "lv = 1.", sup("lv_a = 2", pseudo=pn), sup("lv_b = 3", pseudo="ci_stdseq"), sup("lv_c = 4", pseudo="*"),
+            sup("lv_d = 5", pragma="NEEDED"), sup("lv_e = 6", pragma="no_text"), sup("lv_f = 7", pseudo="CI_NOWHERE"),
+            sup("lv_g = 8", pseudo="CONSTRUCTOR"), sup("lv_h = 9", pragma="__PROTO__"),
+            sup("lv_i = 10", pragma="FOO", pseudo="CI_SUBRC NEEDED"),
+            "DATA: x1 TYPE i ##NEEDED, x2 TYPE i."]))))
+    # the same statement gets a suppression: FAIL for a cataloged id, REVIEW for an unknown one; in a
+    # renamed container the cataloged one is capped
+    body = ["lv_1 = 1.", "lv_2 = 2.", "lv_3 = 3.", "WRITE lv."]
+    add("sup_same_text",
+        st(rep("zr_s2", ("a", ["lv_a = 1.", "lv_b = 2.", "lv_c = 3.", "lv_d = 4."]), ("ren", body))),
+        st(rep("zr_s2", ("a", [sup("lv_a = 1", pseudo=pn), sup("lv_b = 2", pragma="FOO"),
+                               sup("lv_c = 3", pseudo="NEEDED"), "lv_d = 4."]),
+               ("renamed", [sup("lv_1 = 1", pseudo=pn), sup("lv_2 = 2", pragma="FOO"), "lv_3 = 3.", "WRITE lv."]))))
+    # a rewritten statement: REVIEW whatever the id; the old statement carried the id: nothing; the
+    # pair existed (same text, same id): nothing; the id of a neighbour
+    add("sup_rewritten_and_silent",
+        st(rep("zr_s3", ("a", [sup("lv_a = 1", pseudo=pn), sup("lv_b = 2", pseudo=pn), "lv_c = 3.",
+                               sup("lv_d = 4", pragma="NEEDED"), "lv_e = 5."]),
+               ("b", [sup("lv_f = 6", pseudo=pn)]))),
+        st(rep("zr_s3", ("a", [sup("lv_a = 10", pseudo=pn), sup("lv_b = 2", pseudo=pn), sup("lv_c = 30", pragma="FOO"),
+                               sup("lv_d = 40", pragma="FOO NEEDED"), sup("lv_e = 50", pseudo="CI_SUBRC")]),
+               ("b", ["lv = 0.", sup("lv_f = 6", pseudo=pn)]))))
+    # moved in from another object of the old wave: REVIEW, also when the id is unknown, also when the
+    # aligner paired the statement with an unrelated old one; the same text in the object's own old
+    # side is no move
+    add("sup_moved_object",
+        st(rep("zr_s4", ("a", [sup("lv_m = 1", pragma="FOO"), sup("lv_n = 2", pseudo="CI_SUBRC"), "lv_o = 3."])),
+           rep("zr_s5", ("b", ["lv = 0.", "lv_q = 7.", "lv_p = 4."]))),
+        st(rep("zr_s4", ("a", ["lv = 0."])),
+           rep("zr_s5", ("b", ["lv = 0.", sup("lv_m = 1", pragma="FOO"), sup("lv_n = 2", pseudo="CI_SUBRC"),
+                               sup("lv_o = 3", pseudo="NEEDED"), sup("lv_p = 4", pseudo="CI_SUBRC")]))))
+    # the same suppressed statement in another container of the object: nothing (the pair existed);
+    # the same text with another id: new (FAIL)
+    add("sup_container_move",
+        st(rep("zr_s12", ("a", [sup("lv_m = 1", pseudo=pn), sup("lv_n = 2", pragma="NEEDED"),
+                                sup("lv_o = 3", pseudo="CI_SUBRC"), sup("lv_r = 4", pragma="NEEDED", pseudo=pn)]),
+               ("b", ["lv = 0."]))),
+        st(rep("zr_s12", ("a", ["lv = 1."]),
+               ("b", ["lv = 0.", sup("lv_m = 1", pseudo=pn), sup("lv_n = 2", pragma="NEEDED"),
+                      sup("lv_o = 3", pseudo=pn), sup("lv_r = 4", pragma="NEEDED", pseudo=pn)]))))
+    # the same pair on several new statements: one finding, the least severe outcome wins (silence,
+    # then REVIEW, then FAIL), whichever comes first
+    add("sup_duplicate_outcomes",
+        st(rep("zr_s6", ("a", []), ("b", ["k1 = 0."]), ("c", ["k2 = 0."]), ("d", []),
+               ("e", [sup("k3 = 0", pseudo=pn)]), ("f", []), ("g", []), ("h", [sup("k4 = 0", pseudo=pn)]),
+               ("i", []), ("j", []))),
+        st(rep("zr_s6", ("a", [sup("k1 = 1", pseudo=pn)]), ("b", [sup("k1 = 1", pseudo=pn)]),
+               ("c", [sup("k2 = 1", pseudo=pn)]), ("d", [sup("k2 = 1", pseudo=pn)]),
+               ("e", [sup("k3 = 1", pseudo=pn)]), ("f", [sup("k3 = 1", pseudo=pn)]),
+               ("g", [sup("k4 = 1", pseudo=pn)]), ("h", [sup("k4 = 1", pseudo=pn)]),
+               ("i", [sup("k5 = 1", pseudo=pn)]), ("j", [sup("k5 = 1", pseudo=pn)]))))
+    # the same pair twice with an outcome that is REVIEW each time: the first one stays (an unknown id,
+    # authored first and rewritten second, and the other way round); a capped one in a renamed
+    # container before a rewritten one
+    ren_body = ["lv_1 = 1.", "lv_2 = 2.", "lv_3 = 3.", "WRITE lv."]
+    add("sup_duplicate_reviews",
+        st(rep("zr_s13", ("ren", [*ren_body[:3], "k8 = 1.", "WRITE lv."]), ("u1", []), ("u2", ["k6 = 0."]), ("v1", ["k7 = 0."]), ("v2", []),
+               ("w", ["k8 = 0."]))),
+        st(rep("zr_s13", ("renamed", [*ren_body[:3], sup("k8 = 1", pseudo=pn), "WRITE lv."]),
+               ("u1", [sup("k6 = 1", pseudo="CI_NOWHERE")]), ("u2", [sup("k6 = 1", pseudo="CI_NOWHERE")]),
+               ("v1", [sup("k7 = 1", pseudo="CI_NOWHERE")]), ("v2", [sup("k7 = 1", pseudo="CI_NOWHERE")]),
+               ("w", [sup("k8 = 1", pseudo=pn)]))))
+    # the findings are ordered by (statement text, id) as tuples: a text that is the start of another
+    # sorts first although the next character of the other is a blank; ids of one text that arrive
+    # in another order
+    add("sup_order",
+        st(rep("zr_s7", ("a", ["lv = 0."]))),
+        st(rep("zr_s7", ("a", ["lv = 0.", sup("lv = 1 + 2", pseudo=pn), sup("lv = 1", pragma="NEEDED", pseudo="CI_SUBRC"),
+                               sup("lv = 1 + 3", pseudo=pn), sup("lv = 1", pseudo=pn),
+                               sup(f"lv = '{_ASTRAL}'", pseudo=pn), sup(f"lv = '{_BMP_HIGH}'", pseudo=pn)]))))
+    # statements of a chain share its pragmas; a chain reordered keeps its pairs (nothing); a
+    # new object and a deleted one
+    add("sup_chain_and_objects",
+        st(rep("zr_s8", ("a", ["DATA: a1 TYPE i ##NEEDED, b1 TYPE i.", "DATA: c1 TYPE i, d1 TYPE i."])),
+           rep("zr_s9", ("a", [sup("lv = 1", pseudo=pn)]))),
+        st(rep("zr_s8", ("a", ["DATA: b1 TYPE i, a1 TYPE i ##NEEDED.", "DATA: c1 TYPE i ##NO_TEXT, d1 TYPE i."])),
+           rep("zr_s10", ("a", [sup("lv = 1", pseudo=pn)]))))
+    # native SQL is skipped, a locals_imp file names itself in the evidence
+    loc = ("CLASS lcl_h IMPLEMENTATION.\n  METHOD m.\n    lv = 1.\n    lv_x = 2. \"#EC CI_SUBRC\n"
+           "  ENDMETHOD.\nENDCLASS.\n")
+    main_old = "CLASS zcl_r_loc IMPLEMENTATION.\n  METHOD m.\n    lv = 1.\n  ENDMETHOD.\nENDCLASS."
+    add("sup_files",
+        st(clas_files("zcl_r_loc", main_old, locals_imp="CLASS lcl_h IMPLEMENTATION.\n  METHOD m.\n    lv = 1.\n"
+                      "    lv_x = 2.\n  ENDMETHOD.\nENDCLASS.\n"),
+           prog_files("zr_s11", "REPORT zr_s11.\nEXEC SQL.\n  UPDATE t SET x = 1 \"#EC CI_SUBRC\nENDEXEC.")),
+        st(clas_files("zcl_r_loc", main_old.replace("lv = 1.", sup("lv = 1", pragma="NEEDED")), locals_imp=loc),
+           prog_files("zr_s11", "REPORT zr_s11.\nEXEC SQL.\n  UPDATE t SET x = 1 \"#EC CI_SUBRC CI_NOWHERE\nENDEXEC.")))
+    # quotation inside the suppression texts
+    add("quote_sup",
+        st(rep("zr_qs", ("a", ["lv = 1."]))),
+        st(rep("zr_qs", ("a", _cut_statements("lv_t = '", "'. \"#EC CI_NOORDER")),
+                         ("b", _cut_statements("DATA lv_t TYPE string ##NEEDED VALUE '", "'.")))))
+    _ = nbsp
+    return cases
+
+
+def _rule_label(finding: Any) -> str:
+    """One finding as its rule, severity, line and branch (the branch from the detail text)."""
+    detail = finding.detail_en
+    rule = finding.rule_id
+    if rule == "DR-TXN-001A":
+        branch = "renamed" if "(renamed)" in detail else "added" if "new in this wave" in detail else "matched"
+    elif rule == "DR-SUP-001":
+        if detail.startswith("Suppression"):
+            branch = "rewritten" if "possibly pre-existing" in detail else "moved"
+        else:
+            branch = "no-counterpart" if "no counterpart" in detail else "same-text"
+            branch += (" uncataloged" if "not in the suppression catalog" in detail else
+                       " similarity" if "paired by similarity only" in detail else " cataloged")
+        branch += " " + finding.tags[0]
+    else:
+        branch = ("modified-equal" if "is unchanged" in detail else "modified-more" if "has not decreased" in detail
+                  else "moved" if "found verbatim elsewhere" in detail else "removed")
+        counts = re.findall(r"\b(\d+) (?:before|to)\b|\bfrom (\d+) to (\d+)|\b(\d+) after", detail)
+        branch += " " + "/".join(g for group in counts for g in group if g)
+    quoted = re.search(chr(0x201C) + "(.*?)" + chr(0x201D), detail)
+    size = f" q{len(quoted.group(1))}" if quoted and chr(0x2026) in detail else ""
+    return f"{rule} {finding.severity.value} L{finding.evidence.line_start} {branch}{size}"
+
+
+RULE_OUTCOMES: dict[str, list[str]] = {
+    'count_modified_more': [
+        'PROG ZR_MOD changed: '
+        'DR-AUTH-001 review L3 modified-more 1/2; '
+        'DR-LCK-001 review L4 modified-more 1/2',
+    ],
+    'count_multiset': [
+        'PROG ZR_MUL changed: '
+        'DR-AUTH-001 fail L3 removed 4/1; '
+        'DR-AUTH-001 fail L3 removed 4/1; '
+        'DR-AUTH-001 fail L3 removed 4/1; '
+        'DR-LCK-001 review L6 removed 2/0; '
+        'DR-LCK-001 review L6 removed 2/0',
+    ],
+    'count_sort_order': [
+        'PROG ZR_ORD changed: '
+        'DR-AUTH-001 fail L5 removed 3/0; '
+        'DR-AUTH-001 fail L4 removed 3/0; '
+        'DR-AUTH-001 fail L3 removed 3/0',
+    ],
+    'lock_matching': [
+        'PROG ZR_LCK changed: '
+        'DR-LCK-001 review L15 removed 5/0; '
+        'DR-LCK-001 review L5 removed 5/0; '
+        'DR-LCK-001 review L6 removed 5/0; '
+        'DR-LCK-001 review L3 removed 5/0; '
+        'DR-LCK-001 review L4 removed 5/0',
+    ],
+    'count_container_moves': [
+        'PROG ZR_MOV changed: '
+        'DR-AUTH-001 fail L5 removed 3/2; '
+        'DR-LCK-001 review L6 removed 2/1',
+    ],
+    'count_moved_object': [
+        'PROG ZR_A changed: '
+        'DR-AUTH-001 review L3 moved 2/0; '
+        'DR-AUTH-001 fail L5 removed 2/0; '
+        'DR-LCK-001 review L4 moved 1/0',
+        'PROG ZR_B changed: ',
+        'PROG ZR_C changed: '
+        'DR-AUTH-001 fail L3 removed 1/0; '
+        'DR-LCK-001 review L4 removed 1/0',
+    ],
+    'count_duplicates_new': [
+        'PROG ZR_DUPA changed: '
+        'DR-AUTH-001 review L3 modified-more 1/3; '
+        'DR-LCK-001 review L4 modified-more 1/3',
+        'PROG ZR_DUPB changed: '
+        'DR-AUTH-001 fail L3 removed 5/2; '
+        'DR-AUTH-001 fail L3 removed 5/2; '
+        'DR-AUTH-001 fail L3 removed 5/2; '
+        'DR-AUTH-001 fail L3 removed 5/2; '
+        'DR-AUTH-001 fail L3 removed 5/2; '
+        'DR-LCK-001 review L8 removed 5/2; '
+        'DR-LCK-001 review L8 removed 5/2; '
+        'DR-LCK-001 review L8 removed 5/2; '
+        'DR-LCK-001 review L8 removed 5/2; '
+        'DR-LCK-001 review L8 removed 5/2',
+    ],
+    'count_object_sides': [
+        'PROG ZR_DEL deleted: ',
+        'PROG ZR_FRESH new: ',
+        'PROG ZR_KEEP changed: '
+        'DR-AUTH-001 fail L3 removed 1/0',
+    ],
+    'quote_auth': [
+        'PROG ZR_QA changed: '
+        'DR-AUTH-001 fail L9 removed 19/0 q121; '
+        'DR-AUTH-001 fail L9 removed 19/0 q121; '
+        'DR-AUTH-001 fail L11 removed 19/0 q62; '
+        'DR-AUTH-001 fail L17 removed 19/0 q101; '
+        'DR-AUTH-001 fail L19 removed 19/0 q111; '
+        'DR-AUTH-001 fail L21 removed 19/0 q117; '
+        'DR-AUTH-001 fail L4 removed 19/0; '
+        'DR-AUTH-001 fail L5 removed 19/0 q120; '
+        'DR-AUTH-001 fail L7 removed 19/0 q71; '
+        'DR-AUTH-001 fail L6 removed 19/0 q71; '
+        'DR-AUTH-001 fail L3 removed 19/0; '
+        'DR-AUTH-001 fail L14 removed 19/0 q101; '
+        'DR-AUTH-001 fail L13 removed 19/0 q101; '
+        'DR-AUTH-001 fail L15 removed 19/0 q111; '
+        'DR-AUTH-001 fail L12 removed 19/0 q121; '
+        'DR-AUTH-001 fail L16 removed 19/0 q101; '
+        'DR-AUTH-001 fail L18 removed 19/0 q113; '
+        'DR-AUTH-001 fail L8 removed 19/0; '
+        'DR-AUTH-001 fail L20 removed 19/0 q114',
+    ],
+    'quote_lock': [
+        'PROG ZR_QL changed: '
+        'DR-LCK-001 review L9 removed 19/0 q121; '
+        'DR-LCK-001 review L9 removed 19/0 q121; '
+        'DR-LCK-001 review L11 removed 19/0 q62; '
+        'DR-LCK-001 review L17 removed 19/0 q101; '
+        'DR-LCK-001 review L19 removed 19/0 q111; '
+        'DR-LCK-001 review L21 removed 19/0 q115; '
+        'DR-LCK-001 review L4 removed 19/0; '
+        'DR-LCK-001 review L5 removed 19/0 q120; '
+        'DR-LCK-001 review L7 removed 19/0 q71; '
+        'DR-LCK-001 review L6 removed 19/0 q71; '
+        'DR-LCK-001 review L3 removed 19/0; '
+        'DR-LCK-001 review L14 removed 19/0 q101; '
+        'DR-LCK-001 review L13 removed 19/0 q101; '
+        'DR-LCK-001 review L15 removed 19/0 q111; '
+        'DR-LCK-001 review L12 removed 19/0 q121; '
+        'DR-LCK-001 review L16 removed 19/0 q101; '
+        'DR-LCK-001 review L18 removed 19/0 q113; '
+        'DR-LCK-001 review L8 removed 19/0; '
+        'DR-LCK-001 review L20 removed 19/0 q114',
+    ],
+    'txn_multiset': [
+        'PROG ZR_T1 changed: '
+        'DR-TXN-001A fail L7 matched; '
+        'DR-TXN-001A fail L13 matched; '
+        'DR-TXN-001A fail L15 matched',
+    ],
+    'txn_nested_and_kinds': [
+        'PROG ZR_T2 changed: '
+        'DR-TXN-001A fail L5 matched; '
+        'DR-TXN-001A fail L11 matched; '
+        'DR-TXN-001A fail L17 matched; '
+        'DR-TXN-001A fail L25 matched; '
+        'DR-SUP-001 fail L25 no-counterpart cataloged sup:CI_NOORDER',
+    ],
+    'txn_loop_shapes': [
+        'PROG ZR_T3 changed: '
+        'DR-TXN-001A fail L19 matched',
+    ],
+    'txn_text_order': [
+        'PROG ZR_T8 changed: '
+        'DR-TXN-001A fail L7 matched; '
+        'DR-TXN-001A fail L6 matched; '
+        'DR-TXN-001A fail L5 matched; '
+        'DR-TXN-001A fail L4 matched',
+    ],
+    'txn_container_kinds': [
+        'PROG ZR_T4 changed: '
+        'DR-TXN-001A fail L4 matched; '
+        'DR-TXN-001A fail L9 matched; '
+        'DR-TXN-001A review L15 renamed; '
+        'DR-TXN-001A review L24 renamed',
+    ],
+    'txn_object_sides': [
+        'PROG ZR_T5 changed: '
+        'DR-TXN-001A fail L4 matched',
+        'PROG ZR_T6 deleted: ',
+        'PROG ZR_T7 new: ',
+    ],
+    'quote_txn': [
+        'PROG ZR_QT changed: '
+        'DR-TXN-001A fail L4 matched; '
+        'DR-TXN-001A fail L7 matched; '
+        'DR-TXN-001A fail L10 matched q119; '
+        'DR-TXN-001A fail L13 matched q71; '
+        'DR-TXN-001A fail L16 matched q116; '
+        'DR-TXN-001A fail L19 matched; '
+        'DR-TXN-001A fail L22 matched q121; '
+        'DR-TXN-001A fail L25 matched q121; '
+        'DR-TXN-001A fail L28 matched q62; '
+        'DR-TXN-001A fail L31 matched q121; '
+        'DR-TXN-001A fail L34 matched q120; '
+        'DR-TXN-001A fail L37 matched q120; '
+        'DR-TXN-001A fail L40 matched q120; '
+        'DR-TXN-001A fail L43 matched q120; '
+        'DR-TXN-001A fail L46 matched q120; '
+        'DR-TXN-001A fail L49 matched q113; '
+        'DR-TXN-001A fail L52 matched q111; '
+        'DR-TXN-001A fail L55 matched q114; '
+        'DR-TXN-001A fail L58 matched; '
+        'DR-TXN-001A fail L62 matched q91',
+    ],
+    'sup_new_statement': [
+        'PROG ZR_S1 changed: '
+        'DR-SUP-001 fail L13 no-counterpart cataloged sup:NEEDED; '
+        'DR-SUP-001 fail L13 no-counterpart cataloged sup:NEEDED; '
+        'DR-SUP-001 fail L4 no-counterpart cataloged sup:CI_NOORDER; '
+        'DR-SUP-001 fail L5 no-counterpart cataloged sup:CI_STDSEQ; '
+        'DR-SUP-001 fail L6 no-counterpart cataloged sup:*; '
+        'DR-SUP-001 fail L7 no-counterpart cataloged sup:NEEDED; '
+        'DR-SUP-001 fail L8 no-counterpart cataloged sup:NO_TEXT; '
+        'DR-SUP-001 review L9 no-counterpart uncataloged sup:CI_NOWHERE; '
+        'DR-SUP-001 review L10 no-counterpart uncataloged sup:CONSTRUCTOR; '
+        'DR-SUP-001 review L11 no-counterpart uncataloged sup:__PROTO__; '
+        'DR-SUP-001 fail L12 no-counterpart cataloged sup:CI_SUBRC; '
+        'DR-SUP-001 review L12 no-counterpart uncataloged sup:FOO',
+    ],
+    'sup_same_text': [
+        'PROG ZR_S2 changed: '
+        'DR-SUP-001 review L9 same-text similarity sup:CI_NOORDER; '
+        'DR-SUP-001 review L10 same-text uncataloged sup:FOO; '
+        'DR-SUP-001 fail L3 same-text cataloged sup:CI_NOORDER; '
+        'DR-SUP-001 review L4 same-text uncataloged sup:FOO; '
+        'DR-SUP-001 fail L5 same-text cataloged sup:NEEDED',
+    ],
+    'sup_rewritten_and_silent': [
+        'PROG ZR_S3 changed: '
+        'DR-SUP-001 review L5 rewritten sup:FOO; '
+        'DR-SUP-001 review L6 rewritten sup:FOO; '
+        'DR-SUP-001 review L7 rewritten sup:CI_SUBRC',
+    ],
+    'sup_moved_object': [
+        'PROG ZR_S4 changed: ',
+        'PROG ZR_S5 changed: '
+        'DR-SUP-001 review L4 moved sup:FOO; '
+        'DR-SUP-001 review L5 moved sup:CI_SUBRC; '
+        'DR-SUP-001 review L6 moved sup:NEEDED; '
+        'DR-SUP-001 fail L7 same-text cataloged sup:CI_SUBRC',
+    ],
+    'sup_container_move': [
+        'PROG ZR_S12 changed: '
+        'DR-SUP-001 fail L9 no-counterpart cataloged sup:CI_NOORDER',
+    ],
+    'sup_duplicate_outcomes': [
+        'PROG ZR_S6 changed: '
+        'DR-SUP-001 review L6 rewritten sup:CI_NOORDER; '
+        'DR-SUP-001 review L9 rewritten sup:CI_NOORDER; '
+        'DR-SUP-001 fail L27 no-counterpart cataloged sup:CI_NOORDER',
+    ],
+    'sup_duplicate_reviews': [
+        'PROG ZR_S13 changed: '
+        'DR-SUP-001 review L10 no-counterpart uncataloged sup:CI_NOWHERE; '
+        'DR-SUP-001 review L16 rewritten sup:CI_NOWHERE; '
+        'DR-SUP-001 review L6 same-text similarity sup:CI_NOORDER',
+    ],
+    'sup_order': [
+        'PROG ZR_S7 changed: '
+        'DR-SUP-001 fail L9 no-counterpart cataloged sup:CI_NOORDER; '
+        'DR-SUP-001 fail L8 no-counterpart cataloged sup:CI_NOORDER; '
+        'DR-SUP-001 fail L7 no-counterpart cataloged sup:CI_NOORDER; '
+        'DR-SUP-001 fail L5 no-counterpart cataloged sup:CI_SUBRC; '
+        'DR-SUP-001 fail L5 no-counterpart cataloged sup:NEEDED; '
+        'DR-SUP-001 fail L4 no-counterpart cataloged sup:CI_NOORDER; '
+        'DR-SUP-001 fail L6 no-counterpart cataloged sup:CI_NOORDER',
+    ],
+    'sup_chain_and_objects': [
+        'PROG ZR_S10 new: ',
+        'PROG ZR_S8 changed: '
+        'DR-SUP-001 fail L4 same-text cataloged sup:NO_TEXT; '
+        'DR-SUP-001 fail L4 same-text cataloged sup:NO_TEXT',
+        'PROG ZR_S9 deleted: ',
+    ],
+    'sup_files': [
+        'CLAS ZCL_R_LOC changed: '
+        'DR-SUP-001 fail L3 same-text cataloged sup:NEEDED; '
+        'DR-SUP-001 fail L4 same-text cataloged sup:CI_SUBRC',
+        'PROG ZR_S11 changed: ',
+    ],
+    'quote_sup': [
+        'PROG ZR_QS changed: '
+        'DR-SUP-001 fail L35 no-counterpart cataloged sup:NEEDED q121; '
+        'DR-SUP-001 fail L36 no-counterpart cataloged sup:NEEDED q62; '
+        'DR-SUP-001 fail L42 no-counterpart cataloged sup:NEEDED q101; '
+        'DR-SUP-001 fail L44 no-counterpart cataloged sup:NEEDED q111; '
+        'DR-SUP-001 fail L46 no-counterpart cataloged sup:NEEDED q116; '
+        'DR-SUP-001 fail L29 no-counterpart cataloged sup:NEEDED; '
+        'DR-SUP-001 fail L30 no-counterpart cataloged sup:NEEDED q120; '
+        'DR-SUP-001 fail L32 no-counterpart cataloged sup:NEEDED q71; '
+        'DR-SUP-001 fail L31 no-counterpart cataloged sup:NEEDED q71; '
+        'DR-SUP-001 fail L28 no-counterpart cataloged sup:NEEDED; '
+        'DR-SUP-001 fail L39 no-counterpart cataloged sup:NEEDED q101; '
+        'DR-SUP-001 fail L38 no-counterpart cataloged sup:NEEDED q101; '
+        'DR-SUP-001 fail L40 no-counterpart cataloged sup:NEEDED q111; '
+        'DR-SUP-001 fail L37 no-counterpart cataloged sup:NEEDED q121; '
+        'DR-SUP-001 fail L41 no-counterpart cataloged sup:NEEDED q101; '
+        'DR-SUP-001 fail L43 no-counterpart cataloged sup:NEEDED q113; '
+        'DR-SUP-001 fail L33 no-counterpart cataloged sup:NEEDED; '
+        'DR-SUP-001 fail L34 no-counterpart cataloged sup:NEEDED q121; '
+        'DR-SUP-001 fail L45 no-counterpart cataloged sup:NEEDED q114; '
+        'DR-SUP-001 fail L10 no-counterpart cataloged sup:CI_NOORDER q120; '
+        'DR-SUP-001 fail L11 no-counterpart cataloged sup:CI_NOORDER q120; '
+        'DR-SUP-001 fail L19 no-counterpart cataloged sup:CI_NOORDER q120; '
+        'DR-SUP-001 review L4 rewritten sup:CI_NOORDER; '
+        'DR-SUP-001 fail L7 no-counterpart cataloged sup:CI_NOORDER q111; '
+        'DR-SUP-001 fail L5 no-counterpart cataloged sup:CI_NOORDER q120; '
+        'DR-SUP-001 fail L6 no-counterpart cataloged sup:CI_NOORDER q71; '
+        'DR-SUP-001 review L3 rewritten sup:CI_NOORDER; '
+        'DR-SUP-001 fail L13 no-counterpart cataloged sup:CI_NOORDER q115; '
+        'DR-SUP-001 fail L15 no-counterpart cataloged sup:CI_NOORDER q115; '
+        'DR-SUP-001 fail L12 no-counterpart cataloged sup:CI_NOORDER q120; '
+        'DR-SUP-001 fail L16 no-counterpart cataloged sup:CI_NOORDER q115; '
+        'DR-SUP-001 fail L18 no-counterpart cataloged sup:CI_NOORDER q120; '
+        'DR-SUP-001 fail L8 no-counterpart cataloged sup:CI_NOORDER; '
+        'DR-SUP-001 fail L17 no-counterpart cataloged sup:CI_NOORDER q115; '
+        'DR-SUP-001 fail L9 no-counterpart cataloged sup:CI_NOORDER q120; '
+        'DR-SUP-001 fail L20 no-counterpart cataloged sup:CI_NOORDER q116',
+    ],
+}
+
+
+def record_rules(rec: golden_recorder.Recorder) -> None:
+    """The four rule detectors on `rule_cases`, built and run as `run_audit` does; only the four
+    detector calls are recorded. An outcome other than the one `RULE_OUTCOMES` names ends the run."""
+    from app.engines import align, object_matcher
+    from app.engines.detectors import DETECTOR_REGISTRY
+    from app.engines.moved_index import MovedIndex
+    from app.models.enums import ObjectChange
+    from app.parsers import zip_reader
+
+    cases = rule_cases()
+    if sorted(name for name, _, _ in cases) != sorted(RULE_OUTCOMES):
+        raise SystemExit("extra_cases: rule_cases and RULE_OUTCOMES name different cases")
+    keys = ("auth_count", "lock_count", "txn_commit_in_select", "sup_new")
+    for name, old_zip, new_zip in cases:
+        rec.tag = None
+        old_side, new_side = zip_reader.parse_zip(old_zip), zip_reader.parse_zip(new_zip)
+        ctx = align.WaveContext(moved_index=MovedIndex.build(new_side),
+                                moved_index_old=MovedIndex.build(old_side))
+        outcome = []
+        for obj_type, obj_name, change, fam_old, fam_new in object_matcher.match_objects(old_side, new_side):
+            if change is ObjectChange.UNCHANGED:
+                continue
+            aligned = align.align_object(obj_type, obj_name, change, fam_old, fam_new)
+            rec.tag = f"extra:rules:{name}"
+            findings = [f for key in keys for f in DETECTOR_REGISTRY[key](aligned, ctx)]
+            rec.tag = None
+            outcome.append(f"{obj_type.value} {obj_name} {change.value}: "
+                           + "; ".join(_rule_label(f) for f in findings))
+        if outcome != RULE_OUTCOMES[name]:
+            raise SystemExit(f"extra_cases: rule case {name} gave {outcome}, expected {RULE_OUTCOMES[name]}")
+
+
 def write_manifest(out_dir: Path) -> None:
     import app
     from app.rules.drift_rules import CATALOG_VERSION
@@ -1411,6 +2090,7 @@ def main() -> None:
     record_zip_format(rec)
     record_align(rec)
     record_db(rec)
+    record_rules(rec)
     rec.tag = None
     write_manifest(out_dir)
     print(f"golden: extra cases wrote {rec.written} records")

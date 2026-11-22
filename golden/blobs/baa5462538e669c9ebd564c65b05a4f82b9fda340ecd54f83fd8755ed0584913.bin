@@ -1,0 +1,6 @@
+CLASS lcl_h IMPLEMENTATION.
+  METHOD m.
+    lv = 1.
+    lv_x = 2.
+  ENDMETHOD.
+ENDCLASS.

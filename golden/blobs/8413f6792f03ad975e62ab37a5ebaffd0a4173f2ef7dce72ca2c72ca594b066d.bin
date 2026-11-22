@@ -1,0 +1,5 @@
+REPORT zr_s8.
+FORM a.
+  DATA: b1 TYPE i, a1 TYPE i ##NEEDED.
+  DATA: c1 TYPE i ##NO_TEXT, d1 TYPE i.
+ENDFORM.

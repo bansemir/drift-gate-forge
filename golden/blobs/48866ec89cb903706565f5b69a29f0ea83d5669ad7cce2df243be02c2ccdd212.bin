@@ -1,0 +1,28 @@
+REPORT zr_t2.
+FORM a.
+  SELECT * FROM vbap INTO ls2 WHERE vbeln = lv.
+  SELECT * FROM vbak INTO ls WHERE vbeln = lv.
+  COMMIT WORK.
+  ENDSELECT.
+  ENDSELECT.
+ENDFORM.
+FORM b.
+  SELECT * FROM vbak INTO ls WHERE vbeln = lv.
+  COMMIT WORK AND WAIT.
+  ENDSELECT.
+ENDFORM.
+FORM c.
+  LOOP AT lt INTO ls.
+  SELECT * FROM vbak INTO ls WHERE vbeln = lv.
+  COMMIT WORK.
+  ENDSELECT.
+  ENDLOOP.
+  commit work.
+ENDFORM.
+FORM d.
+  IF lv = 1.
+  SELECT * FROM vbak INTO ls WHERE vbeln = lv.
+  COMMIT   WORK AND WAIT. "#EC CI_NOORDER
+  ENDSELECT.
+  ENDIF.
+ENDFORM.

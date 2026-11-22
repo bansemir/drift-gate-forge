@@ -1,0 +1,5 @@
+CLASS zcl_r_loc IMPLEMENTATION.
+  METHOD m.
+    lv = 1.
+  ENDMETHOD.
+ENDCLASS.

@@ -1,0 +1,28 @@
+REPORT zr_qa.
+FORM a.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq '.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq '.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqq😀qqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqq😀qqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqq😀qq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqq😀😀qqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq😀qqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqq😀qqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqq　qqqqqqqqq qqqqqqqqqqqqqqqqqqqq	qqqqqqqqqqqqqqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqqqqqqqqqq   qqqqqqqqqqqqqqqqqqq   qqqqqqqqqqqqqqqqqqq   qqqqqqqqqqqqqqqqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'q﻿qqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqq😀qq qqqqqqqqqqqqqqqq qqqqqqqqqqqqqqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqqqqqqqqqq
+    qqqqqqqqqqqqqqqqqqq
+    qqqqqqq'.
+  AUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD 'qqqqqqqqqqqqqqqqqqqqqqqqq
+  qqqqqqqqqqqqqqqqqqq
+  qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+  qqqqqqq'.
+ENDFORM.

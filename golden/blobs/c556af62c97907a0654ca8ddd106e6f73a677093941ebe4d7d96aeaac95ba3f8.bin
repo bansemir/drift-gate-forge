@@ -1,0 +1,21 @@
+REPORT zr_t3.
+FORM a.
+  SELECT SINGLE * FROM vbak INTO ls WHERE vbeln = lv.
+  COMMIT WORK.
+  SELECT * FROM vbak INTO TABLE lt WHERE vbeln = lv.
+  COMMIT WORK.
+  SELECT COUNT( * ) FROM vbak INTO lv_n.
+  COMMIT WORK.
+  SELECT * FROM vbak INTO ls WHERE vbeln = lv.
+  COMMIT WORK.
+  LOOP AT lt INTO ls.
+  COMMIT WORK.
+  ENDLOOP.
+  SELECT * FROM vbak INTO ls WHERE vbeln = lv.
+  lv = 1.
+  ENDSELECT.
+  COMMIT WORK.
+  SELECT * FROM vbak INTO TABLE lt PACKAGE SIZE 100 WHERE vbeln = lv.
+  COMMIT WORK AND WAIT.
+  ENDSELECT.
+ENDFORM.

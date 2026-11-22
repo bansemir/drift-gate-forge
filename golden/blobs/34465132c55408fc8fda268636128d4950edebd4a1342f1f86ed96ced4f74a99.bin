@@ -1,0 +1,53 @@
+REPORT zr_qs.
+FORM a.
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqq '. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq '. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq😀qqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qq😀qqqqqqqqqqqqqqqqqqqqqqqqqqqqq😀qqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq😀qqqqqqqqqqqqqqqqqqq qqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqq😀qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqq　qqqqqqqqq qqqqqqqqqqqqqqqqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq   qqqqqqqqqqqqqqqqqqq   qqqqqqqqqqqqqqqqqqq   q'. "#EC CI_NOORDER
+  lv_t = 'q﻿qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqq😀qq qqqqqqqqqqqqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+    qqqqqqqqqqq'. "#EC CI_NOORDER
+  lv_t = 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+  qqqqqqqqqqqqqqqqqqq
+  qqqqqqqqqqqqqqqqqqqqqqqqqq'. "#EC CI_NOORDER
+ENDFORM.
+FORM b.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq '.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq '.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqq😀qqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qq😀qqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqq😀qqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqq😀qq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqq😀😀qqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq😀qqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqq😀qqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqq　qqqqqqqqq qqqqqqqqqqqqqqqqqqqq	qqqqqqqqqqqqqqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq   qqqqqqqqqqqqqqqqqqq   qqqqqqqqqqqqqqqqqqq   qqqqqqqqqqqqqqqqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'q﻿qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq qqqqqqqqqqqqqqqqqqqqq😀qq qqqqqqqqqqqqqqqq qqqqqqqqqqqqqqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+    qqqqqqqqqqqqqqqqqqq
+    qqqqqqq'.
+  DATA lv_t TYPE string ##NEEDED VALUE 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+  qqqqqqqqqqqqqqqqqqq
+  qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
+  qqqqqqq'.
+ENDFORM.
