@@ -1,0 +1,105 @@
+// Fakes of the ports for the unit tests (plan 2, Task 5), and makeDeps, which wires them with a
+// MemoryStore. Each fake records what the use cases did, and makeDeps returns the fakes with their
+// own types (ruling F29), so a test reads deps.queue.runs, deps.jira.mirrored or calls
+// deps.clock.advance(ms) without a cast.
+import type { Language } from "../../engine";
+import { DEMO_FIXED, DEMO_NEW, DEMO_OLD } from "../demo/demoWave";
+import type { AttachmentInfo, GateState } from "../domain/types";
+import type { Clock, Deps, Ids, JiraGateway, JobQueue } from "../ports";
+import { MemoryStore } from "./memoryStore";
+
+export interface FakeJira extends JiraGateway {
+  /** Every mirrorGate call, in order. */
+  readonly mirrored: { issueId: string; gate: GateState }[];
+  /** Every attachText call, in order, with the attachment id it returned. */
+  readonly attached: { issueId: string; filename: string; text: string; id: string }[];
+}
+
+/**
+ * A Jira with the same `attachments` on every work item; downloadAttachment returns the bytes of
+ * `files[id]` and throws for an id without an entry there (an attachment deleted or replaced).
+ */
+export function fakeJira(attachments: readonly AttachmentInfo[] = [], files: Readonly<Record<string, Uint8Array>> = {}): FakeJira {
+  const mirrored: FakeJira["mirrored"] = [];
+  const attached: FakeJira["attached"] = [];
+  return {
+    mirrored,
+    attached,
+    async listAttachments() {
+      return attachments.map((a) => ({ ...a }));
+    },
+    async downloadAttachment(attachmentId) {
+      const bytes = Object.hasOwn(files, attachmentId) ? files[attachmentId] : undefined;
+      if (!bytes) throw new Error(`fakeJira: the attachment ${attachmentId} cannot be read`);
+      return bytes.slice();
+    },
+    async mirrorGate(issueId, gate) {
+      mirrored.push({ issueId, gate: { ...gate } });
+    },
+    async attachText(issueId, filename, text) {
+      const id = String(20000 + attached.length);
+      attached.push({ issueId, filename, text, id });
+      return id;
+    },
+  };
+}
+
+export interface FakeQueue extends JobQueue {
+  /** The run ids of every enqueueRun call, in order. */
+  readonly runs: string[];
+  /** Every enqueueRecord call, in order. */
+  readonly records: { runId: string; lang: Language }[];
+}
+
+export function fakeQueue(): FakeQueue {
+  const runs: string[] = [];
+  const records: FakeQueue["records"] = [];
+  return {
+    runs,
+    records,
+    async enqueueRun(runId) {
+      runs.push(runId);
+    },
+    async enqueueRecord(runId, lang) {
+      records.push({ runId, lang });
+    },
+  };
+}
+
+export interface FixedClock extends Clock {
+  /** Moves the clock forward by `ms` milliseconds. */
+  advance(ms: number): void;
+}
+
+/** A clock that stands at `iso` until advanced. */
+export function fixedClock(iso = "2026-12-01T10:00:00.000Z"): FixedClock {
+  let t = Date.parse(iso);
+  if (Number.isNaN(t)) throw new Error(`fixedClock: not a time: ${iso}`);
+  return {
+    now: () => new Date(t).toISOString(),
+    advance: (ms) => {
+      t += ms;
+    },
+  };
+}
+
+/** Ids 1, 2, 3, ... as 32 lower-case hex characters, so that later ids compare greater. */
+export function counterIds(): Ids {
+  let n = 0;
+  return { next: () => (n += 1).toString(16).padStart(32, "0") };
+}
+
+export interface TestDeps extends Deps { store: MemoryStore; jira: FakeJira; queue: FakeQueue; clock: FixedClock }
+
+/** A MemoryStore, a Jira without attachments, an empty queue, a clock at 2026-12-01T10:00:00.000Z, counter ids and the bundled demo; `over` replaces any of them. */
+export function makeDeps(over: Partial<TestDeps> = {}): TestDeps {
+  return {
+    store: new MemoryStore(),
+    jira: fakeJira(),
+    queue: fakeQueue(),
+    clock: fixedClock(),
+    ids: counterIds(),
+    demo: { old: DEMO_OLD, new: DEMO_NEW, fixed: DEMO_FIXED },
+    ...over,
+  };
+}

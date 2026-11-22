@@ -1,0 +1,213 @@
+import { describe, expect, test } from "vitest";
+import { objectKey } from "../../src/app/domain/gate";
+import type { Decision, GateState, ObjectResult, ObjectRow, Run, Settings } from "../../src/app/domain/types";
+import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry } from "../../src/app/ports";
+import { counterIds, fakeJira, fakeQueue, fixedClock, makeDeps } from "../../src/app/testing/fakes";
+import { MemoryStore } from "../../src/app/testing/memoryStore";
+import { runStoreContract } from "../../src/app/testing/storeContract";
+import type { ObjType } from "../../src/engine";
+
+test("the in-memory store satisfies the store contract", async () => {
+  const results = await runStoreContract(async () => new MemoryStore(), "t-");
+  expect(results.length).toBeGreaterThanOrEqual(14);
+  expect(results.filter((r) => !r.ok)).toEqual([]);
+});
+
+// The contract is not vacuous: a store with one deliberate defect fails the check named for it. Each
+// mutant is the MemoryStore with one method changed to what a plausible SQL store might do wrongly.
+
+class SecondActiveRun extends MemoryStore {
+  override async createRun(run: Run): Promise<CreateRunResult> {
+    this.runs.set(run.id, structuredClone(run));
+    return { ok: true };
+  }
+}
+class StaleTakeover extends MemoryStore {
+  // the plan's first claim statement: also takes over a running run
+  override async claimRun(id: string, nowIso: string): Promise<boolean> {
+    const run = this.runs.get(id);
+    if (run?.status !== "running") return super.claimRun(id, nowIso);
+    run.claimedAt = nowIso;
+    return true;
+  }
+}
+class AgeByClaimOnly extends MemoryStore {
+  // ruling F2's first SQL shape, `claimed_at < ?`, which a NULL claim never satisfies
+  override async failStaleRun(id: string, staleBeforeIso: string, patch: FailPatch): Promise<boolean> {
+    return this.runs.get(id)?.claimedAt ? super.failStaleRun(id, staleBeforeIso, patch) : false;
+  }
+}
+class UnguardedFinish extends MemoryStore {
+  override async finishRun(id: string, patch: FinishPatch): Promise<boolean> {
+    const run = this.runs.get(id);
+    if (!run) return false;
+    Object.assign(run, structuredClone(patch));
+    return true;
+  }
+}
+class RowsWithAudit extends MemoryStore {
+  override async listObjectRows(runId: string): Promise<ObjectRow[]> {
+    return [...(this.results.get(runId)?.values() ?? [])].sort((a, b) => a.seq - b.seq).map((r) => structuredClone(r));
+  }
+}
+/** Keys objects as a case-insensitive, PAD SPACE collation would compare their names. */
+class FoldedNames extends MemoryStore {
+  private static fold(objType: ObjType, objName: string): string {
+    return objectKey(objType, objName).toLowerCase().trimEnd();
+  }
+  override async replaceObjectResults(runId: string, results: ObjectResult[]): Promise<void> {
+    const stored = this.results.get(runId) ?? new Map<string, ObjectResult>();
+    this.results.set(runId, stored);
+    for (const r of results) stored.set(FoldedNames.fold(r.objType, r.objName), { ...structuredClone(r), runId });
+  }
+  override async getObjectResult(runId: string, objType: ObjType, objName: string): Promise<ObjectResult | null> {
+    const r = this.results.get(runId)?.get(FoldedNames.fold(objType, objName));
+    return r ? structuredClone(r) : null;
+  }
+}
+class HistoryKeepsExcluded extends MemoryStore {
+  override async objectHistory(objType: ObjType, objName: string, _excludeRunId: string, limit: number): Promise<HistoryEntry[]> {
+    return super.objectHistory(objType, objName, "", limit);
+  }
+}
+/** The brief's first wording of the history check: other issues only (ruling F29: other runs, any issue). */
+class HistoryOtherIssuesOnly extends MemoryStore {
+  override async objectHistory(objType: ObjType, objName: string, excludeRunId: string, limit: number): Promise<HistoryEntry[]> {
+    const issue = this.runs.get(excludeRunId)?.issueId;
+    return (await super.objectHistory(objType, objName, excludeRunId, 1000)).filter((e) => e.issueId !== issue).slice(0, limit);
+  }
+}
+class AliasedRuns extends MemoryStore {
+  override async getRun(id: string): Promise<Run | null> {
+    return this.runs.get(id) ?? null;
+  }
+}
+class LatestByInsertion extends MemoryStore {
+  override async latestRunForIssue(issueId: string): Promise<Run | null> {
+    const last = [...this.runs.values()].filter((r) => r.issueId === issueId).at(-1);
+    return last ? structuredClone(last) : null;
+  }
+}
+class OverwrittenDecisions extends MemoryStore {
+  override async appendDecision(d: Decision): Promise<void> {
+    this.decisions.set(d.id, structuredClone(d));
+  }
+}
+class DecisionsByInsertion extends MemoryStore {
+  override async listDecisions(runId: string): Promise<Decision[]> {
+    return [...this.decisions.values()].filter((d) => d.runId === runId).map((d) => structuredClone(d));
+  }
+}
+class SettingsWithoutDefault extends MemoryStore {
+  override async getSettings(projectId: string): Promise<Settings> {
+    return this.settings.get(projectId) ?? { projectId, independentApproval: false, confluenceSpaceId: null };
+  }
+}
+
+const MUTANTS: [defect: string, make: () => MemoryStore, failing: string][] = [
+  ["a second active run per issue", () => new SecondActiveRun(), "of two simultaneous creates for one issue exactly one succeeds"],
+  ["a stale running run taken over by a claim", () => new StaleTakeover(), "claim succeeds only for a queued run"],
+  ["the age by the claim alone", () => new AgeByClaimOnly(), "a run's age is its claim, else its start, and a stale queued run is failed too"],
+  ["an unguarded finish", () => new UnguardedFinish(), "finish changes only a running run, and only once"],
+  ["rows that carry the audit", () => new RowsWithAudit(), "object rows come back in seq order and without the audit"],
+  ["names compared without case and trailing blanks", () => new FoldedNames(), "object names that differ only in case or a trailing blank are different objects"],
+  ["a history that keeps the excluded run", () => new HistoryKeepsExcluded(), "history excludes the given run and unfinished runs"],
+  ["a history of other issues only", () => new HistoryOtherIssuesOnly(), "history lists done runs of other runs, any issue, newest first, with the latest decision"],
+  ["runs handed out by reference", () => new AliasedRuns(), "create and get round-trip a run"],
+  ["the latest run by insertion", () => new LatestByInsertion(), "latest run is the one started last"],
+  ["decisions overwritten by id", () => new OverwrittenDecisions(), "decisions are append-only and ordered"],
+  ["decisions in insertion order", () => new DecisionsByInsertion(), "decisions are append-only and ordered"],
+  ["independent approval off by default", () => new SettingsWithoutDefault(), "settings default to independent approval on"],
+];
+
+test.each(MUTANTS)("the contract catches %s", async (_defect, make, failing) => {
+  const results = await runStoreContract(async () => make(), "m-");
+  expect(results.map((r) => r.name)).toContain(failing);
+  expect(results.find((r) => r.name === failing)).toMatchObject({ ok: false });
+});
+
+/** Records every key the contract writes by. */
+class KeyWatch extends MemoryStore {
+  readonly keys: string[] = [];
+  override async createRun(run: Run): Promise<CreateRunResult> {
+    this.keys.push(run.id, run.issueId, run.projectId);
+    return super.createRun(run);
+  }
+  override async replaceObjectResults(runId: string, results: ObjectResult[]): Promise<void> {
+    this.keys.push(runId, ...results.map((r) => r.runId));
+    return super.replaceObjectResults(runId, results);
+  }
+  override async appendDecision(d: Decision): Promise<void> {
+    this.keys.push(d.id, d.runId);
+    return super.appendDecision(d);
+  }
+  override async saveSettings(s: Settings): Promise<void> {
+    this.keys.push(s.projectId);
+    return super.saveSettings(s);
+  }
+}
+
+test("every key the contract writes by starts with the prefix and fits the schema's 32 characters", async () => {
+  const stores: KeyWatch[] = [];
+  const results = await runStoreContract(async () => {
+    const s = new KeyWatch();
+    stores.push(s);
+    return s;
+  }, "contract-");
+  expect(results.filter((r) => !r.ok)).toEqual([]);
+  const keys = stores.flatMap((s) => s.keys);
+  expect(keys.length).toBeGreaterThan(100);
+  expect(keys.filter((k) => !k.startsWith("contract-") || k.length > 32)).toEqual([]);
+});
+
+test("two contract runs on one store do not collide", async () => {
+  const shared = new MemoryStore();
+  const first = await runStoreContract(async () => shared, "contract-");
+  const second = await runStoreContract(async () => shared, "contract-");
+  expect([...first, ...second].filter((r) => !r.ok)).toEqual([]);
+});
+
+describe("fakes", () => {
+  const gate: GateState = { status: "blocked", reason: "reviews_open", runId: "r1", waveVerdict: "review", fails: 0, rejected: 0, openReviews: 2 };
+
+  test("makeDeps wires a memory store, the bundled demo and fakes that record what happened", async () => {
+    const deps = makeDeps();
+    expect(deps.store).toBeInstanceOf(MemoryStore);
+    expect([deps.demo.old.length, deps.demo.new.length, deps.demo.fixed.length].every((n) => n > 0)).toBe(true);
+    const a = deps.ids.next();
+    const b = deps.ids.next();
+    expect([a, b]).toEqual([`${"0".repeat(31)}1`, `${"0".repeat(31)}2`]);
+    expect(deps.clock.now()).toBe("2026-12-01T10:00:00.000Z");
+    deps.clock.advance(16 * 60 * 1000);
+    expect(deps.clock.now()).toBe("2026-12-01T10:16:00.000Z");
+    await deps.queue.enqueueRun("r1");
+    await deps.queue.enqueueRecord("r1", "de");
+    expect(deps.queue.runs).toEqual(["r1"]);
+    expect(deps.queue.records).toEqual([{ runId: "r1", lang: "de" }]);
+    await deps.jira.mirrorGate("10001", gate);
+    expect(deps.jira.mirrored).toEqual([{ issueId: "10001", gate }]);
+  });
+
+  test("makeDeps takes any part from the caller", () => {
+    const store = new MemoryStore();
+    const clock = fixedClock("2027-01-01T00:00:00.000Z");
+    const deps = makeDeps({ store, clock, queue: fakeQueue(), ids: counterIds() });
+    expect(deps.store).toBe(store);
+    expect(deps.clock.now()).toBe("2027-01-01T00:00:00.000Z");
+  });
+
+  test("fakeJira lists, downloads and attaches, and an attachment without bytes cannot be read", async () => {
+    const atts = [{ id: "1", filename: "old.zip", size: 3, created: "2026-12-01T09:00:00.000Z" }];
+    const jira = fakeJira(atts, { "1": new Uint8Array([1, 2, 3]) });
+    expect(await jira.listAttachments("10001")).toEqual(atts);
+    expect(await jira.downloadAttachment("1")).toEqual(new Uint8Array([1, 2, 3]));
+    await expect(jira.downloadAttachment("2")).rejects.toThrow("cannot be read");
+    await expect(jira.downloadAttachment("toString")).rejects.toThrow("cannot be read");
+    const id = await jira.attachText("10001", "record.md", "# Record");
+    expect(jira.attached).toEqual([{ issueId: "10001", filename: "record.md", text: "# Record", id }]);
+  });
+
+  test("fixedClock refuses a time that does not parse", () => {
+    expect(() => fixedClock("soon")).toThrow("not a time");
+  });
+});

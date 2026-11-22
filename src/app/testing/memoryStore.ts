@@ -1,0 +1,158 @@
+// An in-memory Store for the unit tests (plan 2, Task 5), with the rules of the Forge SQL store; the
+// store contract (testing/storeContract.ts) pins them for both. Every method does its work without
+// an await in between, as one statement would, and values go in and out as JSON copies (the JSON
+// columns hold text), so that a caller cannot change a stored row through an object it holds. The
+// fields are protected so that a test can derive a deliberately broken store from this one.
+import type { ObjType } from "../../engine";
+import { objectKey } from "../domain/gate";
+import type { Decision, ObjectResult, ObjectRow, Run, RunStatus, Settings } from "../domain/types";
+import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry, Store } from "../ports";
+
+const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+const isActive = (status: RunStatus): boolean => status === "queued" || status === "running";
+const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const byTimeThenId = (a: Decision, b: Decision): number => byString(a.decidedAt, b.decidedAt) || byString(a.id, b.id);
+
+function rowOf(r: ObjectResult): ObjectRow {
+  return {
+    runId: r.runId, seq: r.seq, objType: r.objType, objName: r.objName, change: r.change, verdict: r.verdict,
+    fails: r.fails, reviews: r.reviews, infos: r.infos, notAudited: r.notAudited, fileHashOld: r.fileHashOld, fileHashNew: r.fileHashNew,
+  };
+}
+
+export class MemoryStore implements Store {
+  protected readonly runs = new Map<string, Run>();
+  /** Per run id, the results keyed by objectKey(objType, objName), exact. */
+  protected readonly results = new Map<string, Map<string, ObjectResult>>();
+  /** By decision id, in the order of appending. */
+  protected readonly decisions = new Map<string, Decision>();
+  protected readonly settings = new Map<string, Settings>();
+
+  async ready(): Promise<boolean> {
+    return true;
+  }
+
+  async createRun(run: Run): Promise<CreateRunResult> {
+    if (this.runs.has(run.id)) throw new Error(`MemoryStore: a run with the id ${run.id} exists`);
+    // the unique key on active_issue_id: an active run's issue id, NULL (no entry) for any other run
+    if (isActive(run.status) && [...this.runs.values()].some((r) => r.issueId === run.issueId && isActive(r.status))) {
+      return { ok: false, reason: "run_in_progress" };
+    }
+    this.runs.set(run.id, copy(run));
+    return { ok: true };
+  }
+
+  async getRun(id: string): Promise<Run | null> {
+    const run = this.runs.get(id);
+    return run ? copy(run) : null;
+  }
+
+  async latestRunForIssue(issueId: string): Promise<Run | null> {
+    let latest: Run | null = null;
+    for (const r of this.runs.values()) {
+      if (r.issueId !== issueId) continue;
+      if (!latest || (byString(r.startedAt, latest.startedAt) || byString(r.id, latest.id)) > 0) latest = r;
+    }
+    return latest ? copy(latest) : null;
+  }
+
+  async claimRun(id: string, nowIso: string): Promise<boolean> {
+    const run = this.runs.get(id);
+    if (!run || run.status !== "queued") return false;
+    run.status = "running";
+    run.claimedAt = nowIso;
+    return true;
+  }
+
+  async finishRun(id: string, patch: FinishPatch): Promise<boolean> {
+    const run = this.runs.get(id);
+    if (!run || run.status !== "running") return false;
+    const p = copy(patch);
+    run.status = p.status;
+    run.finishedAt = p.finishedAt;
+    run.sha256Old = p.sha256Old;
+    run.sha256New = p.sha256New;
+    run.identicalInputs = p.identicalInputs;
+    run.waveVerdict = p.waveVerdict;
+    run.auditHeader = p.auditHeader;
+    run.errorCode = p.errorCode;
+    run.errorEn = p.errorEn;
+    run.errorDe = p.errorDe;
+    return true;
+  }
+
+  async failStaleRun(id: string, staleBeforeIso: string, patch: FailPatch): Promise<boolean> {
+    const run = this.runs.get(id);
+    if (!run || !isActive(run.status) || !((run.claimedAt ?? run.startedAt) < staleBeforeIso)) return false;
+    run.status = "failed";
+    run.finishedAt = patch.finishedAt;
+    run.errorCode = patch.errorCode;
+    run.errorEn = patch.errorEn;
+    run.errorDe = patch.errorDe;
+    return true;
+  }
+
+  async setRunRecord(id: string, patch: { recordAttachmentId?: string; recordPageId?: string }): Promise<void> {
+    const run = this.runs.get(id);
+    if (!run) return;
+    if (patch.recordAttachmentId !== undefined) run.recordAttachmentId = patch.recordAttachmentId;
+    if (patch.recordPageId !== undefined) run.recordPageId = patch.recordPageId;
+  }
+
+  async replaceObjectResults(runId: string, results: ObjectResult[]): Promise<void> {
+    let stored = this.results.get(runId);
+    if (!stored) {
+      stored = new Map();
+      this.results.set(runId, stored);
+    }
+    for (const r of results) stored.set(objectKey(r.objType, r.objName), { ...copy(r), runId });
+  }
+
+  async listObjectRows(runId: string): Promise<ObjectRow[]> {
+    const stored = [...(this.results.get(runId)?.values() ?? [])];
+    return stored.sort((a, b) => a.seq - b.seq || byString(objectKey(a.objType, a.objName), objectKey(b.objType, b.objName))).map(rowOf);
+  }
+
+  async getObjectResult(runId: string, objType: ObjType, objName: string): Promise<ObjectResult | null> {
+    const r = this.results.get(runId)?.get(objectKey(objType, objName));
+    return r ? copy(r) : null;
+  }
+
+  async appendDecision(d: Decision): Promise<void> {
+    if (this.decisions.has(d.id)) throw new Error(`MemoryStore: a decision with the id ${d.id} exists`);
+    this.decisions.set(d.id, copy(d));
+  }
+
+  async listDecisions(runId: string): Promise<Decision[]> {
+    return [...this.decisions.values()].filter((d) => d.runId === runId).sort(byTimeThenId).map(copy);
+  }
+
+  async objectHistory(objType: ObjType, objName: string, excludeRunId: string, limit: number): Promise<HistoryEntry[]> {
+    const key = objectKey(objType, objName);
+    const entries: HistoryEntry[] = [];
+    for (const run of this.runs.values()) {
+      if (run.status !== "done" || run.id === excludeRunId) continue;
+      const obj = this.results.get(run.id)?.get(key);
+      if (!obj) continue;
+      const latest = [...this.decisions.values()]
+        .filter((d) => d.runId === run.id && objectKey(d.objType, d.objName) === key)
+        .sort(byTimeThenId)
+        .at(-1);
+      entries.push({
+        runId: run.id, issueId: run.issueId, issueKey: run.issueKey, finishedAt: run.finishedAt ?? "", isDemo: run.isDemo,
+        verdict: obj.verdict, decision: latest?.decision ?? null, decidedBy: latest?.accountId ?? null, decidedAt: latest?.decidedAt ?? null,
+      });
+    }
+    entries.sort((a, b) => byString(b.finishedAt, a.finishedAt) || byString(b.runId, a.runId));
+    return entries.slice(0, Math.max(0, Math.trunc(limit)));
+  }
+
+  async getSettings(projectId: string): Promise<Settings> {
+    const s = this.settings.get(projectId);
+    return s ? copy(s) : { projectId, independentApproval: true, confluenceSpaceId: null };
+  }
+
+  async saveSettings(s: Settings): Promise<void> {
+    this.settings.set(s.projectId, copy(s));
+  }
+}
