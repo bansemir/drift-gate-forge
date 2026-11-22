@@ -439,6 +439,20 @@ const TABLE: Case[] = [
     ops: [["delete", 0, 2, 0, 0], ["equal", 2, 4, 0, 2], ["insert", 4, 4, 2, 4]],
   },
   {
+    name: "a[i] equals b[bhi] of a sub-range: aab vs bab",
+    a: "aab",
+    b: "bab",
+    ratio: 0.6666666666666666, quick: 0.6666666666666666, real: 1.0,
+    ops: [["replace", 0, 1, 0, 1], ["equal", 1, 3, 1, 3]],
+  },
+  {
+    name: "a[i] equals b[bhi] of a sub-range, lists",
+    a: ["c", "c", "d"],
+    b: ["e", "c", "d"],
+    ratio: 0.6666666666666666, quick: 0.6666666666666666, real: 1.0,
+    ops: [["replace", 0, 1, 0, 1], ["equal", 1, 3, 1, 3]],
+  },
+  {
     name: "whitespace and punctuation elements",
     a: "a b  c",
     b: " a b c ",
