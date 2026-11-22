@@ -6,6 +6,12 @@ records land in the same files, de-duplicated against the test-run records, and 
 `extra:text:<n>`, `extra:archive:<name>`, `extra:wave:<name>`, `extra:stage:<name>[:...]`,
 `extra:xml:<name>` and `extra:fugr:<name>`. At the end it completes `MANIFEST.json`.
 
+The archive hazards come in two lists. `hazard_archives` (recorded early) is built with
+`zipfile`. `zip_format_archives` (recorded last, so that adding it only appended records) is
+written field by field by `_raw_zip`, with stored members and deflate streams spelled out as
+bytes, so that its bytes do not depend on the machine's zlib build; each of those cases names
+the outcome the reference must produce, and the run fails if it produces another.
+
 `xml_tree` is the one recorded call that is not a reference function: `xml_tree(text)` below
 returns what `xml.etree.ElementTree.fromstring(text)` -- the reference's only XML entry point,
 always called with a `str` -- builds, as nested data (tag, attrib, text, tail, children), or
@@ -25,10 +31,12 @@ import dataclasses
 import io
 import json
 import os
+import struct
 import subprocess
 import warnings
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -179,6 +187,190 @@ def hazard_archives() -> list[tuple[str, bytes]]:
     ]
 
 
+def _raw_zip(members: list[dict[str, Any]], *, comment: bytes = b"", cd_offset_delta: int = 0) -> bytes:
+    """An archive written field by field, so that each hazard is exactly the bytes it names.
+
+    A member is a dict with `name` (bytes) and `data` (its uncompressed bytes) and optional
+    overrides: `payload` (the bytes after the local header, default `data`), `method` (0),
+    `flags` (0), `crc`, `csize` (compressed size in the central directory, default the payload's
+    length), `local_name`, `local_flags` (default `flags`), `extra` (central-directory extra
+    field), `comment` (central-directory comment), `version` (needed to extract, 20), `descriptor` (sizes and CRC zero in the local header and written in a data
+    descriptor after the payload; set flag bit 3 with it) and `share` (no local header of its
+    own: the index of the member whose local header it points at). Time and date are the ZIP
+    epoch; `zlib.crc32` is the CRC-32 function itself, the same in every zlib build.
+    """
+    body, directory, offsets = bytearray(), bytearray(), []
+    for m in members:
+        name, data = m["name"], m["data"]
+        payload, flags, method = m.get("payload", data), m.get("flags", 0), m.get("method", 0)
+        crc = m.get("crc", zlib.crc32(data))
+        if "share" in m:
+            offsets.append(offsets[m["share"]])
+        else:
+            offsets.append(len(body))
+            local_name = m.get("local_name", name)
+            sizes = (0, 0, 0) if m.get("descriptor") else (crc, len(payload), len(data))
+            body += struct.pack("<4s2B4HL2L2H", b"PK\x03\x04", 20, 0, m.get("local_flags", flags), method, 0, 0x21,
+                                *sizes,
+                                len(local_name), 0) + local_name + payload
+            if m.get("descriptor"):
+                body += struct.pack("<4s3L", b"PK\x07\x08", crc, len(payload), len(data))
+        extra, member_comment = m.get("extra", b""), m.get("comment", b"")
+        directory += struct.pack("<4s4B4HL2L5H2L", b"PK\x01\x02", 20, 0, m.get("version", 20), 0, flags,
+                                 method, 0, 0x21, crc, m.get("csize", len(payload)), len(data), len(name),
+                                 len(extra), len(member_comment), 0, 0, 0, offsets[-1]) + name + extra + member_comment
+    count = len(members)
+    return bytes(body + directory + struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, count, count, len(directory),
+                                                len(body) + cd_offset_delta, len(comment)) + comment)
+
+
+#: Deflate streams written out as bytes (any correct inflater yields the same data from them).
+#: Fixed Huffman for "REPORT zcut.\nWRITE .\n": the last byte holds nothing but the end-of-block
+#: code, so without it zlib still yields every byte but never sees the end of the stream.
+_CUT_STREAM = bytes.fromhex("0b720df00f0a51a84a2e2dd1e30a0ff20c7155d0e30200")
+_CUT_TEXT = b"REPORT zcut.\nWRITE .\n"
+#: Dynamic Huffman for `_DYN_TEXT`.
+_DYN_STREAM = bytes.fromhex(
+    "85d2bb0ac2401085e1dea7d82e8de8ceecdd3e8595b2042c83600a614997803ebdede2c099faaf3ecea9e3fd5627f37d"
+    "7dd6d3e151afd378316733b4f7ba183b1c4ddbe7fdd9b665b622539f4964ee338becfaec44f67df622873e0791639fa3"
+    "c809c33286150c238b654498468c6de4308ebc325bc03c8a8a2f29beacf80af6b1c53e26ec63567ee9b08f3df671c03e"
+    "8e8a2f29beacf8ca9fef07")
+_DYN_TEXT = b"REPORT zdyn.\n" + b"".join(b"WRITE: / 'line %d', lv_value_%d.\n" % (i, i % 7) for i in range(30))
+#: Fixed Huffman for "REPORT ztrail.\nWRITE 1.\n".
+_TRAIL_STREAM = bytes.fromhex("0b720df00f0a51a82a294accccd1e30a0ff20c715530d4e30200")
+_TRAIL_TEXT = b"REPORT ztrail.\nWRITE 1.\n"
+
+
+def _past_the_end_archive(dot_abapgit: bytes) -> bytes:
+    """A deflated member whose local header is the archive comment, so its data would start
+    exactly at the end of the file. A directory entry with the same offset exempts it from
+    zipfile's overlap check, and reading it raises EOFError."""
+    name = b"src/zeof.prog.abap"
+    body = struct.pack("<4s2B4HL2L2H", b"PK\x03\x04", 20, 0, 0, 0, 0, 0x21, zlib.crc32(dot_abapgit),
+                       len(dot_abapgit), len(dot_abapgit), 12, 0) + b".abapgit.xml" + dot_abapgit
+    directory = struct.pack("<4s4B4HL2L5H2L", b"PK\x01\x02", 20, 0, 20, 0, 0, 0, 0, 0x21, zlib.crc32(dot_abapgit),
+                            len(dot_abapgit), len(dot_abapgit), 12, 0, 0, 0, 0, 0, 0) + b".abapgit.xml"
+    entries = ((name, 8, 5), (b"d/", 0, 0))
+    size = len(body) + len(directory) + sum(46 + len(n) for n, _, _ in entries) + 22   # the comment starts here
+    for entry, method, csize in entries:
+        directory += struct.pack("<4s4B4HL2L5H2L", b"PK\x01\x02", 20, 0, 20, 0, 0, method, 0, 0x21, 0, csize, 0,
+                                 len(entry), 0, 0, 0, 0, 0, size) + entry
+    local = struct.pack("<4s2B4HL2L2H", b"PK\x03\x04", 20, 0, 0, 8, 0, 0x21, 0, 5, 0, len(name), 0) + name
+    return bytes(body + directory + struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, 3, 3, len(directory), len(body),
+                                                len(local)) + local)
+
+
+def zip_format_archives() -> list[tuple[str, bytes, str | None]]:
+    """(name, archive, the exception `parse_zip` raises or None): what `zipfile` does with
+    the ZIP format's corners -- end-record search, prepended data, name decoding, the local
+    header checks, data descriptors, duplicates, and zlib's verdict on deflate streams."""
+    from tests.fixture_builder import DOT_ABAPGIT, prog_files
+
+    def prog(obj: str, **abap: Any) -> list[dict[str, Any]]:
+        """.abapgit.xml, the program's source (with `abap` overrides) and its metadata."""
+        files = prog_files(obj, _prog_src(obj))
+        n = obj.lower()
+        return [{"name": b".abapgit.xml", "data": DOT_ABAPGIT},
+                {"name": f"src/{n}.prog.abap".encode(), "data": files[f"{n}.prog.abap"], **abap},
+                {"name": f"src/{n}.prog.xml".encode(), "data": files[f"{n}.prog.xml"]}]
+
+    def deflated(obj: str, stream: bytes, text: bytes, **more: Any) -> list[dict[str, Any]]:
+        return prog(obj, data=text, payload=stream, method=8, **more)
+
+    dup = prog("zdup2")
+    shared = prog("zshare")
+    old_name = b"src/zold.prog.abap"
+    renamed = prog("zold")
+    renamed[1]["extra"] = (struct.pack("<HHBL", 0x7075, 5 + len(b"src/znew.prog.abap"), 1, zlib.crc32(old_name))
+                           + b"src/znew.prog.abap")
+    truncated = _raw_zip(prog("ztrunc"))
+    full = DOT_ABAPGIT.replace(b"PREFIX", b"FULL")
+    sub = prog_files("zsub", _prog_src("zsub"))
+    grp = {"name": b"src/zgrp.fugr.xml",
+           "data": b'<abapGit version="v1.0.0" serializer="LCL_OBJECT_FUGR" serializer_version="v1.0.0"/>\n'}
+    unicode_folder = "/\u1c89/".encode()
+    second_end = struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, 0, 0, 0, 0, 0)
+    return [
+        ("data_descriptor", _raw_zip([dict(m, flags=8, descriptor=True) for m in prog("zdesc")]), None),
+        ("duplicate_first_corrupt", _raw_zip([dup[0], dict(dup[1], crc=0x12345678), dup[2],
+                                              dict(dup[1], data=b"REPORT zdup2.\nWRITE 'last'.\n")]), None),
+        ("nul_in_name", _raw_zip(prog("znul", name=b"src/znul.prog.abap\x00.exe")), None),
+        ("archive_comment", _raw_zip(prog("zcomment"), comment=b"exported by abapGit"), None),
+        ("prepended_bytes", b"#!/bin/sh\nexit 0\n" + _raw_zip(prog("zprepend")), None),
+        ("appended_bytes", _raw_zip(prog("zappend")) + b"\r\n-- trailing bytes --\r\n", None),
+        ("end_record_in_comment", _raw_zip(prog("zhidden"), comment=second_end), None),
+        ("end_signature_in_comment", _raw_zip(prog("zsigcomment"), comment=b"PK\x05\x06"), "BadZipFile"),
+        ("empty_with_comment", second_end[:-2] + struct.pack("<H", 4) + b"note", None),
+        ("truncated_archive", truncated[:len(truncated) * 3 // 5], "BadZipFile"),
+        ("crc_mismatch", _raw_zip(prog("zcrc", crc=0x0BADC0DE)), "BadZipFile"),
+        ("encrypted_member", _raw_zip(prog("zcrypt", flags=1)), "RuntimeError"),
+        ("encrypted_unread", _raw_zip(prog("zcrypt2") + [{"name": b"docs/secret.txt", "data": b"x", "flags": 1}]),
+         None),
+        ("deflate_cut_at_end_of_block", _raw_zip(deflated("zcut", _CUT_STREAM[:-1], _CUT_TEXT)), None),
+        ("deflate_dynamic", _raw_zip(deflated("zdyn", _DYN_STREAM, _DYN_TEXT)), None),
+        ("deflate_trailing_bytes", _raw_zip(deflated("ztrail", _TRAIL_STREAM + b"JUNK", _TRAIL_TEXT)), None),
+        ("deflate_bad_stored_lengths", _raw_zip(deflated("zstl", bytes.fromhex("0105000000") + b"hello", b"hello")),
+         "error"),
+        ("deflate_distance_too_far", _raw_zip(deflated("zfar", bytes.fromhex("030200"), b"xxx")), "error"),
+        ("cp437_name", _raw_zip(prog("zcp", name=b"src/zcp\x81.prog.abap")), None),
+        ("utf8_name", _raw_zip(prog("zutf", name="src/zutf\u00e4.prog.abap".encode(), flags=0x800)), None),
+        ("utf8_flag_invalid_name", _raw_zip(prog("zbad", name=b"src/zbad\xff.prog.abap", flags=0x800)),
+         "UnicodeDecodeError"),
+        ("unicode_path_field", _raw_zip(renamed), None),
+        ("local_name_mismatch", _raw_zip(prog("zlocal", local_name=b"src/zother.prog.abap")), "BadZipFile"),
+        ("overlapping_entries", _raw_zip(prog("zover", csize=len(prog("zover")[1]["data"]) + 40)), "BadZipFile"),
+        ("shared_local_header", _raw_zip(shared[:2] + [dict(shared[1], share=1)] + shared[2:]), None),
+        ("negative_local_offset", _raw_zip(prog("zneg"), cd_offset_delta=5), "ValueError"),
+        ("unsupported_method", _raw_zip(prog("zmeth", method=99)), "NotImplementedError"),
+        ("unsupported_method_unread", _raw_zip(prog("zmeth2") + [{"name": b"docs/x.bin", "data": b"x", "method": 99}]),
+         None),
+        ("needs_newer_version", _raw_zip(prog("zver", version=64)), "NotImplementedError"),
+        ("patched_data_flag", _raw_zip(prog("zpatch", flags=0x20)), "NotImplementedError"),
+        ("directories_and_empty_member", _raw_zip(prog("zdirs")[:1] + [{"name": b"src/", "data": b""},
+                                                                      {"name": b"src/sub/", "data": b""}]
+                                                  + prog("zdirs")[1:]
+                                                  + [{"name": b"src/sub/zempty.prog.abap", "data": b""}]), None),
+        ("backslash_name", _raw_zip(prog("zback")[:1] + [dict(prog("zback")[1], name=b"src\\zback.prog.abap")]), None),
+        ("subfolders", _raw_zip([{"name": b".abapgit.xml", "data": full},
+                                 {"name": b"src/pkg/zsub.prog.abap", "data": sub["zsub.prog.abap"]},
+                                 {"name": b"src/pkg/zsub.prog.xml", "data": sub["zsub.prog.xml"]},
+                                 {"name": b"src/pkg/deep/zsub2.prog.abap", "data": b"REPORT zsub2.\n"},
+                                 {"name": b"lib/pkg/zout.prog.abap", "data": b"REPORT zout.\n"}]), None),
+        ("unicode_file_name", _raw_zip(prog("zuni")[:1] + [{"name": "src/z\u1c89.prog.abap".encode(),
+                                                           "data": b"REPORT z.\n", "flags": 0x800}]), None),
+        ("unicode_starting_folder", _raw_zip([
+            {"name": unicode_folder[1:] + b".abapgit.xml", "data": DOT_ABAPGIT.replace(b"/src/", unicode_folder),
+             "flags": 0x800},
+            {"name": unicode_folder[1:] + b"zuni2.prog.abap", "data": b"REPORT zuni2.\n", "flags": 0x800}]), None),
+        ("empty_starting_folder", _raw_zip([dict(prog("zesf")[0], data=DOT_ABAPGIT.replace(b"/src/", b""))]
+                                           + prog("zesf")[1:]), None),
+        ("root_starting_folder", _raw_zip([{"name": b".abapgit.xml", "data": DOT_ABAPGIT.replace(b"/src/", b"/")},
+                                           {"name": b"zroot.prog.abap", "data": b"REPORT zroot.\n"},
+                                           {"name": b"sub/zsub3.prog.abap", "data": b"REPORT zsub3.\n"}]), None),
+        ("unknown_folder_logic", _raw_zip([dict(prog("zfl")[0], data=DOT_ABAPGIT.replace(b"PREFIX", b"BY_PACKAGE"))]
+                                          + prog("zfl")[1:]), None),
+        ("corrupt_unknown_file", _raw_zip(prog("zunk") + [{"name": b"src/readme.md", "data": b"# x\n", "crc": 7}]),
+         "BadZipFile"),
+        ("empty_serializer_attribute", _raw_zip(prog("zgrp")[:1] + [
+            grp, {"name": b"src/zgrp.fugr.lzgrptop.xml",
+                  "data": b'<abapGit version="v1.0.0" serializer="" serializer_version=""/>\n'},
+            {"name": b"src/zgrp.fugr.lzgrptop.abap", "data": b"FUNCTION-POOL zgrp.\n"}]), None),
+        ("local_flag_differs", _raw_zip(prog("zfla", name="src/zfla\u00e4.prog.abap".encode(), flags=0x800,
+                                             local_flags=0)), "BadZipFile"),
+        ("local_flag_invalid_utf8", _raw_zip(prog("zflb", name=b"src/zflb\x81.prog.abap", local_flags=0x800)),
+         "UnicodeDecodeError"),
+        ("deflate_data_past_the_end", _past_the_end_archive(DOT_ABAPGIT), "EOFError"),
+        ("overlapping_deflate", _raw_zip(deflated("zovd", _TRAIL_STREAM, _TRAIL_TEXT, csize=len(_TRAIL_STREAM) + 40)),
+         "BadZipFile"),
+        # a non-final stored block of 10 bytes of which 6 are present: zlib yields those 6
+        ("deflate_stored_block_cut", _raw_zip(deflated("zstc", bytes.fromhex("000a00f5ff") + b"REPORT", b"REPORT")),
+         None),
+        # the last directory comment is 20 bytes that read as a ZIP64 locator (pointing at offset 0)
+        ("zip64_locator_lookalike", _raw_zip(prog("zl64")[:-1] + [dict(prog("zl64")[-1], comment=struct.pack(
+            "<4sLQL", b"PK\x06\x07", 0, 0, 1))]), "BadZipFile"),
+    ]
+
+
 def _wave_zip(objects: dict[str, tuple[str, str]]) -> bytes:
     from tests.fixture_builder import build_zip, clas_files, prog_files
 
@@ -227,6 +419,21 @@ def record_archives(rec: golden_recorder.Recorder) -> None:
         except zipfile.BadZipFile:
             if name != "not_a_zip":
                 raise
+
+
+def record_zip_format(rec: golden_recorder.Recorder) -> None:
+    """`parse_zip` on `zip_format_archives`; an outcome other than the expected one ends the run."""
+    from app.parsers import zip_reader
+
+    for name, data, expected in zip_format_archives():
+        rec.tag = f"extra:archive:{name}"
+        try:
+            zip_reader.parse_zip(data)
+            outcome = None
+        except Exception as exc:  # noqa: BLE001 -- every exception type is a recorded outcome here
+            outcome = type(exc).__name__
+        if outcome != expected:
+            raise SystemExit(f"extra_cases: archive {name} gave {outcome}, expected {expected}")
 
 
 def record_waves(rec: golden_recorder.Recorder) -> None:
@@ -373,6 +580,7 @@ def main() -> None:
     record_stages(rec)
     record_xml_trees(rec)
     record_fugr(rec)
+    record_zip_format(rec)
     rec.tag = None
     write_manifest(out_dir)
     print(f"golden: extra cases wrote {rec.written} records")

@@ -30,12 +30,12 @@
     "normalize_tokens": 19,
     "object_verdict": 23,
     "parse_fugr_functions": 21,
-    "parse_zip": 244,
+    "parse_zip": 290,
     "render_markdown": 32,
     "run_audit": 19,
     "sequence_matcher": 193,
     "split_containers": 19,
-    "unescape_name": 51,
+    "unescape_name": 85,
     "xml_tree": 293
   }
 }

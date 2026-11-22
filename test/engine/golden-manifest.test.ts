@@ -28,7 +28,7 @@ test("hazard inputs are part of the corpus", () => {
     readFileSync(`golden/calls/${name}.jsonl`, "utf8").trim().split("\n")
       .map((l) => JSON.parse(l).tag as string);
   expect(tags("lex").filter((t) => t.startsWith("extra:text")).length).toBeGreaterThanOrEqual(14);
-  expect(tags("parse_zip").filter((t) => t.startsWith("extra:archive")).length).toBeGreaterThanOrEqual(13);
+  expect(tags("parse_zip").filter((t) => t.startsWith("extra:archive")).length).toBeGreaterThanOrEqual(59);
   expect(tags("run_audit").filter((t) => t.startsWith("extra:wave")).length).toBeGreaterThanOrEqual(6);
 });
 

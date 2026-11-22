@@ -1,0 +1,380 @@
+import { createHash } from "node:crypto";
+import { deflateSync, zipSync } from "fflate";
+import { describe, expect, test } from "vitest";
+import type { FormatDriftNote } from "../../src/engine/models/audit";
+import type { ObjType } from "../../src/engine/models/enums";
+import type { ObjectFamily } from "../../src/engine/models/parsed";
+import {
+  crc32, DEFAULT_LIMITS, inflateRaw, readCentralDirectory, readMember, validateArchive,
+} from "../../src/engine/parsers/archiveGuard";
+import { guardFamilies } from "../../src/engine/parsers/serializerGuard";
+import { decodeUtf8, parseZip } from "../../src/engine/parsers/zipReader";
+import { EngineInputError } from "../../src/engine/util/errors";
+import { buildZip, DOT_ABAPGIT, progFiles } from "./helpers/fixtureBuilder";
+import { replay } from "./helpers/golden";
+
+// parse_zip raises more than BadZipFile (zlib.error is named "error"); every one is invalid_zip.
+const ZIP_ERRORS = Object.fromEntries(
+  ["RuntimeError", "error", "NotImplementedError", "ValueError", "UnicodeDecodeError", "EOFError"]
+    .map((name) => [name, EngineInputError]),
+);
+describe("parse_zip", () => replay("parse_zip", parseZip, ZIP_ERRORS));
+describe("guard_families", () => replay("guard_families", guardFamilies));
+
+const code = (fn: () => void): string => {
+  try { fn(); } catch (e) { if (e instanceof EngineInputError) return e.code; throw e; }
+  return "no error";
+};
+const good = buildZip(progFiles("ZDEMO", "REPORT zdemo.\nWRITE 'x'.\n"));
+
+test("a readable archive passes", () => {
+  expect(code(() => validateArchive(good, "old"))).toBe("no error");
+});
+
+const indexOfBytes = (hay: Uint8Array, needle: number[]): number =>
+  hay.findIndex((_, i) => needle.every((b, k) => hay[i + k] === b));
+
+test("unreadable input is invalid_zip", () => {
+  expect(code(() => validateArchive(new TextEncoder().encode("hello"), "old"))).toBe("invalid_zip");
+  expect(code(() => validateArchive(good.slice(0, good.length - 30), "new"))).toBe("invalid_zip");
+});
+
+test("a member whose content no longer matches its CRC is invalid_zip", () => {
+  const stored = zipSync({ "src/zx.prog.abap": new TextEncoder().encode("REPORT zx. \"MARKER_MARKER\n") }, { level: 0 });
+  const at = indexOfBytes(stored, [...new TextEncoder().encode("MARKER_MARKER")]);
+  expect(at).toBeGreaterThan(0);
+  stored[at] = stored[at]! ^ 0xff;
+  expect(code(() => validateArchive(stored, "old"))).toBe("invalid_zip");
+});
+
+test("an encrypted member is invalid_zip", () => {
+  const enc = good.slice();
+  const at = indexOfBytes(enc, [0x50, 0x4b, 0x01, 0x02]);   // first central-directory header
+  enc[at + 8] = enc[at + 8]! | 0x01;                         // general-purpose flag bit 0
+  expect(code(() => validateArchive(enc, "old"))).toBe("invalid_zip");
+});
+
+test("limits are enforced from the central directory before anything is inflated", () => {
+  expect(code(() => validateArchive(good, "old", { ...DEFAULT_LIMITS, max_zip_bytes: 10 }))).toBe("upload_too_large");
+  expect(code(() => validateArchive(good, "old", { ...DEFAULT_LIMITS, max_decompressed_bytes: 5 }))).toBe("decompressed_too_large");
+  expect(code(() => validateArchive(good, "old", { ...DEFAULT_LIMITS, max_members: 1 }))).toBe("too_many_members");
+  const bomb = zipSync({ "src/big.prog.abap": new Uint8Array(4 * 1024 * 1024) }, { level: 9 });
+  expect(bomb.length).toBeLessThan(64 * 1024);
+  expect(code(() => validateArchive(bomb, "new", { ...DEFAULT_LIMITS, max_decompressed_bytes: 1024 * 1024 }))).toBe("decompressed_too_large");
+});
+
+test("error texts are bilingual and name the part", () => {
+  let err: EngineInputError | null = null;
+  try { validateArchive(new Uint8Array(4), "new"); } catch (e) { err = e as EngineInputError; }
+  expect(err).toBeInstanceOf(EngineInputError);
+  expect(err!.message_en).toBe("The 'new' upload is not a readable ZIP archive (corrupt, truncated, or password-protected).");
+  expect(err!.message_de).toBe("Der Upload 'new' ist kein lesbares ZIP-Archiv (besch\u00e4digt, unvollst\u00e4ndig oder passwortgesch\u00fctzt).");
+});
+
+test("member names without the UTF-8 flag are read as CP437, like Python's zipfile", () => {
+  const z = zipSync({ "src/a.prog.abap": new Uint8Array(1) });
+  const at = indexOfBytes(z, [0x50, 0x4b, 0x01, 0x02]);
+  z[at + 46] = 0x81;                       // first name byte in the central directory
+  expect(readCentralDirectory(z)[0]!.name.startsWith("\u00fc")).toBe(true);
+});
+
+// --- Hand-written tests beyond the corpus --------------------------------------------------------
+// Expected values marked "reference:" were printed by the reference interpreter for the same input.
+
+const enc = new TextEncoder();
+const SRC = enc.encode("REPORT zx.\nWRITE 'x'.\n");
+const hex = (h: string): Uint8Array => Uint8Array.from(h.match(/../g) ?? [], (b) => parseInt(b, 16));
+
+interface RawMember {
+  name: string;
+  data: Uint8Array;
+  payload?: Uint8Array; // the bytes after the local header, default `data`
+  method?: number;
+  flags?: number;
+  crc?: number;
+  usize?: number; // declared uncompressed size, default data.length
+  zip64Extra?: boolean; // sizes 0xFFFFFFFF in the central directory, the real ones in a ZIP64 field
+}
+
+/** zip64End: a ZIP64 end record and locator before the classic end record, whose fields hold
+ * 0xFFFF/0xFFFFFFFF unless `filled` (then the real values, as some writers do). */
+interface ZipOptions { zip64End?: boolean; filled?: boolean }
+
+/** An archive written field by field (the TypeScript twin of tools/golden/extra_cases.py's _raw_zip). */
+function rawZip(members: RawMember[], opts: ZipOptions = {}): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const push = (b: Uint8Array): void => { chunks.push(b); size += b.length; };
+  const fields = (spec: [number, number][]): Uint8Array => {
+    const out = new Uint8Array(spec.reduce((n, [, w]) => n + w, 0));
+    const v = new DataView(out.buffer);
+    let at = 0;
+    for (const [value, width] of spec) {
+      if (width === 2) v.setUint16(at, value, true);
+      else if (width === 4) v.setUint32(at, value, true);
+      else v.setBigUint64(at, BigInt(value), true);
+      at += width;
+    }
+    return out;
+  };
+  const central: Uint8Array[] = [];
+  for (const m of members) {
+    const name = enc.encode(m.name);
+    const payload = m.payload ?? m.data;
+    const method = m.method ?? 0;
+    const flags = m.flags ?? 0;
+    const crc = m.crc ?? crc32(m.data);
+    const usize = m.usize ?? m.data.length;
+    const offset = size;
+    push(fields([[0x04034b50, 4], [20, 2], [flags, 2], [method, 2], [0, 2], [0x21, 2], [crc, 4],
+      [payload.length, 4], [usize, 4], [name.length, 2], [0, 2]]));
+    push(name);
+    push(payload);
+    const extra = m.zip64Extra ? fields([[1, 2], [16, 2], [usize, 8], [payload.length, 8]]) : new Uint8Array(0);
+    const [cs, us] = m.zip64Extra ? [0xffffffff, 0xffffffff] : [payload.length, usize];
+    central.push(fields([[0x02014b50, 4], [20, 2], [m.zip64Extra ? 45 : 20, 2], [flags, 2], [method, 2], [0, 2],
+      [0x21, 2], [crc, 4], [cs, 4], [us, 4], [name.length, 2], [extra.length, 2], [0, 2], [0, 2], [0, 2], [0, 4],
+      [offset, 4]]), name, extra);
+  }
+  const cdOffset = size;
+  for (const c of central) push(c);
+  const cdSize = size - cdOffset;
+  const n = members.length;
+  if (opts.zip64End) {
+    const record = size;
+    push(fields([[0x06064b50, 4], [44, 8], [45, 2], [45, 2], [0, 4], [0, 4], [n, 8], [n, 8], [cdSize, 8], [cdOffset, 8]]));
+    push(fields([[0x07064b50, 4], [0, 4], [record, 8], [1, 4]]));
+    push(opts.filled
+      ? fields([[0x06054b50, 4], [0, 2], [0, 2], [n, 2], [n, 2], [cdSize, 4], [cdOffset, 4], [0, 2]])
+      : fields([[0x06054b50, 4], [0, 2], [0, 2], [0xffff, 2], [0xffff, 2], [0xffffffff, 4], [0xffffffff, 4], [0, 2]]));
+  } else {
+    push(fields([[0x06054b50, 4], [0, 2], [0, 2], [n, 2], [n, 2], [cdSize, 4], [cdOffset, 4], [0, 2]]));
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out;
+}
+
+/** .abapgit.xml and src/zx.prog.abap, the program member with `over` applied. */
+const progZip = (over: Partial<RawMember>, opts: ZipOptions = {}): Uint8Array =>
+  rawZip([{ name: ".abapgit.xml", data: DOT_ABAPGIT }, { name: "src/zx.prog.abap", data: SRC, ...over }], opts);
+
+test("the raw writer itself builds an archive both readers accept", () => {
+  const side = parseZip(progZip({}));
+  expect([...side.families.keys()]).toEqual(["PROG\u0000ZX"]);
+  expect(code(() => validateArchive(progZip({}), "old"))).toBe("no error");
+});
+
+describe("deviations: archives the reference reads and the port refuses", () => {
+  // reference: parse_zip returns the family PROG ZX for every archive in this block, with the
+  // source bytes (or, for the size cases, the bytes noted).
+  const cases: [string, Uint8Array][] = [
+    ["ZIP64 end record and locator", progZip({}, { zip64End: true })],
+    ["ZIP64 end record and locator, classic fields filled in", progZip({}, { zip64End: true, filled: true })],
+    ["ZIP64 extra field with the real sizes", progZip({ zip64Extra: true })],
+    // zipfile.ZIP_BZIP2 and ZIP_LZMA payloads of SRC as written by the reference interpreter
+    ["bzip2 member", progZip({ method: 12, payload: hex(
+      "425a6839314159265359415fa3af000006d680001040810220d4800050200022218267a8201a00546a1e3cb6971f071ab0d177245385090415fa3af0") })],
+    ["LZMA member", progZip({ method: 14, payload: hex(
+      "090405005d00008000002911464680ac5983a5b7de7357e1e5ebe22f73a51b08b1d2fe86f5ffff41a80000") })],
+    // reference: the declared 22 bytes (data after them is cut off)
+    ["stored member with more data than declared", progZip({ payload: new Uint8Array([...SRC, 0x78, 0x79, 0x7a]) })],
+    ["deflated member yielding more than declared", progZip({ method: 8, payload: deflateSync(new Uint8Array([...SRC, 0x78])) })],
+    // reference: the 20 bytes there are, their CRC-32 being the declared one
+    ["stored member with less data than declared", progZip({ payload: SRC.subarray(0, 20), crc: crc32(SRC.subarray(0, 20)) })],
+    ["deflated member yielding less than declared",
+      progZip({ method: 8, payload: deflateSync(SRC.subarray(0, 20)), crc: crc32(SRC.subarray(0, 20)) })],
+  ];
+  for (const [label, zip] of cases) {
+    test(label, () => {
+      expect(code(() => parseZip(zip))).toBe("invalid_zip");
+      expect(code(() => validateArchive(zip, "new"))).toBe("invalid_zip");
+    });
+  }
+});
+
+describe("every check zlib makes on a deflate stream", () => {
+  // Hand-assembled raw-deflate streams, each malformed in one way, with the message zlib (the
+  // reference interpreter's, through zipfile's decompressobj(-15)) rejects it with. Each is
+  // refused for every declared size, so dropping any one check makes some size acceptable.
+  const DYN = "05e15b9024499224cbfeffffffffffffffff7fe2ffffffffffffffffffffffffffffff2f220a";
+  test("the control stream, assembled the same way, inflates to 'a'", () => {
+    expect(inflateRaw(hex(DYN), 1)).toEqual(enc.encode("a"));
+  });
+  const rejected: [string, string][] = [
+    ["invalid block type", "07"],
+    ["invalid stored block lengths", "010500000068656c6c6f"],
+    ["too many length or distance symbols (287 lengths)",
+      "f5e15b9024499224cbfeffffffffffffffff7fe2ffffffffffffffffffffffffffffff2ffeffff230a"],
+    ["too many length or distance symbols (31 distances)",
+      "05fe5b9024499224cbfeffffffffffffffff7fe2ffffffffffffffffffffffffffffff2f22feff7f0b"],
+    ["invalid code lengths set (over-subscribed)", "05e1db9224499224cbfeffffffffffffffff7fe2ffffffffffffffffffffffffffffff2f220a"],
+    ["invalid code lengths set (incomplete)", "05e15b90244992244bbcbfbfbfbfbfbfbfbf3fe2fbfbfbfbfbfbfbfbfbfbfbfbfbfbfb2b220a"],
+    ["invalid bit length repeat (no previous length)",
+      "05e15b9024499224cb3efeffffffffffffffff7ff0ffffffffffffffffffffffffffffff171105"],
+    ["invalid bit length repeat (past the last length)",
+      "05e15b9024499224cbfeffffffffffffffff7fe2ffffffffffffffffffffffffffffff2fe2bf"],
+    ["invalid code -- missing end-of-block", "05e15b9024499224cbfeffffffffffffffff7f22feffffffffffffffffffffffffffffff22aa02"],
+    ["invalid literal/lengths set (over-subscribed)",
+      "05e15b9024499224cbfeffffffffffffffff7f22feffffffffffffffffffffffffffff7f2222"],
+    ["invalid literal/lengths set (incomplete)", "05e15b9024499224cbfeffffffffffffffff7fd2ffffffffffffffffffffffffffffff2f2122"],
+    ["invalid distances set (over-subscribed)", "05e25b9024499224cbfeffffffffffffffff7fe2ffffffffffffffffffffffffffffff2f22a2"],
+    ["invalid distances set (incomplete)", "05e15b9024499224cbfeffffffffffffffff7fe2ffffffffffffffffffffffffffffff2f1209"],
+    ["invalid literal/length code (unused pattern of a one-code code)",
+      "05e15b9024499224cbfeffffffffffffffffffffffffffffffffffffffffffffffffff21e23f"],
+    ["invalid distance code (unused pattern of a one-code code)",
+      "0de05b9024499224cbfeffffffffffffffff7fd2ffffffffffffffffffffffffffffff2f1276"],
+    ["invalid distance code (no distance codes)", "0de05b9024499224cbfeffffffffffffffff7fd2ffffffffffffffffffffffffffffff2f123400"],
+    ["invalid literal/length code (fixed symbol 286)", "4b1c0300"],
+    ["invalid distance code (fixed symbol 30)", "4b043e00"],
+    ["invalid distance too far back", "4b044200"],
+  ];
+  for (const [message, stream] of rejected) {
+    test(message, () => {
+      for (let n = 0; n <= 300; n++) expect(code(() => inflateRaw(hex(stream), n)), `size ${n}`).toBe("invalid_zip");
+    });
+  }
+});
+
+describe("inflation is bounded by the declared size", () => {
+  const zeros = new Uint8Array(64 * 1024 * 1024);
+  const bombStream = deflateSync(zeros, { level: 9 });
+  test("a stream that yields far more than declared is refused once it passes the declared size", () => {
+    expect(bombStream.length).toBeLessThan(128 * 1024);
+    const zip = progZip({ method: 8, payload: bombStream, data: zeros.subarray(0, 1024), usize: 1024 });
+    const [, member] = readCentralDirectory(zip);
+    expect(code(() => readMember(zip, member!))).toBe("invalid_zip");
+    expect(code(() => parseZip(zip))).toBe("invalid_zip");
+  });
+  test("inflateRaw yields exactly the declared size or throws", () => {
+    const stream = deflateSync(SRC);
+    expect(inflateRaw(stream, SRC.length)).toEqual(SRC);
+    expect(code(() => inflateRaw(stream, SRC.length - 1))).toBe("invalid_zip");
+    expect(code(() => inflateRaw(stream, SRC.length + 1))).toBe("invalid_zip");
+    expect(code(() => inflateRaw(bombStream, 0))).toBe("invalid_zip");
+  });
+});
+
+test("a name listed many times is read once (testzip() and parse_zip read it once per entry)", () => {
+  // 1,999 empty entries and one 4 MiB member share a name. Reading the member once per entry, as
+  // the reference does, took about a minute here; the test then exceeds Vitest's 5 s timeout.
+  const big = new Uint8Array(4 * 1024 * 1024).fill(0x41);
+  const zip = rawZip([{ name: ".abapgit.xml", data: DOT_ABAPGIT },
+    ...Array.from({ length: 1999 }, () => ({ name: "src/zx.prog.abap", data: new Uint8Array(0) })),
+    { name: "src/zx.prog.abap", data: big, method: 8, payload: deflateSync(big) }]);
+  expect(code(() => validateArchive(zip, "old"))).toBe("no error");
+  expect(parseZip(zip).families.get("PROG\u0000ZX")!.files.get("zx.prog.abap")!.raw).toEqual(big);
+});
+
+test("validateArchive opens members by name, as testzip() does", () => {
+  // reference: _ensure_readable_zip passes the first archive (the corrupt first copy is never read)
+  // and rejects the second (testzip reads docs/secret.txt, which parse_zip skips).
+  const firstCopyCorrupt = rawZip([{ name: ".abapgit.xml", data: DOT_ABAPGIT },
+    { name: "src/zx.prog.abap", data: SRC, crc: 1 }, { name: "src/zx.prog.abap", data: SRC }]);
+  expect(code(() => validateArchive(firstCopyCorrupt, "old"))).toBe("no error");
+  expect(parseZip(firstCopyCorrupt).families.get("PROG\u0000ZX")!.files.get("zx.prog.abap")!.raw).toEqual(SRC);
+  const encryptedOutside = rawZip([{ name: ".abapgit.xml", data: DOT_ABAPGIT }, { name: "src/zx.prog.abap", data: SRC },
+    { name: "docs/secret.txt", data: SRC, flags: 1 }]);
+  expect(code(() => parseZip(encryptedOutside))).toBe("no error");
+  expect(code(() => validateArchive(encryptedOutside, "old"))).toBe("invalid_zip");
+});
+
+test("the limit texts are bilingual and name the part", () => {
+  const texts = (limits: Partial<typeof DEFAULT_LIMITS>, data = good): [string, string, string] => {
+    try { validateArchive(data, "old", { ...DEFAULT_LIMITS, ...limits }); } catch (e) {
+      const err = e as EngineInputError;
+      return [err.code, err.message_en, err.message_de];
+    }
+    return ["no error", "", ""];
+  };
+  expect(texts({ max_zip_bytes: 3 * 1024 * 1024 - 1 }, new Uint8Array(3 * 1024 * 1024))).toEqual(["upload_too_large",
+    "The 'old' archive is larger than the 2 MB limit for one upload.",
+    "Das Archiv 'old' ist gr\u00f6\u00dfer als das Limit von 2 MB f\u00fcr einen Upload."]);
+  expect(texts({ max_decompressed_bytes: 5 })).toEqual(["decompressed_too_large",
+    "The 'old' archive decompresses to more than the 0 MB limit \u2014 refusing to expand it.",
+    "Das Archiv 'old' entpackt sich auf mehr als das Limit von 0 MB \u2014 es wird nicht entpackt."]);
+  expect(texts({ max_members: 2 })).toEqual(["too_many_members",
+    "The 'old' archive has more than 2 entries \u2014 refusing to read it.",
+    "Das Archiv 'old' enth\u00e4lt mehr als 2 Eintr\u00e4ge \u2014 es wird nicht gelesen."]);
+  expect(code(() => parseZip(new Uint8Array(4)))).toBe("invalid_zip");
+  try { parseZip(new Uint8Array(4)); } catch (e) {
+    expect((e as EngineInputError).message_en).toBe("One of the uploaded files is not a valid ZIP archive.");
+    expect((e as EngineInputError).message_de).toBe("Eine der hochgeladenen Dateien ist kein g\u00fcltiges ZIP-Archiv.");
+  }
+});
+
+test("decodeUtf8 is zip_reader._decode", () => {
+  // reference: _decode(raw) for each input
+  const cases: [string, [string, boolean, boolean, boolean, boolean]][] = [
+    ["", ["", false, false, true, true]],
+    ["efbbbf", ["", true, false, true, true]],
+    ["efbbbfefbbbf780a", ["\ufeffx\n", true, false, true, true]],
+    ["610d0a62", ["a\r\nb", false, true, false, true]],
+    ["610d620a", ["a\rb\n", false, false, true, true]],
+    ["c080", ["", false, false, true, false]],
+    ["eda080", ["", false, false, true, false]],
+    ["f4908080", ["", false, false, true, false]],
+    ["e282", ["", false, false, true, false]],
+    ["efbbbfff", ["", true, false, true, false]],
+    ["78", ["x", false, false, false, true]],
+    ["0a", ["\n", false, false, true, true]],
+    ["c3a4e280a8", ["\u00e4\u2028", false, false, false, true]],
+    ["efbb", ["", false, false, true, false]],
+  ];
+  for (const [raw, expected] of cases) expect(decodeUtf8(hex(raw)), raw).toEqual(expected);
+});
+
+test("member names without the UTF-8 flag decode as CP437 over the whole upper half", () => {
+  const z = zipSync({ "src/a.prog.abap": new Uint8Array(1) });
+  const at = indexOfBytes(z, [0x50, 0x4b, 0x01, 0x02]);
+  const name = new Uint8Array(128).map((_, i) => 0x80 + i);
+  const patched = new Uint8Array([...z.subarray(0, at + 28), 128, 0, ...z.subarray(at + 30, at + 46), ...name,
+    ...z.subarray(at + 46 + 15)]);
+  const eocd = patched.length - 22;
+  new DataView(patched.buffer).setUint32(eocd + 12, 46 + 128, true);
+  const decoded = readCentralDirectory(patched)[0]!.name;
+  // reference: sha256(bytes(range(128, 256)).decode("cp437").encode("utf-8"))
+  expect(createHash("sha256").update(decoded, "utf8").digest("hex"))
+    .toBe("6395cab87eae09bf6758684afcf3c8ed89423d4805a965c1ff438bbdd71f5816");
+});
+
+describe("guardFamilies branches the recorded calls do not reach", () => {
+  const fam = (obj_type: ObjType, obj_name: string, serializer: string, serializer_version: string, is_aff = false): ObjectFamily =>
+    ({ obj_type, obj_name, files: new Map(), serializer, serializer_version, is_aff });
+  const version = (file: string, from: string, to: string): FormatDriftNote => ({
+    file,
+    note_en: `Serializer version changed from ${from} to ${to} \u2014 re-export both sides with the same abapGit version before trusting FAIL findings on this object.`,
+    note_de: `Serializer-Version ge\u00e4ndert von ${from} zu ${to} \u2014 beide Seiten mit derselben abapGit-Version re-exportieren, bevor FAIL-Befunden zu diesem Objekt vertraut wird.`,
+    downgrade: true,
+  });
+  const serializer = (file: string, from: string, to: string): FormatDriftNote => ({
+    file,
+    note_en: `Serializer changed from ${from} to ${to}.`,
+    note_de: `Serializer ge\u00e4ndert von ${from} zu ${to}.`,
+    downgrade: false,
+  });
+  // reference: guard_families(old, new) for each pair
+  test("an empty OLD serializer_version reads (none)", () => {
+    expect(guardFamilies(fam("CLAS", "ZCL_A", "LCL_OBJECT_CLAS", ""), fam("CLAS", "ZCL_A", "LCL_OBJECT_CLAS", "v1.1.0")))
+      .toEqual([version("zcl_a.clas.xml", "(none)", "v1.1.0")]);
+  });
+  test("a changed serializer, alone and after each of the other notes", () => {
+    expect(guardFamilies(fam("PROG", "ZREP", "LCL_OBJECT_PROG", "v1.0.0"), fam("PROG", "ZREP", "LCL_OBJECT_PROGX", "v1.0.0")))
+      .toEqual([serializer("zrep.prog.xml", "LCL_OBJECT_PROG", "LCL_OBJECT_PROGX")]);
+    expect(guardFamilies(fam("INTF", "ZIF_X", "LCL_OBJECT_INTF", "v1.0.0"), fam("INTF", "ZIF_X", "LCL_AFF", "", true)))
+      .toEqual([{
+        file: "zif_x.intf.json",
+        note_en: "Serialization format switched between classic XML and AFF JSON \u2014 metadata is not comparable field-by-field.",
+        note_de: "Serialisierungsformat zwischen klassischem XML und AFF-JSON gewechselt \u2014 Metadaten sind nicht Feld f\u00fcr Feld vergleichbar.",
+        downgrade: false,
+      }, serializer("zif_x.intf.json", "LCL_OBJECT_INTF", "LCL_AFF")]);
+    expect(guardFamilies(fam("CLAS", "ZCL_B", "LCL_A", "v1.0.0"), fam("CLAS", "ZCL_B", "LCL_B", "v1.1.0")))
+      .toEqual([version("zcl_b.clas.xml", "v1.0.0", "v1.1.0"), serializer("zcl_b.clas.xml", "LCL_A", "LCL_B")]);
+    expect(guardFamilies(fam("FUGR", "ZGRP", "", "v1.0.0"), fam("FUGR", "ZGRP", "LCL_OBJECT_FUGR", "v1.0.0"))).toEqual([]);
+  });
+  test("the file name is lower-cased as CPython 3.12 does it", () => {
+    expect(guardFamilies(fam("CLAS", "ZCL_\u0130\u1c89\u03a3", "", "v1"), fam("CLAS", "ZCL_\u0130\u1c89\u03a3", "", "v2")))
+      .toEqual([version("zcl_i\u0307\u1c89\u03c3.clas.xml", "v1", "v2")]);
+  });
+});
