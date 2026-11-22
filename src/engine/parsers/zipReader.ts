@@ -105,6 +105,10 @@ interface MemberData {
 /** rsplit("/", 1)[-1]: the text after the last "/", or all of it. */
 const afterLastSlash = (s: string): string => s.slice(s.lastIndexOf("/") + 1);
 
+/**
+ * `parse_zip(data)`: one abapGit archive as a ParsedSide. Precondition: call `validateArchive` first;
+ * it applies no limits itself (a member that declares 4 GiB is read as declared). `runAudit` does both.
+ */
 export function parseZip(data: Uint8Array): ParsedSide {
   const side: ParsedSide = {
     families: new Map(),
