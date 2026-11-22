@@ -903,7 +903,9 @@ Result (reference and port alike, record `extra:wave:demo_fixed`): wave verdict 
 
 **Deviations from the plan's Task 2 text.** The second demo step and its record (ruling F4a: `tools/golden/demo_fixed/`, the wave in `extra_cases.py`, `DEMO_FIXED`, the second test) are additions to the brief, and so are the files they need beyond the brief's list: `locales/*.json`, `.gitattributes`, `.gitignore`, `eslint.config.mjs`, `README.md`, `tools/golden/extra_cases.py` and `golden/`. The README cost table is not measured on Forge in this task (ruling F12, Task 8); the README sentence that announced it for Task 2 now names Task 8.
 
-## Validator type (plan 2, Task 3: spike, step 1 done, site steps pending)
+## Validator type (plan 2, Task 3: spike)
+
+**Decision (coordinator, 2026-11-22): the function type is primary.** The expression fallback (digest 8.1) is not needed, so the wording restriction of spec section 5.5 does not apply. Evidence below the step-1 record.
 
 **Step 1 (module, spike handler, scope, deploy, upgrade).** `manifest.yml` gets `jira:workflowValidator` `drift-gate-validator` (name "Drift Gate: acceptance cleared", `projectTypes: ['company-managed', 'team-managed']`, `function: gate-validator`), the function `gate-validator` (handler `index.validate`) and the scope `read:jira-work`, nothing else. `src/app/forge/validator.ts` holds the spike handler: it logs one line per invocation (issue key, whether the second argument carried `principal`, an ISO timestamp, no other payload content) and returns the fixed `{ result: false, errorMessage: "Drift Gate spike: blocked." }`; `src/index.ts` re-exports it. `test/app/manifest.test.ts` gets two tests (the validator entry and its scope, the fixed spike return).
 
@@ -917,4 +919,19 @@ Result (reference and port alike, record `extra:wave:demo_fixed`): wave verdict 
 
 **Deploy and upgrade.** `npx forge deploy -e development --approve MAJOR_VERSION_RULE --non-interactive`: lint "No issues found.", "Deployed drift-gate to the development environment with 1 approval acknowledged.", version 3.0.0, eligible for Runs on Atlassian. `npx forge install --upgrade --demo-site --confirm-scopes --non-interactive` alone failed with "[MISSING_INPUT] install --non-interactive requires --site|--demo-site|--unitId --product|...", so it was rerun with `-p Jira -e development` (covered by the standing go-ahead): "Your app will be upgraded with the following additional scopes: read:jira-work", "Upgrade complete!"; `forge install list`: development, one-atlas-ctzy.atlassian.net: Jira, version 3, Up-to-date.
 
-Steps 2 to 5 (site checks, decision) follow after the coordinator's work in the editor.
+
+**Site checks (coordinator, in Chrome, 2026-11-22; development, demo site one-atlas-ctzy.atlassian.net).**
+- Site layout: CCR = "Custom Code Remediation", company-managed, own workflow "Software Simplified Workflow for Project CCR", the rule sits on the transition "Any status -> Done". GST = "Gate Spike Team", team-managed (Kanban), spike only.
+- Deploy versions: 3.0.0 (handler false, step 1), 3.1.0 (true), 3.2.0 (false, equal to the committed state).
+- Step 2/3, company-managed (CCR): CCR-1 Backlog -> Done with 3.0.0 was blocked, toast "Transition failed / Drift Gate spike: blocked.", status stayed Backlog. With 3.1.0 (true) CCR-1 -> Done was allowed.
+- Step 4, team-managed (GST): with 3.1.0 (true) GST-1 -> Done was allowed; with 3.2.0 (false) it was blocked, same toast, status stayed To Do. (GST-1 had been moved Done -> To Do beforehand without any validator, as expected.)
+- Where the rule is found. Company-managed: Space settings -> Workflows -> Edit workflow (new workflow editor) -> click the transition -> Rules -> Validate details (+) -> "Add rule" dialog, section Validate details, first entry "Drift Gate: acceptance cleared" (description shown) -> Select -> the "Add Rule" page says "This rule requires no configuration." -> Add -> Update workflow ("Workflow updated"). Team-managed: Space settings -> Work types -> <type> -> Edit workflow (one workflow for all work types) -> transition -> Rules -> Validate details (+) -> the same dialog lists the rule first, and a "MARKETPLACE RULES" section in the left column lists "drift-gate" -> Add -> Update workflow -> "Save workflow for selected work types" (all five) -> Save -> "Workflow updated".
+- The registered app name "drift-gate" is what admins see in the Add Rule page header (with the app icon) and in the MARKETPLACE RULES list of the team-managed editor, so the final app name matters there.
+- `npx forge logs -e development -s 2h` (the handler's own lines; the second timestamp is the handler's `at=`, the first the log entry's):
+  - `21:48:18.135Z ... issue=CCR-1 principal=true at=21:48:18.115Z` (blocked, 3.0.0)
+  - `21:50:34.314Z ... issue=CCR-1 principal=true at=21:50:34.311Z` (allowed, 3.1.0)
+  - `21:53:19.610Z ... issue=GST-1 principal=true at=21:53:19.610Z` (allowed, 3.1.0)
+  - `21:55:07.186Z ... issue=GST-1 principal=true at=21:55:07.183Z` (blocked, 3.2.0)
+- Principal: the second argument carried `principal` in all four invocations (the digest's NOT CONFIRMED item is answered: it is populated for validators).
+- Duration: the logs carry no end-to-end duration. Only the gap between the handler's timestamp and the log entry (0 to 20 ms) was recorded, and the UI showed the outcome within the 4-second wait after each transition each time. No figure for the invocation time was measured, so the plan's "under 3 seconds" criterion is met only to the extent that the UI answered within the 4 s wait; a real measurement belongs to Task 11.
+- Criterion (Step 5, coordinator ruling F29: "steps 2 and 3 worked"): met on the company-managed project; step 4 also worked.
