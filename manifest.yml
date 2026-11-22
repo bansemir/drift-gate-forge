@@ -12,9 +12,17 @@ modules:
       title:
         i18n: panel.title
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:workflowValidator:
+    - key: drift-gate-validator
+      name: "Drift Gate: acceptance cleared"
+      description: Blocks the transition until the Drift Gate acceptance verdict allows it.
+      function: gate-validator
+      projectTypes: ['company-managed', 'team-managed']
   function:
     - key: resolver
       handler: index.handler
+    - key: gate-validator
+      handler: index.validate
 resources:
   - key: panel
     path: src/frontend/panel/index.tsx
@@ -27,4 +35,5 @@ translations:
   fallback:
     default: en-US
 permissions:
-  scopes: []
+  scopes:
+    - read:jira-work

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
+import { validate } from "../../src/app/forge/validator";
 
 const manifest = () => parse(readFileSync("manifest.yml", "utf8"));
 const ALLOWED_SCOPES = ["read:jira-work", "write:jira-work"];
@@ -31,4 +32,24 @@ test("every translation key exists in both languages", () => {
   const de = JSON.parse(readFileSync("locales/de-DE.json", "utf8"));
   expect(Object.keys(de).sort()).toEqual(Object.keys(en).sort());
   for (const k of Object.keys(en)) expect(String(de[k]).trim(), k).not.toBe("");
+});
+
+test("the workflow validator is a function-type module whose handler is exported", () => {
+  const m = manifest();
+  const validators = m.modules["jira:workflowValidator"];
+  expect(validators).toHaveLength(1);
+  const v = validators[0];
+  expect(v.key).toBe("drift-gate-validator");
+  expect(v.name).toBe("Drift Gate: acceptance cleared");
+  expect(v.projectTypes).toEqual(["company-managed", "team-managed"]);
+  expect(v.expression).toBeUndefined();
+  const fn = m.modules.function.find((f: { key: string }) => f.key === v.function);
+  expect(fn?.handler).toBe("index.validate");
+  expect(m.permissions.scopes).toEqual(["read:jira-work"]);
+});
+
+test("the spike validator returns its fixed result", () => {
+  const r = validate({ issue: { key: "PLAT-1" } }, {});
+  expect(r.errorMessage).toBe("Drift Gate spike: blocked.");
+  expect(typeof r.result).toBe("boolean");
 });
