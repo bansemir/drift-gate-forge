@@ -37,3 +37,22 @@ function namesConfluence(c: unknown): boolean {
 export function isConfluenceContext(contexts: ReadonlyArray<{ resourceOwner?: string; toString(): string }>): boolean {
   return contexts.some(namesConfluence);
 }
+
+/**
+ * The error code the Confluence adapters give an answer that says Confluence is not connected to the
+ * installation (plan 3, Task 1). Observed on the demo site on 2026-11-23 before the connect: a request
+ * as the app from the issue panel got HTTP 403 `{"code":403,"message":"The app is not installed on
+ * this instance"}`, a plain response, no Forge proxy error. A use case tells this failure apart from
+ * others (a space the app may not write to, an unreachable Confluence) by isConfluenceNotConnected.
+ */
+export const CONFLUENCE_NOT_CONNECTED = "confluence_not_connected";
+
+/** Whether a Confluence answer is the not-connected one: status 403 and a body that says the app is not installed on this instance (any case). */
+export function isNotInstalledAnswer(status: number, body: string): boolean {
+  return status === 403 && /the app is not installed on this instance/i.test(body);
+}
+
+/** Whether an error carries CONFLUENCE_NOT_CONNECTED as its `code`. */
+export function isConfluenceNotConnected(err: unknown): boolean {
+  return typeof err === "object" && err !== null && (err as { code?: unknown }).code === CONFLUENCE_NOT_CONNECTED;
+}

@@ -210,15 +210,19 @@ async function contextsCheck(env: DiagEnv, context: DiagContext) {
 /** A space id (digits) or key as the probe takes it: letters, digits, `~`, `_` and `-`, at most 255 characters. */
 const SPACE_RE = /^[A-Za-z0-9~_-]{1,255}$/;
 
-/** What a failed step of the probe reports: the error's name and message, and the HTTP status and Forge error code when it has them. */
+/**
+ * What a failed step of the probe reports: the error's name and message, and the HTTP status, the
+ * Forge error code and the adapter's code (CONFLUENCE_NOT_CONNECTED, plan 3, Task 1) when it has them.
+ */
 function errorView(err: unknown): Record<string, unknown> {
-  const e = err as { name?: unknown; message?: unknown; status?: unknown; errorCode?: unknown };
+  const e = err as { name?: unknown; message?: unknown; status?: unknown; errorCode?: unknown; code?: unknown };
   const view: Record<string, unknown> = {
     name: typeof e?.name === "string" ? e.name : "Error",
     message: (typeof e?.message === "string" ? e.message : String(err)).slice(0, 400),
   };
   if (typeof e?.status === "number") view.status = e.status;
   if (typeof e?.errorCode === "string") view.errorCode = e.errorCode;
+  if (typeof e?.code === "string") view.code = e.code;
   return view;
 }
 

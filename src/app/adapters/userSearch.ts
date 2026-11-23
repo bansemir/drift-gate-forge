@@ -12,13 +12,15 @@
 //   `_links.base`) and lastModified.
 // - searchIssues: `POST /rest/api/3/search/jql` with the JQL, maxResults and the fields summary,
 //   status and updated (read:jira-work), as Jira's search endpoint after the old one's removal.
-// A status other than 200 throws with the product's own error text; a missing consent passes as
-// Forge's NeedsAuthenticationError, so that the platform asks the user to allow access. The request
-// functions are injected, so that test/app/userSearch.test.ts runs without Forge.
+// A status other than 200 throws with the product's own error text; Confluence's not-connected answer
+// throws with the code CONFLUENCE_NOT_CONNECTED (confluenceGateway.ts confluenceFailure); a missing
+// consent passes as Forge's NeedsAuthenticationError, so that the platform asks the user to allow
+// access. The request functions are injected, so that test/app/confluenceGateway.test.ts runs without
+// Forge.
 import api, { route } from "@forge/api";
 import type { APIResponse } from "@forge/api";
 import type { IssueHit, PageHit, SpaceInfo, UserSearch } from "../ports";
-import type { ConfluenceRequest } from "./confluenceGateway";
+import { confluenceFailure, type ConfluenceRequest } from "./confluenceGateway";
 import type { JiraRequest } from "./jiraGateway";
 
 const confluenceAsUser: ConfluenceRequest = (path, init) => api.asUser().requestConfluence(path, init);
@@ -105,7 +107,7 @@ export class ForgeUserSearch implements UserSearch {
         ? route`/wiki/api/v2/spaces?status=current&sort=name&limit=${SPACES_PAGE}`
         : route`/wiki/api/v2/spaces?status=current&sort=name&limit=${SPACES_PAGE}&cursor=${cursor}`;
       const res = await this.confluence(path, { headers: { Accept: "application/json" } });
-      if (res.status !== 200) throw await failure("Confluence spaces", res);
+      if (res.status !== 200) throw await confluenceFailure("spaces", res);
       const body: unknown = await res.json();
       const results = isObject(body) && Array.isArray(body.results) ? body.results : [];
       for (const r of results) {
@@ -120,7 +122,7 @@ export class ForgeUserSearch implements UserSearch {
   async searchPages(cql: string, limit: number): Promise<PageHit[]> {
     const n = boundedLimit(limit);
     const res = await this.confluence(route`/wiki/rest/api/search?cql=${cql}&limit=${n}`, { headers: { Accept: "application/json" } });
-    if (res.status !== 200) throw await failure("Confluence search", res);
+    if (res.status !== 200) throw await confluenceFailure("search", res);
     const body: unknown = await res.json();
     const results = isObject(body) && Array.isArray(body.results) ? body.results : [];
     const base = isObject(body) && isObject(body._links) ? str(body._links.base) : "";

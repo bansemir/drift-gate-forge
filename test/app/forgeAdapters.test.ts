@@ -494,6 +494,21 @@ describe("diag (ruling F28)", () => {
     expect(deps.confluence.created).toEqual([]);
   });
 
+  test("confluenceProbe reports the not-connected code of a failed step", async () => {
+    const deps = makeDeps();
+    const e = env(deps, {
+      confluence: () => ({
+        ...env(deps).confluence(),
+        spaceAsApp: async () => {
+          throw Object.assign(new Error("Confluence is not connected to this installation: HTTP 403"), { status: 403, code: "confluence_not_connected" });
+        },
+      }),
+    });
+    expect(await runDiag({ check: "confluenceProbe" }, DEV, e)).toMatchObject({
+      read: { ok: false, error: { name: "Error", status: 403, code: "confluence_not_connected" } },
+    });
+  });
+
   test("confluenceProbe stops at the first step Confluence refuses, and writes nothing for a space it cannot find", async () => {
     const unknown = makeDeps({ confluence: fakeConfluence({ connected: true }) });
     expect(await runDiag({ check: "confluenceProbe", space: "NOPE" }, DEV, env(unknown))).toMatchObject({

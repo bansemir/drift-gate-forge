@@ -10,6 +10,7 @@ import { contextsOf, describeInstallation, ForgeConfluenceGateway, type Confluen
 import { ForgeUserSearch, MAX_HITS, MAX_SPACES } from "../../src/app/adapters/userSearch";
 import type { JiraRequest } from "../../src/app/adapters/jiraGateway";
 import { fakeLog } from "../../src/app/testing/fakes";
+import { isConfluenceNotConnected } from "../../src/app/domain/products";
 
 type Call = { path: string; method: string; body: unknown };
 
@@ -135,6 +136,38 @@ describe("ForgeConfluenceGateway (as the app)", () => {
     expect(odd.confluence).toBe(true);
     expect(describeInstallation(undefined)).toEqual({ present: false, type: "undefined", ari: "", keys: [], contexts: [], confluence: false });
     expect(contextsOf({ contexts: [1] })).toEqual([1]);
+  });
+});
+
+describe("Confluence not connected (plan 3, Task 1: the site's 403 before the connect)", () => {
+  const NOT_INSTALLED = () => text('{"code":403,"message":"The app is not installed on this instance"}', 403);
+  const NO_PERMISSION = () => text('{"message":"Not permitted to use Confluence"}', 403);
+
+  test("every app call throws the not-connected error for the site's 403, and a plain error for any other 403", async () => {
+    const calls: [string, (g: ForgeConfluenceGateway) => Promise<unknown>][] = [
+      ["createPage", (g) => g.createPage("1", "t", "b")],
+      ["updatePage", (g) => g.updatePage("1", "t", "b", "m")],
+      ["findPageByTitle", (g) => g.findPageByTitle("1", "t")],
+      ["spaceAsApp", (g) => g.spaceAsApp(null)],
+    ];
+    for (const [name, call] of calls) {
+      const err = await call(new ForgeConfluenceGateway({ request: scripted(NOT_INSTALLED()).request })).catch((e: unknown) => e);
+      expect(isConfluenceNotConnected(err), name).toBe(true);
+      expect(err, name).toMatchObject({ status: 403, message: expect.stringMatching(/^Confluence is not connected to this installation: .*HTTP 403/) });
+      const other = await call(new ForgeConfluenceGateway({ request: scripted(NO_PERMISSION()).request })).catch((e: unknown) => e);
+      expect(isConfluenceNotConnected(other), name).toBe(false);
+      expect(other, name).toMatchObject({ status: 403 });
+    }
+  });
+
+  test("the user's Confluence searches throw it too; the Jira search never does", async () => {
+    for (const call of [(s: ForgeUserSearch) => s.listSpaces(), (s: ForgeUserSearch) => s.searchPages("type = page", 5)]) {
+      expect(isConfluenceNotConnected(await call(new ForgeUserSearch(scripted(NOT_INSTALLED()).request)).catch((e: unknown) => e))).toBe(true);
+      expect(isConfluenceNotConnected(await call(new ForgeUserSearch(scripted(NO_PERMISSION()).request)).catch((e: unknown) => e))).toBe(false);
+    }
+    const jira = await new ForgeUserSearch(scripted().request, scripted(NOT_INSTALLED()).request).searchIssues("x", 5).catch((e: unknown) => e);
+    expect(jira).toMatchObject({ status: 403 });
+    expect(isConfluenceNotConnected(jira)).toBe(false);
   });
 });
 

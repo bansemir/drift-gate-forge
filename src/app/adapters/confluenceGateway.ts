@@ -17,11 +17,13 @@
 //   (read:page:confluence), then the exact title among the answers.
 // Every other status throws, with Confluence's own error text (never page content) in the message.
 // What a request answers while Confluence is not connected is not documented (plan 3, F24 item 5);
-// the dev-only `diag` probe records it on the site. The request function and the context reader are
-// injected, so that test/app/confluenceGateway.test.ts runs without Forge.
+// the demo site answered HTTP 403 "The app is not installed on this instance" (dev-only `diag` probe,
+// 2026-11-23), so that answer throws an error whose `code` is CONFLUENCE_NOT_CONNECTED
+// (domain/products.ts), and every other 403 a plain one. The request function and the context reader
+// are injected, so that test/app/confluenceGateway.test.ts runs without Forge.
 import api, { getAppContext, route } from "@forge/api";
 import type { APIResponse, RequestInit, Route } from "@forge/api";
-import { isConfluenceContext, type ProductContext } from "../domain/products";
+import { CONFLUENCE_NOT_CONNECTED, isConfluenceContext, isNotInstalledAnswer, type ProductContext } from "../domain/products";
 import type { ConfluenceGateway, Logger, PageRef, SpaceInfo } from "../ports";
 import { consoleLog } from "./system";
 
@@ -99,16 +101,25 @@ export function describeInstallation(installation: unknown): InstallationView {
 
 const httpStatus = (res: APIResponse): string => (res.statusText ? `HTTP ${res.status} ${res.statusText}` : `HTTP ${res.status}`);
 
-/** An error that names the request, Confluence's status and the start of its error text. */
-async function failure(what: string, res: APIResponse): Promise<Error> {
+/**
+ * An error that names the request, Confluence's status and the start of its error text; for
+ * Confluence's not-connected answer (isNotInstalledAnswer) the message says so and `code` is
+ * CONFLUENCE_NOT_CONNECTED. Shared with adapters/userSearch.ts.
+ */
+export async function confluenceFailure(what: string, res: APIResponse): Promise<Error> {
   let body = "";
   try {
-    body = clip(await res.text());
+    body = await res.text();
   } catch {
     body = "";
   }
-  return Object.assign(new Error(`Confluence ${what}: ${httpStatus(res)}${body === "" ? "" : ` ${body}`}`), { status: res.status });
+  const detail = `${what}: ${httpStatus(res)}${body === "" ? "" : ` ${clip(body)}`}`;
+  return isNotInstalledAnswer(res.status, body)
+    ? Object.assign(new Error(`Confluence is not connected to this installation: ${detail}`), { status: res.status, code: CONFLUENCE_NOT_CONNECTED })
+    : Object.assign(new Error(`Confluence ${detail}`), { status: res.status });
 }
+
+const failure = confluenceFailure;
 
 /** The page's link: Confluence's `_links.base` joined to `_links.webui` when both are there, else `webui` as written, else "". */
 function pageUrl(links: unknown, base: unknown): string {
