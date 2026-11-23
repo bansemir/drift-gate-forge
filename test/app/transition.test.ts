@@ -184,6 +184,23 @@ describe("runValidator (the arguments only)", () => {
     expect(e.lines).toEqual(["drift-gate-validator issue=CCR-1 result=true reason=cleared ms=7"]);
   });
 
+  test("the work item's project read with the key decides for a demo run (final fix wave, I1): demo runs off there block it", async () => {
+    const { deps, runId } = await demoDone(2);
+    for (const o of (await deps.store.listObjectRows(runId)).filter((r) => r.verdict === "review")) {
+      await decide(deps, bob, issue, { runId, objType: o.objType, objName: o.objName, decision: "approved", comment: "" });
+    }
+    expect(await runValidator({ issue: { key: "CCR-1" } }, env(deps))).toEqual({ result: true });
+    // the work item now sits in project 20000, which switched demo runs off; the run's own project still allows them
+    await deps.store.updateSettings("20000", { allowDemoRuns: false });
+    const moved = env(deps, { resolveIssue: async () => ({ id: issue.id, projectId: "20000" }) });
+    expect(await runValidator({ issue: { key: "CCR-1" } }, moved)).toEqual({
+      result: false, errorMessage: "Drift Gate: the last acceptance run is a demo run, and demo runs are switched off for this project. Start a run on your own archives.",
+    });
+    expect(moved.lines.at(-1)).toMatch(/result=false reason=demo_disabled/);
+    // no project in the answer: the run's project decides
+    expect(await runValidator({ issue: { key: "CCR-1" } }, env(deps, { resolveIssue: async () => ({ id: issue.id, projectId: null }) }))).toEqual({ result: true });
+  });
+
   test("a blocked gate gives the use case's message, and the log line has the key, answer, reason and duration only", async () => {
     const { deps } = await demoDone(1);
     const e = env(deps);
