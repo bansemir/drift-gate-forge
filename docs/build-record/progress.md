@@ -1603,3 +1603,19 @@ Branch `feat/forge-cut-a`. The Jira adapters (the `JiraGateway` port as the app,
 - Task 13: `exportRecord` and its use case (`requestRecord`, `canEdit`, the run of the issue); the record is attached through `attachText` (`buffer`), which works on the site.
 - Task 12: `ForgeJiraGateway.readMirror` exists for ruling F11's mirror check; `UserIssueAccess` is the agent's access rule too.
 - Step 4 of this task when the user has invited the second account.
+
+### Fix round 1 (Task 9 review)
+
+**Important: no test pinned which principal the Jira adapters call as.** The permission model rests on four bindings that lived only in defaults: `readMyPermissions(issueId, request = asUser)`, `new UserIssueAccess(request = asUser)`, `ForgeJiraGateway`'s `options.request ?? asApp`, and `forgeResolverEnv` (a `UserIssueAccess` per invocation, `actorFor` with its default reader). Every other test injects the request function, so swapping `asUser` for `asApp` would have let every licensed viewer start and decide with all tests green. New `test/app/jiraBinding.test.ts` (6) replaces `@forge/api` with `vi.mock` (the real `route` and errors kept through `importOriginal`) by a fake whose `asUser()` and `asApp()` record every request, and asserts:
+- `readMyPermissions` and `new UserIssueAccess().browse` call as the user only, never as the app, and call `asUser()` without an account id (the invocation's user, never an offline impersonation);
+- `actorFor(context)` with its default reader asks `mypermissions` as the user;
+- `new ForgeJiraGateway()` calls as the app only, in all five methods and both upload variants;
+- `forgeResolverEnv().deps()` gives each invocation its own `UserIssueAccess`, which calls as the user, and a `ForgeJiraGateway`, which calls as the app; `forgeResolverEnv().actor(context)` reads `mypermissions` as the user and nothing as the app.
+
+Eight mutants of the bindings, each run against the new test and against the four other test files of the task: the new test catches all eight, the other files none (the gap the review found). The mutants: `readMyPermissions`' default `asApp`; `UserIssueAccess`' default `asApp`; the gateway's default `asUser`; the shared `asUser` binding calling `api.asApp()`; `asUser("acct-other")` (an impersonation); the resolver env without `UserIssueAccess` (the deny-all default); one `UserIssueAccess` shared by every invocation; the env's actor without the permission read.
+
+**Minor: `diag mirror` and `diag attach` acted as the app without an actor check.** Both now ask `env.actor(context)` first (after the work item and, for `attach`, the variant are validated) and answer `{ok: false, reason: "not_permitted"}` unless the actor may edit the work item, the shape `queue` gives through `startDemoRun`. Test in `forgeAdapters.test.ts` (+1): a user with `canEdit: false` (and `canTransition: true`) is refused for `mirror` and both upload variants, and nothing is read or uploaded; an editor without the transition permission may use both, so `canEdit` alone is the gate. Three mutants (either gate removed, the attach gate on `canTransition`), each caught.
+
+**Carry for Task 10 (from the review, not done here):** `getPanelState` reads the work item's attachments as the app (`panel.ts`), so getPanel fails when the app cannot read them; Task 10 decides whether the panel degrades instead.
+
+**Verification.** Under Node 24.22.3: `npm test` 6,577 passed in 35 files (+6 `jiraBinding.test.ts`, +1 `forgeAdapters.test.ts`); `npm run typecheck` and `npm run lint` exit 0; `npm run forge:lint` "No issues found."; the byte check prints nothing, over the tracked files and the new untracked one. `diag.ts` is runtime code, so `npx forge deploy -e development --non-interactive` deployed **5.1.0** (no module or scope change, no approval), eligible for Runs on Atlassian; `forge install list`: version 5, Up-to-date.

@@ -249,6 +249,28 @@ describe("diag (ruling F28)", () => {
     expect(/[^\x00-\x7f]/.test(DIAG_ATTACH_TEXT)).toBe(true);
   });
 
+  // The Task 9 review: mirror and attach act as the app, so they need the actor's canEdit, as queue does.
+  test("mirror and attach are refused as not_permitted for a user who may not edit, and nothing is read or uploaded", async () => {
+    const mirrorReads: string[] = [];
+    const deps = makeDeps();
+    const base = env(deps);
+    const gateway = (variant: UploadVariant) => ({
+      ...base.gateway(variant),
+      readMirror: async (issueId: string) => void mirrorReads.push(issueId),
+    });
+    const viewer = env(deps, { actor: async () => ({ accountId: "acct-dev", canEdit: false, canTransition: true }), gateway });
+    expect(await runDiag({ check: "mirror" }, DEV, viewer)).toEqual({ ok: false, reason: "not_permitted" });
+    for (const variant of ["buffer", "formdata"]) {
+      expect(await runDiag({ check: "attach", variant }, DEV, viewer)).toEqual({ ok: false, reason: "not_permitted" });
+    }
+    expect(viewer.uploads).toEqual([]);
+    expect(mirrorReads).toEqual([]);
+    // canEdit is the gate: an editor without the transition permission may still use both
+    const editor = env(deps, { actor: async () => ({ accountId: "acct-dev", canEdit: true, canTransition: false }) });
+    expect(await runDiag({ check: "mirror" }, DEV, editor)).toMatchObject({ ok: true });
+    expect(await runDiag({ check: "attach", variant: "buffer" }, DEV, editor)).toMatchObject({ ok: true, attachmentId: "30001" });
+  });
+
   test("an upload that fails answers its error", async () => {
     const e = env(makeDeps(), {
       gateway: () => ({

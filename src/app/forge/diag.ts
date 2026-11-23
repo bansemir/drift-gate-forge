@@ -15,7 +15,9 @@
 //   `mirror` (the issue property aiGate read back as the app, next to the gate the store gives) and
 //   `attach` (ruling F10: a fixed small text attached to the current work item through the Jira gateway
 //   in the upload variant `variant`, `buffer` or `formdata`, so that the site shows which form works
-//   before the record of Task 13 relies on it).
+//   before the record of Task 13 relies on it). Both act as the app, so both first require the
+//   actor's canEdit on the work item (the Task 9 review), and answer `not_permitted` otherwise, as
+//   `queue` does through startDemoRun.
 import { randomBytes } from "node:crypto";
 import { CATALOG_VERSION, defaultWaveConfig, ENGINE_VERSION } from "../../engine";
 import { deleteByPrefix, forgeSql, objKey, SqlStore, type SqlExecutor } from "../adapters/sqlStore";
@@ -133,10 +135,15 @@ async function queueCheck(env: DiagEnv, context: DiagContext, step: 1 | 2) {
   return { ...result, step };
 }
 
+/** The refusal of `mirror` and `attach` for a user who may not edit the work item (the shape of startDemoRun's). */
+const NOT_PERMITTED = { ok: false, reason: "not_permitted" } as const;
+
 /** The issue property aiGate as Jira holds it (read as the app), and the gate the store gives now: after a state change both agree. */
 async function mirrorCheck(env: DiagEnv, context: DiagContext) {
   const issue = issueFromContext(context);
   if (!issue) return { ok: false, error: "the context names no work item" };
+  // read as the app: only for a user who may edit the work item
+  if (!(await env.actor(context)).canEdit) return NOT_PERMITTED;
   const [mirror, store] = await Promise.all([env.gateway("buffer").readMirror(issue.id), gateForIssue(env.deps(), issue.id)]);
   return { ok: true, issueKey: issue.key, property: "aiGate", mirror, store };
 }
@@ -146,6 +153,8 @@ async function attachCheck(env: DiagEnv, context: DiagContext, variant: unknown)
   const issue = issueFromContext(context);
   if (!issue) return { ok: false, error: "the context names no work item" };
   if (variant !== "buffer" && variant !== "formdata") return { ok: false, error: 'variant must be "buffer" or "formdata"' };
+  // uploaded as the app: only for a user who may edit the work item
+  if (!(await env.actor(context)).canEdit) return NOT_PERMITTED;
   const filename = `drift-gate-diag-${variant}.md`;
   const attachmentId = await env.gateway(variant).attachText(issue.id, filename, DIAG_ATTACH_TEXT);
   return { ok: true, issueKey: issue.key, variant, filename, attachmentId, bytes: new TextEncoder().encode(DIAG_ATTACH_TEXT).length };
