@@ -2099,3 +2099,40 @@ Decisions (mine):
 **README "On Forge"** gains the fix wave's site figures (the run of 1,000 objects through the panel, the modal, the record, the validator and the JQL; the migrations on the first panel load; the store contract) and says that the download of an archive near the 20 MB limit is not measured yet (E1 of the exit check).
 
 **Verification.** `npm test` 6,909 passed in 42 files under Node 24.22.3 and under Node 26.13.1 (6,905 before; the output has no warning); `npm run typecheck` and `npm run lint` exit 0; `npm run forge:lint` "No issues found."; `npx forge eligibility -e development` eligible for Runs on Atlassian (5.14.0 before the deploy, 5.15.0 after it); the byte check prints nothing; `git -C /Library/Vibes/toolkit/abap-drift-auditor status --short` prints nothing. Commits: `3b28a6a` (the agent's mark and the comment) and the docs commit with this section. `npx forge deploy -e development --non-interactive`: **5.15.0**, eligible for Runs on Atlassian, no approval, no scope change; `forge install list`: installation version 5, Up-to-date. `DRIFT_GATE_DEV_CHECKS` is still `on` for development (`forge variables list`), so the panel's developer checks stay reachable, collapsed, in every project of the development installation.
+
+## 2026-11-23 — Plan 2, Task 14, phase 2: the cut A exit check
+
+**Exit check of cut A: run on 2026-11-23, 18:15 to 18:32 CET, by the coordinator.** It ran on development installation 5.15.0 of the demo site one-atlas-ctzy.atlassian.net, in a second project created for it: GEC "Gate Exit Check" (company-managed, its own configuration, no rule beforehand). The coordinator followed `docs/SETUP.md` (commit `6ac0b6f`) literally. The table holds rows 1 to 9 of plan 4's rehearsal table (Task 1), with row 1 as the addendum words it.
+
+**Deviation (the user's decision of 2026-11-23, accepted).** The check used the development installation on a second project of the demo site, not an installation through the sharing link of a production deployment (M2). There is no production deployment and no link yet; the link installation is checked in plan 4's rehearsal.
+
+| # | Check | Expected | Result |
+|---|---|---|---|
+| 1 | The app in the second project | The app appears in the second project; no error; the scopes match the manifest | **ok.** The app is present in GEC through the development installation, with no error. The consent lists `offline_access`, `read:jira-work` and `write:jira-work`: the manifest's two scopes, plus the `offline_access` the platform adds to every consent. |
+| 2 | Open a work item in a company-managed project | The panel shows the empty state with the demo-run button | **ok.** GEC-1 "Drift Gate tour": the apps button "View app actions" > "Drift Gate" opens the panel. It shows NO RUN and the demo button. |
+| 3 | Run the demo | A result within 60 seconds; the wave verdict and the per-object verdicts equal `golden/calls/run_audit.jsonl`, record `extra:wave:demo` | **ok.** The result came in 10 s or less. Wave FAIL, 11 objects, every verdict equal to the golden record `extra:wave:demo`. |
+| 4 | Open a FAIL object and a REVIEW object | Findings with rule id, title, location and both excerpts | **ok.** `ZCL_PM_AUTH` (FAIL) shows `DR-AUTH-001` with its title, file and line, the "Before" excerpt, a documentation link and the FAIL decision text. `ZCL_PM_COST_CALC` (FAIL, `DR-SUP-001`) shows "Before" and "After". `ZCL_PM_UTIL` (REVIEW) offers "Approve" and "Reject". A finding about a removed statement has only its "Before" excerpt, as the engine reports it. This found a defect in SETUP.md (below). |
+| 5 | Approve every REVIEW object | Each decision shows who and when; the demo run allows the same person | **ok.** Each shows "APPROVED on <time> by <person>" and "Decided by the person who started the run.". The demo allowed the starter's self-approval. |
+| 6 | Try the gated transition before and after clearing | Blocked with a message naming the open items; allowed after | **ok.** The rule was added through SETUP's steps on GEC's transition "Any status -> Done": "This rule requires no configuration.", then "Workflow updated". On GEC-2, with no run: "Drift Gate: no acceptance run yet. ...". After demo step 1: "Drift Gate: blocked — 6 failed, 0 rejected, 2 open review(s). ...". After demo step 2 and two approvals: CLEARED, and the work item moved to Done. |
+| 7 | Create the record | Markdown attached to the work item (cut A) | **ok.** `drift-gate-record-d226b28b.md` was attached to GEC-1. |
+| 8 | Ask the Rovo agent the first conversation starter | An answer that cites rule ids and contains no source code | **ok.** "Why is this work item blocked?": the answer names six rule ids with their locations, marks the run as demo data, and contains no code-like text. |
+| 9 | Attach the second sample pair and run it | A result that differs from the demo; the approver rule blocks self-approval and says why | **ok.** GEC-3 with the site's own pair (`dg-site-before.zip` / `dg-site-after.zip`; plan 4 publishes its sample pairs later): BLOCKED, 1 FAIL / 1 REVIEW / 1 PASS, as expected for this pair and unlike the demo. For the starter, the decision area of `ZCL_DG_PRICING` says "Independent approval is on: the person who started the run cannot decide on it." and shows no "Approve" or "Reject". The independent-approval line under the objects is shown. |
+
+**Exit criterion of cut A: met.** Every one of rows 1 to 9 is "ok", under the deviation above.
+
+**The extra rows (the final review's I3, addendum).**
+
+| # | Check | Result |
+|---|---|---|
+| E1 | A pair of about 19 MB attached and audited (the download through `requestJira`) | **OPEN.** Waits for the user to attach the `bulk1000-old.zip` / `bulk1000-new.zip` pair (19,271,331 and 19,274,325 bytes) to a work item. The browser tool uploads at most 10 MB. Until then, the download of an archive near the 20 MB limit is not measured on Forge. |
+| E2 | A run of 1,000 objects through panel paging, the modal, the validator, the record and the agent | **ok**, from the fix wave's site re-check on CCR-5 (development 5.14.0, recorded under phase 1 above): 50 panel pages, the modal, the validator with counts, and a record of 1.6 MB. The agent was not asked about that run. Its actions cap the objects and findings they list (`MAX_AGENT_OBJECTS`, `MAX_AGENT_FINDINGS`), but its answers were checked on the demo runs only. Not re-run on GEC. |
+| E3 | A viewer without edit permission | **OPEN.** Waits for the user to invite a second user. The demo site's sample users have no credentials. The code path is covered by the unit tests and the binding test of Task 9. |
+| E4 | The German UI, including Jira's German name of the permission "Transition issues" | **OPEN.** Waits for the user to switch their Jira language to German. That check also settles "weiterschalten" (`de-DE.json` lines 54, 204 and 210; ruling P32): if Jira's term differs, the three strings follow it. |
+
+Open rows are not "ok". Each waits for what its row names.
+
+**Plan 3 stays in.** The exit check is dated 2026-11-23, before 10 December 2026 (handoff §3).
+
+**The SETUP defect (row 4).** Tour step 3 promised "the code under "Before" and "After"" for `ZCL_PM_AUTH`. Its finding (`DR-AUTH-001`, a removed AUTHORITY-CHECK) has only a "Before" excerpt. The step now says that a removed statement has only "Before", and points to `ZCL_PM_COST_CALC` (`DR-SUP-001`), whose finding shows both. No other sentence of the guide promised both excerpts (checked by searching for "Before", "After" and "excerpt"). This is a docs-only change, with no test.
+
+**Verification (phase 2).** The brief's step 3, with eligibility against development: `npm test`, `npm run typecheck`, `npm run lint`, `npm run forge:lint`, `npx forge eligibility -e development` (5.15.0 eligible), `git -C /Library/Vibes/toolkit/abap-drift-auditor status --short` (empty); the byte check is empty. There was no deployment: only `docs/` changed, and 5.15.0 is what was checked. Not merged, not pushed; the coordinator decides on the merge.

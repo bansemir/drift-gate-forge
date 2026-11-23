@@ -48,9 +48,10 @@ The demo runs the same audit on bundled sample archives of a fictional plant-mai
    - The summary reads "11 object(s): 6 FAIL · 2 REVIEW · 3 PASS". The table lists the FAIL objects first.
 3. Open a FAIL object: select "Details" in the row of `ZCL_PM_AUTH`.
    - Expected: a window titled `ZCL_PM_AUTH` with the verdict "FAIL" and the tabs "Findings" and "History".
-   - The finding shows the rule id `DR-AUTH-001`, its title "AUTHORITY-CHECK removed", the file and line, the code under "Before" and "After", and links under "Documentation:".
+   - The finding shows the rule id `DR-AUTH-001`, its title "AUTHORITY-CHECK removed", the file and line, the removed code under "Before", and links under "Documentation:". A finding about a removed statement has no "After".
    - Under "Decision": "Only REVIEW objects are decided. A FAIL is resolved by a new run with corrected code."
    - Select "Close".
+   - Other findings show both sides. Open `ZCL_PM_COST_CALC` the same way: its finding `DR-SUP-001` shows the code under "Before" and under "After". Select "Close".
 4. Open a REVIEW object: select "Details" in the row of `ZCL_PM_UTIL`.
    - Expected: the verdict "REVIEW", two findings (`DR-AUTH-001` and `DR-HYG-002`), and under "Decision" the buttons "Approve" and "Reject".
    - Do not decide yet: step 6 starts a new run, and decisions belong to one run. Select "Close".
