@@ -1,0 +1,101 @@
+// The Forge SQL schema of the app (plan 2, Task 8) as named migrations, and the two functions that
+// apply them: `enqueueMigration` (the install and upgrade trigger and the hourly scheduled trigger)
+// pushes one event, and `runMigration` (its 900-second consumer) runs the migration runner, which
+// applies each name once per installation, in this order (storage-reference/sql-api-schema). Every
+// statement is idempotent, as the documentation demands. The store's ready() probes the table of the
+// LAST migration (settings), so a new migration must either come before it or move the probe.
+//
+// Changes to the plan's schema (build record, plan 2, Task 8): `runs` carries `demo_step` (ruling
+// F4b) and `active_issue_id` with its unique key `uq_runs_active` inline (the coordinator's override
+// of ruling F13: one active run per issue; a separate CREATE UNIQUE INDEX could be missing while the
+// table exists), and `decisions` carries `obj_type` and `obj_name` (ruling F15).
+import { Queue } from "@forge/events";
+import { migrationRunner } from "@forge/sql";
+
+/** The migration queue and its consumer's retry window (the documentation's 60 seconds: DDL is limited to 25 requests a minute). */
+export const MIGRATION_QUEUE = "schema-migration-queue";
+const RETRY_WINDOW_MS = 60_000;
+const RETRY_PAUSE_MS = 2_000;
+
+/** The migrations in the order they are applied; a name is a permanent identifier. */
+export const MIGRATIONS: readonly (readonly [name: string, statement: string])[] = [
+  ["v001_runs", `CREATE TABLE IF NOT EXISTS runs (
+  run_id VARCHAR(32) NOT NULL PRIMARY KEY, issue_id VARCHAR(32) NOT NULL, issue_key VARCHAR(64) NOT NULL, project_id VARCHAR(32) NOT NULL,
+  status VARCHAR(16) NOT NULL, is_demo TINYINT NOT NULL, demo_step TINYINT NULL, started_by VARCHAR(128) NOT NULL, started_at VARCHAR(32) NOT NULL,
+  claimed_at VARCHAR(32) NULL, finished_at VARCHAR(32) NULL, config TEXT NOT NULL,
+  old_attachment_id VARCHAR(32) NULL, new_attachment_id VARCHAR(32) NULL, old_name VARCHAR(255) NOT NULL, new_name VARCHAR(255) NOT NULL,
+  sha256_old VARCHAR(64) NOT NULL, sha256_new VARCHAR(64) NOT NULL, identical_inputs TINYINT NOT NULL,
+  catalog_version VARCHAR(32) NOT NULL, engine_version VARCHAR(32) NOT NULL, wave_verdict VARCHAR(8) NULL, audit_header MEDIUMTEXT NULL,
+  error_code VARCHAR(64) NULL, error_en TEXT NOT NULL, error_de TEXT NOT NULL,
+  record_attachment_id VARCHAR(32) NULL, record_page_id VARCHAR(32) NULL,
+  active_issue_id VARCHAR(32) NULL, UNIQUE KEY uq_runs_active (active_issue_id))`],
+  ["v002_runs_issue_idx", "CREATE INDEX IF NOT EXISTS idx_runs_issue ON runs (issue_id, started_at)"],
+  ["v003_object_results", `CREATE TABLE IF NOT EXISTS object_results (
+  run_id VARCHAR(32) NOT NULL, obj_key VARCHAR(64) NOT NULL, seq INT NOT NULL, obj_type VARCHAR(8) NOT NULL, obj_name VARCHAR(1024) NOT NULL,
+  change_kind VARCHAR(16) NOT NULL, verdict VARCHAR(8) NOT NULL, fails INT NOT NULL, reviews INT NOT NULL, infos INT NOT NULL,
+  not_audited TINYINT NOT NULL, file_hash_old VARCHAR(64) NOT NULL, file_hash_new VARCHAR(64) NOT NULL, truncated TINYINT NOT NULL,
+  audit MEDIUMTEXT NOT NULL, PRIMARY KEY (run_id, obj_key))`],
+  ["v004_object_results_key_idx", "CREATE INDEX IF NOT EXISTS idx_obj_key ON object_results (obj_key)"],
+  ["v005_decisions", `CREATE TABLE IF NOT EXISTS decisions (
+  decision_id VARCHAR(32) NOT NULL PRIMARY KEY, run_id VARCHAR(32) NOT NULL, obj_key VARCHAR(64) NOT NULL,
+  obj_type VARCHAR(8) NOT NULL, obj_name VARCHAR(1024) NOT NULL, decision VARCHAR(16) NOT NULL,
+  account_id VARCHAR(128) NOT NULL, decided_at VARCHAR(32) NOT NULL, comment TEXT NOT NULL, self_approval TINYINT NOT NULL)`],
+  ["v006_decisions_run_idx", "CREATE INDEX IF NOT EXISTS idx_dec_run ON decisions (run_id)"],
+  ["v007_settings", `CREATE TABLE IF NOT EXISTS settings (
+  project_id VARCHAR(32) NOT NULL PRIMARY KEY, independent_approval TINYINT NOT NULL, confluence_space_id VARCHAR(64) NULL)`],
+];
+
+/** The one migration runner chain of the app (enqueue ignores a name it already holds). */
+export const migrations = MIGRATIONS.reduce((runner, [name, statement]) => runner.enqueue(name, statement), migrationRunner);
+
+/** Applies the migrations not yet applied; the names it applied. */
+export async function applyMigrations(): Promise<string[]> {
+  return migrations.run();
+}
+
+let inFlight: Promise<string[]> | null = null;
+
+/**
+ * Applies the migrations at most once at a time within this process (the store's ready() calls it
+ * when the schema is missing, and several stores may ask at once). A failure is passed on and
+ * clears the slot, so that a later call tries again.
+ */
+export function applyMigrationsOnce(): Promise<string[]> {
+  if (!inFlight) {
+    inFlight = applyMigrations().finally(() => {
+      inFlight = null;
+    });
+  }
+  return inFlight;
+}
+
+/**
+ * The trigger function (`migrate-enqueue`): one event on the migration queue; its body must be an
+ * object. It answers 204, which the scheduled trigger requires (function-reference/scheduled-trigger:
+ * any other shape is recorded as an error, 424); the install and upgrade trigger ignores the answer.
+ */
+export async function enqueueMigration(): Promise<{ statusCode: number }> {
+  await new Queue({ key: MIGRATION_QUEUE }).push({ body: { kind: "migrate" } });
+  return { statusCode: 204 };
+}
+
+/**
+ * The consumer function (`migrate-run`, 900 s): the runner, retried for 60 seconds as the
+ * documentation recommends, then the last error is thrown, so that the platform redelivers the event.
+ */
+export async function runMigration(): Promise<void> {
+  const deadline = Date.now() + RETRY_WINDOW_MS;
+  let lastError: unknown = null;
+  while (Date.now() < deadline) {
+    try {
+      const applied = await applyMigrations();
+      console.log(JSON.stringify({ event: "migrations_applied", applied }));
+      return;
+    } catch (err) {
+      lastError = err;
+      console.error(JSON.stringify({ event: "migration_failed", errorMessage: err instanceof Error ? err.message : String(err) }));
+      await new Promise((resolve) => setTimeout(resolve, RETRY_PAUSE_MS));
+    }
+  }
+  throw lastError;
+}

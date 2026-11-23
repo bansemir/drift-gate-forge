@@ -126,19 +126,22 @@ test.each(MUTANTS)("the contract catches %s", async (_defect, make, failing) => 
   expect(results.find((r) => r.name === failing)).toMatchObject({ ok: false });
 });
 
-/** Records every key the contract writes by. */
+/** Records every key the contract writes by, and every object name it stores. */
 class KeyWatch extends MemoryStore {
   readonly keys: string[] = [];
+  readonly names: string[] = [];
   override async createRun(run: Run): Promise<CreateRunResult> {
     this.keys.push(run.id, run.issueId, run.projectId);
     return super.createRun(run);
   }
   override async replaceObjectResults(runId: string, results: ObjectResult[]): Promise<void> {
     this.keys.push(runId, ...results.map((r) => r.runId));
+    this.names.push(...results.map((r) => r.objName), ...results.map((r) => r.audit.obj_name));
     return super.replaceObjectResults(runId, results);
   }
   override async appendDecision(d: Decision): Promise<void> {
     this.keys.push(d.id, d.runId);
+    this.names.push(d.objName);
     return super.appendDecision(d);
   }
   override async saveSettings(s: Settings): Promise<void> {
@@ -158,6 +161,12 @@ test("every key the contract writes by starts with the prefix and fits the schem
   const keys = stores.flatMap((s) => s.keys);
   expect(keys.length).toBeGreaterThan(100);
   expect(keys.filter((k) => !k.startsWith("contract-") || k.length > 32)).toEqual([]);
+  // plan 2, Task 8: the contract runs on the dev site's real store, so no name it stores may be a real
+  // object's; the one exception is the wave-level acknowledgement's empty name (a decision, no object)
+  const names = stores.flatMap((s) => s.names);
+  expect(names.length).toBeGreaterThan(30);
+  expect(names.filter((n) => n !== "" && !n.startsWith("contract-"))).toEqual([]);
+  expect(names.filter((n) => n === "").length).toBe(1);
 });
 
 test("two contract runs on one store do not collide", async () => {

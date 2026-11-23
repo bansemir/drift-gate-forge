@@ -1,0 +1,313 @@
+// What a fake SQL client can show about the Forge SQL store (plan 2, Task 8): the statements, their
+// parameters, the row mapping and the error mapping. The store's behaviour is the store contract's,
+// which runs against the real Forge SQL on the site (`diag({check: "storeContract"})`); no fake here
+// emulates SQL, so none of these tests stands in for the contract.
+import { createHash } from "node:crypto";
+import { describe, expect, test } from "vitest";
+import {
+  deleteByPrefix, duplicateKey, isMissingTable, isTransientConflict, objKey, SqlStore, sqlErrorInfo, startsWithPattern,
+  type SqlExecutor, type SqlValue,
+} from "../../src/app/adapters/sqlStore";
+import { MIGRATIONS } from "../../src/app/forge/migrations";
+import type { Decision, ObjectResult, Run } from "../../src/app/domain/types";
+import { defaultWaveConfig } from "../../src/engine";
+
+interface Call { kind: "select" | "update"; statement: string; params: SqlValue[] }
+type Answer = unknown[] | number | Error;
+
+/** A SQL client that records every statement and answers from `script` (first matching entry, used once unless `keep`). */
+class FakeSql implements SqlExecutor {
+  readonly calls: Call[] = [];
+  private readonly script: { match: RegExp; answer: Answer; keep?: boolean }[] = [];
+  on(match: RegExp, answer: Answer, keep = false): this {
+    this.script.push({ match, answer, keep });
+    return this;
+  }
+  private answer(statement: string): Answer | undefined {
+    const i = this.script.findIndex((s) => s.match.test(statement));
+    if (i < 0) return undefined;
+    const entry = this.script[i]!;
+    if (!entry.keep) this.script.splice(i, 1);
+    return entry.answer;
+  }
+  async select<T>(statement: string, params: readonly SqlValue[]): Promise<T[]> {
+    this.calls.push({ kind: "select", statement, params: [...params] });
+    const a = this.answer(statement);
+    if (a instanceof Error) throw a;
+    return (Array.isArray(a) ? a : []) as T[];
+  }
+  async update(statement: string, params: readonly SqlValue[]): Promise<number> {
+    this.calls.push({ kind: "update", statement, params: [...params] });
+    const a = this.answer(statement);
+    if (a instanceof Error) throw a;
+    return typeof a === "number" ? a : 1;
+  }
+}
+
+/** An error shaped as @forge/sql's ForgeSQLAPIError: the API body's `debug` lands in `context`. */
+function sqlError(errno: number, code: string, sqlMessage: string): Error {
+  return Object.assign(new Error("Failed to execute query"), { code: "SQL_EXECUTION_ERROR", context: { debug: { code, errno, sqlMessage, sqlState: "23000" } } });
+}
+const dupActive = () => sqlError(1062, "ER_DUP_ENTRY", "Duplicate entry '10001' for key 'runs.uq_runs_active'");
+const dupPrimary = () => sqlError(1062, "ER_DUP_ENTRY", "Duplicate entry 'r1' for key 'runs.PRIMARY'");
+const conflict = () => sqlError(9007, "ER_UNKNOWN", "Write conflict, txnStartTS=1, conflictStartTS=2, conflictCommitTS=3 [try again later]");
+const missing = () => sqlError(1146, "ER_NO_SUCH_TABLE", "Table 'forge_db.settings' doesn't exist");
+
+const noPause = async () => {};
+const store = (sql: FakeSql, migrate: () => Promise<unknown> = async () => []) => new SqlStore({ sql, migrate, pause: noPause });
+
+function run(over: Partial<Run> = {}): Run {
+  return {
+    id: "r1", issueId: "10001", issueKey: "SAP-1", projectId: "10000", status: "queued", isDemo: false, demoStep: null,
+    startedBy: "acct-a", startedAt: "2026-12-01T10:00:00.000Z", claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
+    oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip", sha256Old: "", sha256New: "", identicalInputs: false,
+    catalogVersion: "c", engineVersion: "e", waveVerdict: null, auditHeader: null, errorCode: null, errorEn: "", errorDe: "",
+    recordAttachmentId: null, recordPageId: null, ...over,
+  };
+}
+
+const placeholders = (statement: string): number => (statement.match(/\?/g) ?? []).length;
+
+describe("statements", () => {
+  test("every statement binds one value per placeholder, is one statement and never compares an object name", async () => {
+    const sql = new FakeSql().on(/^SELECT r\.run_id/, [{ run_id: "r0", issue_id: "1", issue_key: "K-1", finished_at: "t", is_demo: 0, demo_step: null, verdict: "pass", obj_type: "CLAS", obj_name: "ZCL_A" }]);
+    const s = store(sql);
+    const result: ObjectResult = {
+      runId: "r1", seq: 0, objType: "CLAS", objName: "ZCL_A", change: "changed", verdict: "review", fails: 0, reviews: 1, infos: 0,
+      notAudited: false, fileHashOld: "a", fileHashNew: "b", truncated: false,
+      audit: { obj_type: "CLAS", obj_name: "ZCL_A", change: "changed", verdict: "review", findings: [], format_drift: [], containers: [], files_old: [], files_new: [], not_audited_reason_en: "", not_audited_reason_de: "" },
+    };
+    const d: Decision = { id: "d1", runId: "r1", objType: "CLAS", objName: "ZCL_A", decision: "approved", accountId: "acct-b", decidedAt: "t", comment: "", selfApproval: false };
+    await s.ready();
+    await s.createRun(run());
+    await s.getRun("r1");
+    await s.latestRunForIssue("10001");
+    await s.claimRun("r1", "t");
+    await s.finishRun("r1", { status: "done", finishedAt: "t", sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "pass", auditHeader: null, errorCode: null, errorEn: "", errorDe: "" });
+    await s.failStaleRun("r1", "t", { finishedAt: "t", errorCode: "run_interrupted", errorEn: "e", errorDe: "d" });
+    await s.setRunRecord("r1", { recordAttachmentId: "9" });
+    await s.replaceObjectResults("r1", [result]);
+    await s.listObjectRows("r1");
+    await s.getObjectResult("r1", "CLAS", "ZCL_A");
+    await s.appendDecision(d);
+    await s.listDecisions("r1");
+    await s.objectHistory("CLAS", "ZCL_A", "r1", 5);
+    await s.getSettings("p");
+    await s.saveSettings({ projectId: "p", independentApproval: true, confluenceSpaceId: null });
+    expect(sql.calls.length).toBeGreaterThanOrEqual(17);
+    for (const c of sql.calls) {
+      expect(placeholders(c.statement), c.statement).toBe(c.params.length);
+      expect(c.statement, c.statement).not.toContain(";");
+      // no condition (WHERE, ON) compares obj_name: a folding collation would merge two objects
+      const conditions = c.statement.split(/\b(?:WHERE|ON(?! DUPLICATE))\b/).slice(1).join(" ");
+      expect(conditions, c.statement).not.toMatch(/obj_name/);
+    }
+  });
+
+  test("a run created queued or running holds its issue in active_issue_id; a run created done or failed does not", async () => {
+    const sql = new FakeSql();
+    const s = store(sql);
+    for (const status of ["queued", "running", "done", "failed"] as const) await s.createRun(run({ id: status, status }));
+    expect(sql.calls.map((c) => c.params.at(-1))).toEqual(["10001", "10001", null, null]);
+    expect(sql.calls[0]!.statement).toMatch(/active_issue_id\) VALUES/);
+  });
+
+  test("the guarded updates: a claim takes only a queued run, finish only a running run, and both ends free the issue", async () => {
+    const sql = new FakeSql();
+    const s = store(sql);
+    await s.claimRun("r1", "t");
+    await s.finishRun("r1", { status: "failed", finishedAt: "t", sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null, errorCode: "x", errorEn: "", errorDe: "" });
+    await s.failStaleRun("r1", "limit", { finishedAt: "t", errorCode: "run_not_started", errorEn: "e", errorDe: "d" });
+    const [claim, finish, fail] = sql.calls.map((c) => c.statement);
+    expect(claim).toMatch(/WHERE run_id = \? AND status = 'queued'$/);
+    expect(finish).toMatch(/active_issue_id = NULL WHERE run_id = \? AND status = 'running'$/);
+    expect(fail).toMatch(/active_issue_id = NULL WHERE run_id = \? AND status IN \('queued', 'running'\) AND COALESCE\(claimed_at, started_at\) < \?$/);
+    expect(sql.calls[2]!.params.slice(-2)).toEqual(["r1", "limit"]);
+  });
+
+  test("an upsert binds the audit once and repeats it with VALUES(), keyed by the SHA-256 of the object key", async () => {
+    const sql = new FakeSql();
+    const s = store(sql);
+    const audit = { marker: "x".repeat(1000) };
+    const name = "ZCL_A ";
+    await s.replaceObjectResults("r1", [
+      { runId: "r1", seq: 3, objType: "CLAS", objName: name, change: "new", verdict: "pass", fails: 0, reviews: 0, infos: 0, notAudited: true, fileHashOld: "", fileHashNew: "h", truncated: true, audit: audit as never },
+      { runId: "r1", seq: 4, objType: "CLAS", objName: "zcl_a", change: "new", verdict: "pass", fails: 0, reviews: 0, infos: 0, notAudited: false, fileHashOld: "", fileHashNew: "h", truncated: false, audit: audit as never },
+    ]);
+    expect(sql.calls).toHaveLength(2);
+    const [first] = sql.calls;
+    expect(first!.params.filter((p) => typeof p === "string" && p.includes("xxxx"))).toHaveLength(1);
+    expect(first!.statement).toMatch(/ON DUPLICATE KEY UPDATE .*audit = VALUES\(audit\)$/);
+    expect(first!.params[1]).toBe(createHash("sha256").update("CLAS:ZCL_A ").digest("hex"));
+    expect(first!.params[1]).toBe(objKey("CLAS", name));
+    expect(sql.calls[1]!.params[1]).not.toBe(first!.params[1]);
+    expect(first!.params.slice(10, 14)).toEqual([1, "", "h", 1]);
+  });
+
+  test("history with a limit of 0 sends nothing; LIMIT is written as an integer", async () => {
+    const sql = new FakeSql();
+    const s = store(sql);
+    expect(await s.objectHistory("CLAS", "Z", "r", 0)).toEqual([]);
+    expect(await s.objectHistory("CLAS", "Z", "r", -3)).toEqual([]);
+    expect(sql.calls).toEqual([]);
+    await s.objectHistory("CLAS", "Z", "r", 2.9);
+    expect(sql.calls[0]!.statement).toMatch(/LIMIT 2$/);
+  });
+
+  test("the clean-up by prefix escapes LIKE's wildcards and refuses an empty prefix", async () => {
+    expect(startsWithPattern("contract-")).toBe("contract-%");
+    expect(startsWithPattern("a_b%c\\")).toBe("a\\_b\\%c\\\\%");
+    const sql = new FakeSql();
+    expect(await deleteByPrefix("cost-", sql)).toEqual({ decisions: 1, object_results: 1, runs: 1, settings: 1 });
+    expect(sql.calls.every((c) => c.params[0] === "cost-%")).toBe(true);
+    await expect(deleteByPrefix("", sql)).rejects.toThrow(/empty prefix/);
+  });
+});
+
+describe("rows", () => {
+  const row = {
+    run_id: "r1", issue_id: "10001", issue_key: "SAP-1", project_id: "10000", status: "done", is_demo: "1", demo_step: 2, started_by: "a",
+    started_at: "t0", claimed_at: "t1", finished_at: "t2", config: JSON.stringify(defaultWaveConfig()), old_attachment_id: null,
+    new_attachment_id: null, old_name: "o", new_name: "n", sha256_old: "a", sha256_new: "a", identical_inputs: 1, catalog_version: "c",
+    engine_version: "e", wave_verdict: "review", audit_header: JSON.stringify({ wave_name: "w" }), error_code: null, error_en: "", error_de: "",
+    record_attachment_id: "7", record_page_id: null,
+  };
+
+  test("a run row maps to the Run: flags from TINYINT (number or string), the demo step, JSON columns parsed", async () => {
+    const s = store(new FakeSql().on(/FROM runs WHERE run_id/, [row]));
+    expect(await s.getRun("r1")).toEqual({
+      id: "r1", issueId: "10001", issueKey: "SAP-1", projectId: "10000", status: "done", isDemo: true, demoStep: 2, startedBy: "a",
+      startedAt: "t0", claimedAt: "t1", finishedAt: "t2", config: defaultWaveConfig(), oldAttachmentId: null, newAttachmentId: null,
+      oldName: "o", newName: "n", sha256Old: "a", sha256New: "a", identicalInputs: true, catalogVersion: "c", engineVersion: "e",
+      waveVerdict: "review", auditHeader: { wave_name: "w" }, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: "7", recordPageId: null,
+    });
+    expect(await store(new FakeSql()).getRun("r1")).toBeNull();
+  });
+
+  test("getObjectResult compares the type and the name exactly in code, so a folding collation cannot hand out another object", async () => {
+    const stored = { run_id: "r1", seq: 0, obj_type: "CLAS", obj_name: "zcl_a", change_kind: "new", verdict: "pass", fails: 0, reviews: 0, infos: 0, not_audited: 0, file_hash_old: "", file_hash_new: "", truncated: 0, audit: "{}" };
+    expect(await store(new FakeSql().on(/FROM object_results/, [stored])).getObjectResult("r1", "CLAS", "ZCL_A")).toBeNull();
+    expect(await store(new FakeSql().on(/FROM object_results/, [stored])).getObjectResult("r1", "CLAS", "zcl_a")).toMatchObject({ objName: "zcl_a", audit: {}, truncated: false });
+  });
+
+  test("history keeps each run's latest decision on the object (by time, then id) and the run's demo step", async () => {
+    const hist = [
+      { run_id: "r2", issue_id: "2", issue_key: "K-2", finished_at: "t2", is_demo: 1, demo_step: 1, verdict: "review", obj_type: "CLAS", obj_name: "Z" },
+      { run_id: "r1", issue_id: "1", issue_key: "K-1", finished_at: "t1", is_demo: 0, demo_step: null, verdict: "fail", obj_type: "CLAS", obj_name: "Z" },
+    ];
+    const dec = (id: string, runId: string, at: string, decision: string, name = "Z") =>
+      ({ decision_id: id, run_id: runId, obj_type: "CLAS", obj_name: name, decision, account_id: `by-${id}`, decided_at: at, comment: "", self_approval: 0 });
+    const sql = new FakeSql().on(/FROM object_results o JOIN runs r/, hist).on(/FROM decisions WHERE obj_key/, [
+      // the latest (t5, then the greater id d3) is neither the first nor the last row; d9 names another object
+      dec("d9", "r2", "t9", "approved", "z"), dec("d2", "r2", "t4", "approved"), dec("d3", "r2", "t5", "rejected"), dec("d1", "r2", "t5", "approved"),
+    ]);
+    const h = await store(sql).objectHistory("CLAS", "Z", "r0", 5);
+    expect(h).toEqual([
+      { runId: "r2", issueId: "2", issueKey: "K-2", finishedAt: "t2", isDemo: true, demoStep: 1, verdict: "review", decision: "rejected", decidedBy: "by-d3", decidedAt: "t5" },
+      { runId: "r1", issueId: "1", issueKey: "K-1", finishedAt: "t1", isDemo: false, demoStep: null, verdict: "fail", decision: null, decidedBy: null, decidedAt: null },
+    ]);
+    expect(sql.calls[1]!.params).toEqual([objKey("CLAS", "Z"), "r2", "r1"]);
+  });
+
+  test("settings default to independent approval on and map their TINYINT", async () => {
+    expect(await store(new FakeSql()).getSettings("p")).toEqual({ projectId: "p", independentApproval: true, confluenceSpaceId: null });
+    const sql = new FakeSql().on(/FROM settings/, [{ project_id: "p", independent_approval: "0", confluence_space_id: "S" }]);
+    expect(await store(sql).getSettings("p")).toEqual({ projectId: "p", independentApproval: false, confluenceSpaceId: "S" });
+  });
+});
+
+describe("errors", () => {
+  test("the error is read from @forge/sql's shape (context.debug), from debug on the error, or from its text", () => {
+    expect(sqlErrorInfo(dupActive())).toMatchObject({ errno: 1062, code: "ER_DUP_ENTRY" });
+    expect(sqlErrorInfo({ message: "x", debug: { errno: "1146", code: "ER_NO_SUCH_TABLE" } })).toMatchObject({ errno: 1146 });
+    expect(sqlErrorInfo(new Error("Error 9007 (HY000): Write conflict"))).toMatchObject({ errno: 9007, code: null });
+    expect(duplicateKey(dupActive())).toEqual({ key: "uq_runs_active" });
+    expect(duplicateKey(dupPrimary())).toEqual({ key: "PRIMARY" });
+    expect(duplicateKey(conflict())).toBeNull();
+    expect(isTransientConflict(conflict())).toBe(true);
+    expect(isTransientConflict(new Error("Deadlock found when trying to get lock"))).toBe(true);
+    expect(isTransientConflict(dupActive())).toBe(false);
+    expect(isMissingTable(missing())).toBe(true);
+    expect(isMissingTable(conflict())).toBe(false);
+  });
+
+  test("a second active run is the typed refusal, never a database error; a run id that exists is an error", async () => {
+    expect(await store(new FakeSql().on(/^INSERT INTO runs/, dupActive())).createRun(run())).toEqual({ ok: false, reason: "run_in_progress" });
+    await expect(store(new FakeSql().on(/^INSERT INTO runs/, dupPrimary())).createRun(run())).rejects.toThrow();
+    // a duplicate whose key the text does not name: refused when the run id is not stored, an error when it is
+    const unnamed = () => sqlError(1062, "ER_DUP_ENTRY", "Duplicate entry");
+    expect(await store(new FakeSql().on(/^INSERT INTO runs/, unnamed())).createRun(run())).toEqual({ ok: false, reason: "run_in_progress" });
+    const exists = new FakeSql().on(/^INSERT INTO runs/, unnamed()).on(/FROM runs WHERE run_id/, [{ run_id: "r1", config: "{}", audit_header: null }]);
+    await expect(store(exists).createRun(run())).rejects.toThrow();
+  });
+
+  test("a write conflict is retried: the create then succeeds or meets the duplicate; a conflict that persists refuses", async () => {
+    const ok = new FakeSql().on(/^INSERT INTO runs/, conflict()).on(/^INSERT INTO runs/, 1);
+    expect(await store(ok).createRun(run())).toEqual({ ok: true });
+    expect(ok.calls).toHaveLength(2);
+    const dup = new FakeSql().on(/^INSERT INTO runs/, conflict()).on(/^INSERT INTO runs/, dupActive());
+    expect(await store(dup).createRun(run())).toEqual({ ok: false, reason: "run_in_progress" });
+    const always = new FakeSql().on(/^INSERT INTO runs/, conflict(), true);
+    expect(await store(always).createRun(run())).toEqual({ ok: false, reason: "run_in_progress" });
+    expect(always.calls).toHaveLength(5);
+  });
+
+  test("a guarded update that conflicts is run again, so its guard decides; when the conflict persists it answers false", async () => {
+    const lost = new FakeSql().on(/^UPDATE runs SET status = 'running'/, conflict()).on(/^UPDATE runs SET status = 'running'/, 0);
+    expect(await store(lost).claimRun("r1", "t")).toBe(false);
+    const won = new FakeSql().on(/^UPDATE runs SET status = 'failed'/, conflict()).on(/^UPDATE runs SET status = 'failed'/, 1);
+    expect(await store(won).failStaleRun("r1", "t", { finishedAt: "t", errorCode: "x", errorEn: "", errorDe: "" })).toBe(true);
+    const always = new FakeSql().on(/^UPDATE runs SET status = \?/, conflict(), true);
+    expect(await store(always).finishRun("r1", { status: "done", finishedAt: "t", sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: "pass", auditHeader: null, errorCode: null, errorEn: "", errorDe: "" })).toBe(false);
+    // any other error is not a race: it is passed on
+    await expect(store(new FakeSql().on(/^UPDATE/, missing())).claimRun("r1", "t")).rejects.toThrow(/Failed to execute/);
+  });
+
+  test("an upsert or an insert without a typed answer passes a persisting conflict on as the database's error", async () => {
+    const always = new FakeSql().on(/^INSERT INTO settings/, conflict(), true);
+    await expect(store(always).saveSettings({ projectId: "p", independentApproval: true, confluenceSpaceId: null })).rejects.toThrow(/Failed to execute/);
+    const once = new FakeSql().on(/^INSERT INTO decisions/, conflict());
+    await store(once).appendDecision({ id: "d", runId: "r", objType: "UNKNOWN", objName: "", decision: "approved", accountId: "a", decidedAt: "t", comment: "", selfApproval: false });
+    expect(once.calls).toHaveLength(2);
+  });
+});
+
+describe("ready and the migrations", () => {
+  test("ready: the settings table answers; a missing table applies the migrations once and asks again", async () => {
+    let migrated = 0;
+    const migrate = async () => {
+      migrated += 1;
+    };
+    expect(await store(new FakeSql(), migrate).ready()).toBe(true);
+    expect(migrated).toBe(0);
+    const sql = new FakeSql().on(/^SELECT 1 FROM settings/, missing());
+    expect(await store(sql, migrate).ready()).toBe(true);
+    expect(migrated).toBe(1);
+    expect(sql.calls.map((c) => c.statement)).toEqual(["SELECT 1 FROM settings LIMIT 1", "SELECT 1 FROM settings LIMIT 1"]);
+    const still = new FakeSql().on(/^SELECT 1 FROM settings/, missing(), true);
+    expect(await store(still, migrate).ready()).toBe(false);
+  });
+
+  test("ready: a failing migration answers false (setting up); another error of the probe is passed on", async () => {
+    const failing = async () => {
+      throw new Error("DDL limit");
+    };
+    expect(await store(new FakeSql().on(/^SELECT 1/, missing(), true), failing).ready()).toBe(false);
+    await expect(store(new FakeSql().on(/^SELECT 1/, conflict())).ready()).rejects.toThrow();
+  });
+
+  test("the migrations: the plan's names in order, each statement idempotent and single, settings last (ready() probes it)", () => {
+    expect(MIGRATIONS.map(([n]) => n)).toEqual([
+      "v001_runs", "v002_runs_issue_idx", "v003_object_results", "v004_object_results_key_idx", "v005_decisions", "v006_decisions_run_idx", "v007_settings",
+    ]);
+    for (const [name, statement] of MIGRATIONS) {
+      expect(statement, name).toMatch(/^CREATE (TABLE|INDEX) IF NOT EXISTS /);
+      expect(statement, name).not.toContain(";");
+    }
+    expect(MIGRATIONS.at(-1)![1]).toMatch(/^CREATE TABLE IF NOT EXISTS settings /);
+    const runs = MIGRATIONS[0]![1];
+    expect(runs).toMatch(/demo_step TINYINT NULL/);
+    expect(runs).toMatch(/active_issue_id VARCHAR\(32\) NULL, UNIQUE KEY uq_runs_active \(active_issue_id\)/);
+    expect(MIGRATIONS[4]![1]).toMatch(/obj_type VARCHAR\(8\) NOT NULL, obj_name VARCHAR\(1024\) NOT NULL/);
+  });
+});

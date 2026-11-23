@@ -6,5 +6,15 @@
   "panel.spike.failed": "Die Demo-Prüfung ist fehlgeschlagen:",
   "panel.spike.verdict": "Urteil der Welle",
   "panel.spike.objects": "Objekte",
-  "panel.spike.ms": "Laufzeit der Engine in der Funktion"
+  "panel.spike.ms": "Laufzeit der Engine in der Funktion",
+  "panel.diag.title": "Entwickler-Diagnose (vorläufig, nur in der Entwicklungsumgebung)",
+  "panel.diag.contract": "Store-Vertrag ausführen",
+  "panel.diag.queue": "Demo-Lauf über die Warteschlange starten",
+  "panel.diag.readRun": "Letzten Lauf zurücklesen",
+  "panel.diag.sizeProbe": "Grenze der Anweisungsgröße prüfen",
+  "panel.diag.migrations": "Angewandte Migrationen anzeigen",
+  "panel.diag.cleanup": "Diagnosezeilen löschen",
+  "panel.diag.cost": "Kostenjob:",
+  "panel.diag.lastRun": "Letzter Lauf:",
+  "panel.diag.failed": "Der Diagnoseaufruf ist fehlgeschlagen:"
 }

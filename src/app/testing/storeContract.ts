@@ -5,11 +5,13 @@
 // statement or an upsert (plan 2, Global Constraints). A failed check is a defect of the store, not
 // of the contract.
 //
-// Every key the contract writes or queries by (run, issue, project and decision ids, and the object
-// names the history checks look up) starts with `prefix`, then carries a random part and a counter:
-// a run against a shared database touches only its own rows, a leftover of an earlier run that
-// crashed cannot collide, and the caller can delete the rows by prefix afterwards. With the prefix
-// "contract-" an id has 21 characters, within the schema's 32.
+// Every key the contract writes or queries by (run, issue, project and decision ids) and every object
+// name it stores starts with `prefix`, then carries a random part and a counter: a run against a
+// shared database touches only its own rows, a leftover of an earlier run that crashed cannot
+// collide, the caller can delete the rows by prefix afterwards, and no object the contract stores can
+// show up in the object history of a real object (plan 2, Task 8: the contract runs on the dev site's
+// real store). With the prefix "contract-" an id has 21 characters, within the schema's 32. The one
+// name without the prefix is the wave-level acknowledgement's empty name, a decision key and no object.
 import type { ObjectAudit, ObjectVerdict, ObjType, WaveConfig } from "../../engine";
 import type { AuditHeader, Decision, ObjectResult, ObjectRow, Run, Settings } from "../domain/types";
 import type { FailPatch, FinishPatch, HistoryEntry, Store } from "../ports";
@@ -50,7 +52,8 @@ function ok(condition: boolean, failure: string): void {
 
 // ---- data ----------------------------------------------------------------------------------------
 
-interface Ctx { s: Store; id: () => string; project: string }
+/** `obj(base)`: an object name of this run of the contract, `<a fresh id>-<base>`. */
+interface Ctx { s: Store; id: () => string; obj: (base: string) => string; project: string }
 type Check = (c: Ctx) => Promise<void>;
 
 const T0 = Date.parse("2026-12-01T10:00:00.000Z");
@@ -380,16 +383,18 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     const run = done(c, c.id(), at(2));
     const other = done(c, c.id(), at(2));
     await create(c, run, other);
-    const set = [result(run.id, 0, "CLAS", "ZCL_A"), result(run.id, 1, "PROG", "ZPROG_B", { verdict: "fail" })];
+    const a = c.obj("ZCL_A");
+    const b = c.obj("ZPROG_B");
+    const set = [result(run.id, 0, "CLAS", a), result(run.id, 1, "PROG", b, { verdict: "fail" })];
     await c.s.replaceObjectResults(run.id, set);
     await c.s.replaceObjectResults(run.id, set);
     eq(await c.s.listObjectRows(run.id), set.map(rowOf), "the rows after the set was written twice");
     // written again with other values (an upsert): one set, with the new values
-    const changed = [result(run.id, 0, "CLAS", "ZCL_A", { verdict: "pass", truncated: true }), result(run.id, 1, "PROG", "ZPROG_B", { verdict: "review" })];
+    const changed = [result(run.id, 0, "CLAS", a, { verdict: "pass", truncated: true }), result(run.id, 1, "PROG", b, { verdict: "review" })];
     await c.s.replaceObjectResults(run.id, changed);
     eq(await c.s.listObjectRows(run.id), changed.map(rowOf), "the rows after the set was written with other values");
-    eq(await c.s.getObjectResult(run.id, "CLAS", "ZCL_A"), changed[0], "the result written with other values");
-    await c.s.replaceObjectResults(other.id, [result(other.id, 0, "CLAS", "ZCL_A", { verdict: "fail" })]);
+    eq(await c.s.getObjectResult(run.id, "CLAS", a), changed[0], "the result written with other values");
+    await c.s.replaceObjectResults(other.id, [result(other.id, 0, "CLAS", a, { verdict: "fail" })]);
     eq((await c.s.listObjectRows(run.id)).map((r) => r.verdict), ["pass", "review"], "the rows after another run wrote the same object");
     eq((await c.s.listObjectRows(other.id)).map((r) => r.verdict), ["fail"], "the rows of the other run");
     eq(await c.s.listObjectRows(c.id()), [], "the rows of an unknown run");
@@ -399,9 +404,9 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     const run = done(c, c.id(), at(2));
     await create(c, run);
     const results = [
-      result(run.id, 2, "INTF", "ZIF_C", { change: "new", fileHashOld: "" }),
-      result(run.id, 0, "UNKNOWN", "src/readme.txt", { verdict: "pass", change: "unchanged", notAudited: true, fails: 0, reviews: 0, infos: 0 }),
-      result(run.id, 1, "FUGR", "ZFG_D", { verdict: "fail", change: "deleted", fileHashNew: "", fails: 3, reviews: 2, infos: 1, truncated: true }),
+      result(run.id, 2, "INTF", c.obj("ZIF_C"), { change: "new", fileHashOld: "" }),
+      result(run.id, 0, "UNKNOWN", c.obj("src/readme.txt"), { verdict: "pass", change: "unchanged", notAudited: true, fails: 0, reviews: 0, infos: 0 }),
+      result(run.id, 1, "FUGR", c.obj("ZFG_D"), { verdict: "fail", change: "deleted", fileHashNew: "", fails: 3, reviews: 2, infos: 1, truncated: true }),
     ];
     await c.s.replaceObjectResults(run.id, results);
     const rows = await c.s.listObjectRows(run.id);
@@ -414,22 +419,23 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     const run = done(c, c.id(), at(2));
     const other = done(c, c.id(), at(2));
     await create(c, run, other);
-    const stored = result(run.id, 0, "CLAS", "ZCL_AUDIT", {
-      truncated: true, audit: audit("CLAS", "ZCL_AUDIT", "review", `METHOD get_data.\n  ${TRICKY}\nENDMETHOD.`),
+    const name = c.obj("ZCL_AUDIT");
+    const stored = result(run.id, 0, "CLAS", name, {
+      truncated: true, audit: audit("CLAS", name, "review", `METHOD get_data.\n  ${TRICKY}\nENDMETHOD.`),
     });
     const handed = copyOf(stored);
     await c.s.replaceObjectResults(run.id, [handed]);
     handed.audit.verdict = "fail";
-    eq(await c.s.getObjectResult(run.id, "CLAS", "ZCL_AUDIT"), stored, "the stored result");
-    const got = await c.s.getObjectResult(run.id, "CLAS", "ZCL_AUDIT");
+    eq(await c.s.getObjectResult(run.id, "CLAS", name), stored, "the stored result");
+    const got = await c.s.getObjectResult(run.id, "CLAS", name);
     got?.audit.findings.splice(0);
-    eq(await c.s.getObjectResult(run.id, "CLAS", "ZCL_AUDIT"), stored, "the stored result after the one handed out was changed");
-    eq(await c.s.getObjectResult(run.id, "INTF", "ZCL_AUDIT"), null, "the same name with another type");
-    eq(await c.s.getObjectResult(other.id, "CLAS", "ZCL_AUDIT"), null, "the same object in another run");
+    eq(await c.s.getObjectResult(run.id, "CLAS", name), stored, "the stored result after the one handed out was changed");
+    eq(await c.s.getObjectResult(run.id, "INTF", name), null, "the same name with another type");
+    eq(await c.s.getObjectResult(other.id, "CLAS", name), null, "the same object in another run");
   }],
 
   ["an object name with slash, quote and 300 characters round-trips", async (c) => {
-    const head = `src/${c.id()}/'q' "dq" \\ %_ /ZNS/CL_A:`;
+    const head = c.obj(`src/'q' "dq" \\ %_ /ZNS/CL_A:`);
     const name = head + "x".repeat(300 - head.length);
     ok(name.length === 300, `the test name has ${name.length} characters`);
     const run = queued(c, c.id());
@@ -448,7 +454,8 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
   }],
 
   ["object names that differ only in case or a trailing blank are different objects", async (c) => {
-    const upper = `ZCL_${c.id().toUpperCase()}`;
+    // the prefix and the id are lower case, so the lower-case name keeps them
+    const upper = c.obj("ZCL_CASE");
     const names = [upper, upper.toLowerCase(), `${upper} `];
     const verdicts: ObjectVerdict[] = ["fail", "review", "pass"];
     const run = done(c, c.id(), at(2));
@@ -470,7 +477,7 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     });
     await create(c, run);
     eq(await c.s.getRun(run.id), run, "the run");
-    const name = `src/${c.id()}/${INTL}.txt`;
+    const name = c.obj(`src/${INTL}.txt`);
     const stored = result(run.id, 0, "UNKNOWN", name, { audit: audit("UNKNOWN", name, "review", `WRITE '${INTL}'.`) });
     await c.s.replaceObjectResults(run.id, [stored]);
     eq(await c.s.getObjectResult(run.id, "UNKNOWN", name), stored, "the result");
@@ -484,13 +491,14 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     const run = done(c, c.id(), at(2));
     await create(c, run);
     // two-byte characters: the limit is in UTF-8 bytes, and the JSON text has about half as many characters
-    const big = result(run.id, 0, "CLAS", "ZCL_BIG", {
-      truncated: true, audit: audit("CLAS", "ZCL_BIG", "review", String.fromCodePoint(0xe4).repeat(440_000)),
+    const bigName = c.obj("ZCL_BIG");
+    const big = result(run.id, 0, "CLAS", bigName, {
+      truncated: true, audit: audit("CLAS", bigName, "review", String.fromCodePoint(0xe4).repeat(440_000)),
     });
     const bytes = new TextEncoder().encode(JSON.stringify(big.audit)).length;
     ok(bytes > STORAGE_LIMIT_BYTES - 20_000 && bytes < STORAGE_LIMIT_BYTES, `the test audit has ${bytes} bytes`);
     await c.s.replaceObjectResults(run.id, [big]);
-    eq(await c.s.getObjectResult(run.id, "CLAS", "ZCL_BIG"), big, "the large result");
+    eq(await c.s.getObjectResult(run.id, "CLAS", bigName), big, "the large result");
     eq(await c.s.listObjectRows(run.id), [rowOf(big)], "the row of the large result");
   }],
 
@@ -498,15 +506,17 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     const run = done(c, c.id(), at(2));
     const other = done(c, c.id(), at(2));
     await create(c, run, other);
+    const a = c.obj("ZCL_A");
+    const b = c.obj("ZIF_B");
     const lo = c.id();
     const hi = c.id();
-    const late = decision(c, run.id, "CLAS", "ZCL_A", { decision: "rejected", decidedAt: at(5), comment: TRICKY });
-    const tieHigh = decision(c, run.id, "CLAS", "ZCL_A", { id: hi, decidedAt: at(3), accountId: "acct-alice", selfApproval: true });
-    const tieLow = decision(c, run.id, "INTF", "ZIF_B", { id: lo, decidedAt: at(3) });
+    const late = decision(c, run.id, "CLAS", a, { decision: "rejected", decidedAt: at(5), comment: TRICKY });
+    const tieHigh = decision(c, run.id, "CLAS", a, { id: hi, decidedAt: at(3), accountId: "acct-alice", selfApproval: true });
+    const tieLow = decision(c, run.id, "INTF", b, { id: lo, decidedAt: at(3) });
     // the wave-level acknowledgement of a run that audited nothing (ruling F1): type UNKNOWN, empty name
     const ack = decision(c, run.id, "UNKNOWN", "", { decidedAt: at(4) });
     for (const d of [late, tieHigh, ack, tieLow]) await c.s.appendDecision(d);
-    await c.s.appendDecision(decision(c, other.id, "CLAS", "ZCL_A"));
+    await c.s.appendDecision(decision(c, other.id, "CLAS", a));
     const want = [tieLow, tieHigh, ack, late];
     eq(await c.s.listDecisions(run.id), want, "the decisions, by time and then id");
     try {
@@ -520,7 +530,7 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
   }],
 
   ["history lists done runs of other runs, any issue, newest first, with the latest decision", async (c) => {
-    const name = `ZCL_${c.id()}`;
+    const name = c.obj("ZCL_H");
     const here = c.id();
     const there = c.id();
     const oldest = done(c, here, at(10), { issueKey: "CT-1" });
@@ -548,7 +558,7 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
   }],
 
   ["history excludes the given run and unfinished runs", async (c) => {
-    const name = `ZCL_${c.id()}`;
+    const name = c.obj("ZCL_H");
     const waiting = queued(c, c.id());
     const running = queued(c, c.id());
     const failed = queued(c, c.id(), { status: "failed", claimedAt: at(1), finishedAt: at(5), errorCode: "internal_error" });
@@ -562,7 +572,7 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
   }],
 
   ["history keeps to the limit", async (c) => {
-    const name = `ZCL_${c.id()}`;
+    const name = c.obj("ZCL_H");
     const lo = c.id();
     const hi = c.id();
     const oldest = done(c, c.id(), at(1));
@@ -604,7 +614,7 @@ export async function runStoreContract(make: () => Promise<Store>, prefix: strin
   const results: ContractResult[] = [];
   for (const [name, check] of CHECKS) {
     try {
-      await check({ s: await make(), id, project: id() });
+      await check({ s: await make(), id, obj: (base) => `${id()}-${base}`, project: id() });
       results.push({ name, ok: true });
     } catch (e) {
       results.push({ name, ok: false, error: e instanceof Error ? e.message : String(e) });

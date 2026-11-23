@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
+import { JOB_QUEUE } from "../../src/app/adapters/jobQueue";
+import { MIGRATION_QUEUE } from "../../src/app/forge/migrations";
 import { validate } from "../../src/app/forge/validator";
+import * as index from "../../src/index";
 
 const manifest = () => parse(readFileSync("manifest.yml", "utf8"));
 const ALLOWED_SCOPES = ["read:jira-work", "write:jira-work"];
@@ -52,4 +55,55 @@ test("the spike validator returns its fixed result", () => {
   const r = validate({ issue: { key: "PLAT-1" } }, {});
   expect(r.errorMessage).toBe("Drift Gate spike: blocked.");
   expect(typeof r.result).toBe("boolean");
+});
+
+type Fn = { key: string; handler: string; timeoutSeconds?: number; runtime?: { memoryMB?: number } };
+
+/** Every module that names `fnKey` as its function (the panel and the validator by `function` or `resolver.function`). */
+function referencesTo(m: { modules: Record<string, unknown[]> }, fnKey: string): string[] {
+  const refs: string[] = [];
+  for (const [type, list] of Object.entries(m.modules)) {
+    if (type === "function") continue;
+    for (const mod of list as { key: string; function?: string; resolver?: { function?: string } }[]) {
+      if (mod.function === fnKey || mod.resolver?.function === fnKey) refs.push(`${type}:${mod.key}`);
+    }
+  }
+  return refs;
+}
+
+test("Forge SQL: one sql module, key main, engine mysql", () => {
+  expect(manifest().modules.sql).toEqual([{ key: "main", engine: "mysql" }]);
+});
+
+test("the audit consumer: queue drift-gate-jobs, function run-consumer with 900 s and 1,024 MB, used by nothing else", () => {
+  const m = manifest();
+  const consumer = m.modules.consumer.find((c: { queue: string }) => c.queue === JOB_QUEUE);
+  expect(consumer).toMatchObject({ queue: "drift-gate-jobs", function: "run-consumer" });
+  const fn = m.modules.function.find((f: Fn) => f.key === "run-consumer");
+  expect(fn).toEqual({ key: "run-consumer", handler: "index.runJob", timeoutSeconds: 900, runtime: { memoryMB: 1024 } });
+  // the 900 s apply only to a function that only consumers or scheduled triggers use
+  expect(referencesTo(m, "run-consumer")).toEqual([`consumer:${consumer.key}`]);
+});
+
+test("the migrations: an install and upgrade trigger and an hourly scheduled trigger enqueue, a 900 s consumer runs them", () => {
+  const m = manifest();
+  const consumer = m.modules.consumer.find((c: { queue: string }) => c.queue === MIGRATION_QUEUE);
+  expect(consumer).toMatchObject({ key: "schema-migration-consumer", queue: "schema-migration-queue", function: "migrate-run" });
+  expect(m.modules.trigger).toEqual([
+    { key: "app-installed-trigger", function: "migrate-enqueue", events: ["avi:forge:installed:app", "avi:forge:upgraded:app"] },
+  ]);
+  expect(m.modules.scheduledTrigger).toEqual([{ key: "migration-retry", function: "migrate-enqueue", interval: "hour" }]);
+  const fns: Fn[] = m.modules.function;
+  expect(fns.find((f) => f.key === "migrate-run")).toEqual({ key: "migrate-run", handler: "index.runMigration", timeoutSeconds: 900 });
+  expect(fns.find((f) => f.key === "migrate-enqueue")).toEqual({ key: "migrate-enqueue", handler: "index.enqueueMigration" });
+  expect(referencesTo(m, "migrate-run")).toEqual(["consumer:schema-migration-consumer"]);
+});
+
+test("every function's handler is exported by src/index.ts", () => {
+  const exported = index as Record<string, unknown>;
+  for (const f of manifest().modules.function as Fn[]) {
+    const [file, name] = f.handler.split(".");
+    expect(file, f.key).toBe("index");
+    expect(typeof exported[name!], f.handler).toBe("function");
+  }
 });

@@ -18,11 +18,41 @@ modules:
       description: Blocks the transition until the Drift Gate acceptance verdict allows it.
       function: gate-validator
       projectTypes: ['company-managed', 'team-managed']
+  sql:
+    - key: main
+      engine: mysql
+  consumer:
+    - key: drift-gate-jobs-consumer
+      queue: drift-gate-jobs
+      function: run-consumer
+    - key: schema-migration-consumer
+      queue: schema-migration-queue
+      function: migrate-run
+  trigger:
+    - key: app-installed-trigger
+      function: migrate-enqueue
+      events:
+        - avi:forge:installed:app
+        - avi:forge:upgraded:app
+  scheduledTrigger:
+    - key: migration-retry
+      function: migrate-enqueue
+      interval: hour
   function:
     - key: resolver
       handler: index.handler
     - key: gate-validator
       handler: index.validate
+    - key: run-consumer
+      handler: index.runJob
+      timeoutSeconds: 900
+      runtime:
+        memoryMB: 1024
+    - key: migrate-run
+      handler: index.runMigration
+      timeoutSeconds: 900
+    - key: migrate-enqueue
+      handler: index.enqueueMigration
 resources:
   - key: panel
     path: src/frontend/panel/index.tsx

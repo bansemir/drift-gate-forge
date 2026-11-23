@@ -6,5 +6,15 @@
   "panel.spike.failed": "The demo audit failed:",
   "panel.spike.verdict": "Wave verdict",
   "panel.spike.objects": "Objects",
-  "panel.spike.ms": "Engine time in the function"
+  "panel.spike.ms": "Engine time in the function",
+  "panel.diag.title": "Developer diagnostics (temporary, development environment only)",
+  "panel.diag.contract": "Run the store contract",
+  "panel.diag.queue": "Start a demo run through the queue",
+  "panel.diag.readRun": "Read the last run back",
+  "panel.diag.sizeProbe": "Probe the statement size limit",
+  "panel.diag.migrations": "List the applied migrations",
+  "panel.diag.cleanup": "Delete the diagnostic rows",
+  "panel.diag.cost": "Cost job:",
+  "panel.diag.lastRun": "Last run:",
+  "panel.diag.failed": "The diagnostic call failed:"
 }

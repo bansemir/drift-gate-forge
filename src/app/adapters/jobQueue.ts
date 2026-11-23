@@ -1,0 +1,39 @@
+// The job queue on Forge async events (plan 2, Task 8): one queue, `drift-gate-jobs`, whose consumer
+// is the 900-second function `run-consumer` (src/app/forge/consumers.ts runJob). An event carries
+// ids only, never archive content (an event of a consumer with more than 55 seconds is limited to
+// 100 KB, limits-async-events). Delivery is at least once: the consumer is idempotent (executeRun's
+// guarded claim, ruling F2).
+import { Queue } from "@forge/events";
+import type { Language } from "../../engine";
+import type { JobQueue } from "../ports";
+
+export const JOB_QUEUE = "drift-gate-jobs";
+
+/**
+ * The body of a job event. `cost` is the dev-only cost measurement of ruling F12 (`diag`), which runs
+ * in the same consumer so that it has the same time and memory as an audit.
+ */
+export type JobBody =
+  | { kind: "run"; runId: string }
+  | { kind: "record"; runId: string; lang: Language }
+  | { kind: "cost"; runId: string; shape: string };
+
+/** What the adapter needs of a Forge queue (its push), so that a test can stand in for it. */
+export interface QueuePush { push(event: { body: JobBody }): Promise<unknown> }
+
+export class ForgeJobQueue implements JobQueue {
+  constructor(private readonly queue: QueuePush = new Queue<JobBody>({ key: JOB_QUEUE })) {}
+
+  async enqueueRun(runId: string): Promise<void> {
+    await this.queue.push({ body: { kind: "run", runId } });
+  }
+
+  async enqueueRecord(runId: string, lang: Language): Promise<void> {
+    await this.queue.push({ body: { kind: "record", runId, lang } });
+  }
+
+  /** The dev-only cost job (ruling F12); `diag` checks the environment before it calls this. */
+  async enqueueCost(runId: string, shape: string): Promise<void> {
+    await this.queue.push({ body: { kind: "cost", runId, shape } });
+  }
+}
