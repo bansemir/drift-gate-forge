@@ -4,7 +4,7 @@ import { DEMO_FIXED, DEMO_NEW, DEMO_OLD } from "../../src/app/demo/demoWave";
 import { RUN_ERROR_ACTIONS } from "../../src/app/domain/messages";
 import type { Actor, DecisionKind, IssueRef, ObjectResult } from "../../src/app/domain/types";
 import type { HistoryEntry } from "../../src/app/ports";
-import { fakeJira, makeDeps } from "../../src/app/testing/fakes";
+import { fakeConfluence, fakeJira, makeDeps } from "../../src/app/testing/fakes";
 import type { TestDeps } from "../../src/app/testing/fakes";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
 import { decide, gateForIssue } from "../../src/app/usecases/decide";
@@ -216,6 +216,7 @@ describe("panel state", () => {
       ready: false, gate: { status: "none", reason: "no_run", runId: null, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 },
       run: null, stats: null, objects: [], attachments: [], waveAck: null, serializerWarnings: { en: [], de: [] },
       can: { start: false, decide: false, record: false }, independentApproval: true, demoRunsAllowed: true, notices: ["setting_up"],
+      confluence: "not_connected",
     });
   });
 
@@ -402,6 +403,38 @@ describe("panel state", () => {
     const same = pairDeps(DEMO_OLD, DEMO_FIXED);
     await pairRun(same, alice, issue, "1");
     expect((await getPanelState(same, bob, issue)).can.decide).toBe(false);
+  });
+});
+
+// plan 3, Task 1 (ruling F25): whether Confluence is connected is the backend's connected(), never the
+// frontend's; a Jira-only installation (the default of makeDeps) shows everything as before.
+describe("Confluence in the panel state (plan 3, Task 1)", () => {
+  test("the state says connected or not_connected as the Confluence gateway answers, in every phase", async () => {
+    for (const connected of [false, true]) {
+      const deps = makeDeps({ confluence: fakeConfluence({ connected }) });
+      const want = connected ? "connected" : "not_connected";
+      expect((await getPanelState(deps, alice, issue)).confluence, "no run").toBe(want);
+      const r = (await startDemoRun(deps, alice, issue)) as { runId: string };
+      expect((await getPanelState(deps, alice, issue)).confluence, "queued").toBe(want);
+      await executeRun(deps, r.runId);
+      expect((await getPanelState(deps, alice, issue)).confluence, "done").toBe(want);
+      const notReady = new MemoryStore();
+      notReady.ready = async () => false;
+      expect((await getPanelState({ ...deps, store: notReady }, alice, issue)).confluence, "setting up").toBe(want);
+    }
+  });
+
+  test("a Jira-only installation reads and writes nothing in Confluence and keeps the panel as it was", async () => {
+    const jiraOnly = await demoDone();
+    const connected = await demoDone(makeDeps({ confluence: fakeConfluence({ connected: true }) }));
+    const a = await getPanelState(jiraOnly.deps, alice, issue);
+    const b = await getPanelState(connected.deps, alice, issue);
+    // the same run on both installations: everything but the Confluence state and the run's own id and times is equal
+    const strip = (p: typeof a) => ({ ...p, confluence: null, run: null, gate: { ...p.gate, runId: null } });
+    expect(strip(a)).toEqual(strip(b));
+    expect(jiraOnly.deps.confluence.created).toEqual([]);
+    expect(jiraOnly.deps.confluence.updated).toEqual([]);
+    expect(jiraOnly.deps.search.searched).toEqual([]);
   });
 });
 

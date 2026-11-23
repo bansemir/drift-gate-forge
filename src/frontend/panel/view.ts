@@ -366,6 +366,15 @@ export const attachmentPath = (attachmentId: string): string => `/rest/api/3/att
 /** The text of a refused record request: editing is all it needs, so `not_permitted` has its own text; the rest are the refusals' texts. */
 export const recordRefusalKey = (reason: unknown): string => (reason === "not_permitted" ? "record.not_permitted" : refusalKey(reason));
 
+/**
+ * The line the record section shows about Confluence (plan 3, Task 1; ruling F21): the not-connected
+ * text while the backend says Confluence is not connected (ruling F25), next to the record and not
+ * among the notices at the top; none once it is connected. A value outside the type counts as not
+ * connected, as the record is then the Markdown file alone.
+ */
+export const recordConfluenceKey = (state: Pick<PanelState, "confluence">): string | null =>
+  state.confluence === "connected" ? null : "notice.confluence_not_connected";
+
 /** While a record is awaited: the attachment id the run held when it was asked for, and the polls made since. */
 export interface RecordWait { before: string | null; polls: number }
 

@@ -1,17 +1,18 @@
 // Developer checks, shown only when getPanel's `dev` is true, collapsed below the real panel (plan 2,
 // Task 10; the Task 9 controls without those the real panel now covers; since Task 13 also the project
 // admin read, the applied migrations and the store contract on Forge SQL; since the final fix wave the
-// read-back probe, step by step, and the VARCHAR(255) probe). `dev` is true only in the DEVELOPMENT
+// read-back probe, step by step, and the VARCHAR(255) probe; since plan 3, Task 1 the installation's
+// contexts and the Confluence probe, with a field for the space). `dev` is true only in the DEVELOPMENT
 // environment (ruling F28) AND with the Forge environment variable DRIFT_GATE_DEV_CHECKS set to "on"
 // for it (final fix wave, M14; src/app/forge/devChecks.ts); absent or any other value, the controls
 // are hidden on development too. Each control calls getPanel or the dev-only `diag` resolver, which
 // answers only under the same two conditions, and shows the answer as JSON text. Never visible in
 // production.
-import React, { useState } from "react";
-import { Button, CodeBlock, Inline, Spinner, Stack, Text } from "@forge/react";
+import React, { useRef, useState } from "react";
+import { Button, CodeBlock, Inline, Label, Spinner, Stack, Text, Textfield } from "@forge/react";
 import { fmt } from "../shared/i18n";
 import { type Call, errorText } from "./api";
-import type { T } from "./view";
+import { inputValue, readOnPress, type T } from "./view";
 
 /** What one step of the read-back probe answers (src/app/forge/readProbe.ts), as far as the loop reads it. */
 type ProbeAnswer = { ok?: boolean; steps?: number; cls?: string; shape?: string; complete?: boolean; largestOk?: unknown; smallestFail?: unknown; factorVsJson?: unknown; factorVsStored?: unknown };
@@ -26,6 +27,8 @@ type Output = null | { label: string; running: true } | { label: string; running
 export function DevControls({ call, t }: { call: Call; t: T }) {
   const [open, setOpen] = useState(false);
   const [out, setOut] = useState<Output>(null);
+  // the Confluence probe's space, read when the button is pressed (view.ts readOnPress)
+  const space = useRef("");
   const busy = out !== null && out.running;
 
   const run = (label: string, key: string, payload: Record<string, unknown> = {}) => {
@@ -91,7 +94,27 @@ export function DevControls({ call, t }: { call: Call; t: T }) {
             <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.varcharProbe"), "diag", { check: "varcharProbe" })}>
               {t("panel.dev.varcharProbe")}
             </Button>
+            <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.contexts"), "diag", { check: "contexts" })}>
+              {t("panel.dev.contexts")}
+            </Button>
           </Inline>
+          <Stack space="space.050">
+            <Label labelFor="drift-gate-dev-space">{t("panel.dev.space")}</Label>
+            <Textfield
+              id="drift-gate-dev-space" defaultValue="" maxLength={255} isDisabled={busy}
+              onChange={(e) => {
+                space.current = inputValue(e);
+              }}
+            />
+            <Inline>
+              <Button
+                spacing="compact" isDisabled={busy}
+                onClick={readOnPress(space, (s) => run(t("panel.dev.confluenceProbe"), "diag", { check: "confluenceProbe", space: s }))}
+              >
+                {t("panel.dev.confluenceProbe")}
+              </Button>
+            </Inline>
+          </Stack>
           {out !== null && out.running && (
             <Inline space="space.100" alignBlock="center">
               <Spinner size="small" label={out.label} />

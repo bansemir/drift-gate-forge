@@ -14,7 +14,7 @@ import type { Finding } from "../../src/engine";
 import {
   attachmentLabel, attachmentPath, browsePath, decideArea, inputValue, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive,
   independentApprovalLine, locationText, notCompared, objectSubline, phaseOf, RECORD_MAX_POLLS, recordRefusalKey, recordWaitStep, refusalKey, runErrorText,
-  readOnPress, runLines, shownNotices, startOnPress, startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally, waveAckArea,
+  readOnPress, recordConfluenceKey, runLines, shownNotices, startOnPress, startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally, waveAckArea,
 } from "../../src/frontend/panel/view";
 import { listFiles } from "../helpers/files";
 import { STALE_RUN_MS } from "../../src/app/domain/inputs";
@@ -316,8 +316,8 @@ describe("text fields (SITE step 4 of plan 2, Task 10: a controlled field lost k
         }
       }
     }
-    // the wave name, the decision comment and the acknowledgement comment
-    expect(found).toBe(3);
+    // the wave name, the decision comment, the acknowledgement comment and (plan 3, Task 1) the dev-only Confluence probe's space
+    expect(found).toBe(4);
   });
 
   test("the start form's state is updated functionally, so quick events never undo each other", () => {
@@ -377,6 +377,40 @@ describe("the acceptance record (plan 2, Task 13)", () => {
     const editor: PanelState = await getPanelState(deps, { accountId: "b", canEdit: true, canTransition: false }, issue);
     expect(editor.can).toEqual({ start: false, decide: false, record: true });
     expect(editor.run?.recordAttachmentId).toBeNull();
+  });
+});
+
+// plan 3, Task 1 (rulings F21 and F25): the not-connected line sits with the record, not among the
+// notices at the top; the record's hint names the page; "instead" is gone, as the Markdown file is
+// always attached.
+describe("Confluence and the acceptance record (plan 3, Task 1)", () => {
+  test("the record section names the missing Confluence only while it is not connected; an unknown value counts as not connected", () => {
+    expect(recordConfluenceKey({ confluence: "not_connected" })).toBe("notice.confluence_not_connected");
+    expect(recordConfluenceKey({ confluence: "connected" })).toBeNull();
+    expect(recordConfluenceKey({ confluence: "later" as PanelState["confluence"] })).toBe("notice.confluence_not_connected");
+  });
+
+  test("the not-connected line is no top notice: the notices and their list stay as they were", async () => {
+    const { state } = await demoState();
+    expect(state.confluence).toBe("not_connected");
+    expect(shownNotices(state)).toEqual(["demo_data"]);
+  });
+
+  test("the texts: not connected without \"instead\", and the hint names the Markdown file and the page", () => {
+    expect(en["notice.confluence_not_connected"]).toBe("Confluence is not connected to this app. The record is attached to the work item as a Markdown file.");
+    expect(de["notice.confluence_not_connected"]).toBe("Confluence ist nicht mit dieser App verbunden. Das Protokoll wird als Markdown-Datei an den Vorgang geh\u00e4ngt.");
+    for (const text of [en["notice.confluence_not_connected"]!, de["notice.confluence_not_connected"]!]) expect(text).not.toMatch(/instead|stattdessen/i);
+    expect(en["record.hint"]).toMatch(/Markdown file attached to this work item/);
+    expect(en["record.hint"]).toMatch(/Confluence page/);
+    expect(de["record.hint"]).toMatch(/Markdown-Datei an diesem Vorgang/);
+    expect(de["record.hint"]).toMatch(/Confluence-Seite/);
+  });
+
+  test("the panel shows the line in the record section, keyed by the view's function", () => {
+    const src = readFileSync(join("src", "frontend", "panel", "index.tsx"), "utf8");
+    const section = src.slice(src.indexOf("function RecordSection"), src.indexOf("interface WaveAckProps"));
+    expect(section).toMatch(/recordConfluenceKey\(/);
+    expect(src.slice(0, src.indexOf("function RecordSection"))).not.toMatch(/confluence_not_connected/);
   });
 });
 

@@ -22,7 +22,8 @@ Jira's navigation calls a project a "space". The app's own texts say "project". 
 
 1. Open the installation link that comes with this submission.
 2. Choose your Jira site and confirm the installation.
-   - The app declares two permissions: `read:jira-work` and `write:jira-work`. The consent screen may also list `offline_access`.
+   - The app declares six permissions: `read:jira-work` and `write:jira-work` for Jira, and `read:space:confluence`, `read:page:confluence`, `write:page:confluence` and `search:confluence` for Confluence. The consent screen may also list `offline_access`.
+   - Confluence is optional. The app works with Jira alone, and uses the four Confluence permissions only once Confluence is connected to it.
    - It reads work items and their attachments. It writes to work items in two ways only: a gate status property (`aiGate`) and the acceptance record, a Markdown file it attaches.
    - Expected: the installation finishes without an error.
 3. Open any work item in the space you want to use.

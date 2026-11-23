@@ -17,7 +17,7 @@ import { MAX_OBJECT_BYTES, requestBytes } from "../domain/storageFit";
 import type { AuditHeader, Decision, ObjectResult, ObjectRow, Run, Settings } from "../domain/types";
 import type { Deps, FailPatch, FinishPatch, HistoryEntry, Store } from "../ports";
 import { exportRecord } from "../usecases/record";
-import { counterIds, fakeAccess, fakeJira, fakeLog, fakeQueue, fixedClock, type FakeJira } from "./fakes";
+import { counterIds, fakeAccess, fakeConfluence, fakeJira, fakeLog, fakeQueue, fakeSearch, fixedClock, type FakeJira } from "./fakes";
 
 export interface ContractResult { name: string; ok: boolean; error?: string }
 
@@ -198,13 +198,14 @@ const defaults = (projectId: string): Settings => ({ projectId, independentAppro
 
 /**
  * The ports of the record job over the store under test, with a Jira that keeps what is attached (the
- * record check of ruling F23: the job runs against the real store on the site, its upload does not).
+ * record check of ruling F23: the job runs against the real store on the site, its upload does not),
+ * a Confluence that is not connected and a user search that finds nothing (plan 3, Task 1).
  */
 function recordDeps(s: Store): Deps & { jira: FakeJira } {
   const none = new Uint8Array(0);
   return {
     store: s, jira: fakeJira(), queue: fakeQueue(), clock: fixedClock(at(5)), ids: counterIds(), demo: { old: none, new: none, fixed: none },
-    log: fakeLog(), access: fakeAccess(),
+    log: fakeLog(), access: fakeAccess(), confluence: fakeConfluence(), search: fakeSearch(),
   };
 }
 

@@ -30,6 +30,12 @@ export interface ResolverContext {
   environmentType?: unknown;
   /** The module's extension data: `type` (the module type), the work item (issue panel) and the project (both modules). */
   extension?: { type?: unknown; issue?: { id?: unknown; key?: unknown }; project?: { id?: unknown } };
+  /**
+   * The installation as the resolver context carries it (plan 3, Task 1): read only by the dev-only
+   * `diag` check `contexts`, to compare it with getAppContext's. Whether Confluence is connected is
+   * the Confluence gateway's answer, never this field's.
+   */
+  installation?: unknown;
 }
 
 /** The longest id, key or locale read from a context or a payload: longer values are no such value. */

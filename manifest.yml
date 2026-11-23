@@ -2,6 +2,11 @@ app:
   id: ari:cloud:ecosystem::app/27292065-3eeb-4fe6-b8ef-c22818f9ccb4
   runtime:
     name: nodejs24.x
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
 modules:
   jira:issuePanel:
     - key: drift-gate-panel
@@ -243,3 +248,7 @@ permissions:
   scopes:
     - read:jira-work
     - write:jira-work
+    - read:space:confluence
+    - read:page:confluence
+    - write:page:confluence
+    - search:confluence

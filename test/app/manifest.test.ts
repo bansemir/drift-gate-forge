@@ -8,7 +8,9 @@ import { RUN_CONSUMER_TIMEOUT_MS } from "../../src/app/domain/inputs";
 import * as index from "../../src/index";
 
 const manifest = () => parse(readFileSync("manifest.yml", "utf8"));
-const ALLOWED_SCOPES = ["read:jira-work", "write:jira-work"];
+// plan 3, Task 1: the four Confluence scopes, added in one major version (the plan's Global Constraints;
+// ruling F20: no further scope for rovo:mcp, checked against the live module page and tutorials)
+const ALLOWED_SCOPES = ["read:jira-work", "write:jira-work", "read:space:confluence", "read:page:confluence", "write:page:confluence", "search:confluence"];
 
 test("runtime and identity", () => {
   const m = manifest();
@@ -62,8 +64,19 @@ test("the workflow validator is a function-type module whose handler is exported
   expect(v.expression).toBeUndefined();
   const fn = m.modules.function.find((f: { key: string }) => f.key === v.function);
   expect(fn?.handler).toBe("index.validate");
-  // plan 2, Task 9 adds write:jira-work (the mirror and the record's upload); the plan's scopes are exactly these two
-  expect(m.permissions.scopes).toEqual(["read:jira-work", "write:jira-work"]);
+});
+
+test("the scopes are exactly the six of plan 3 (ruling F27: the pin moves with Task 1's one major version)", () => {
+  // plan 2, Task 9 added write:jira-work (the mirror and the record's upload); plan 3, Task 1 the four Confluence scopes
+  expect(manifest().permissions.scopes).toEqual(ALLOWED_SCOPES);
+});
+
+test("Jira is required and Confluence optional", () => {
+  const c = manifest().app.compatibility;
+  expect(c.jira.required).toBe(true);
+  expect(c.confluence.required).toBe(false);
+  // exactly these two products (the live app-compatibility page: only Jira and Confluence, one required)
+  expect(c).toEqual({ jira: { required: true }, confluence: { required: false } });
 });
 
 test("the validator's description is a translation key with a text in both languages (plan 2, Task 11)", () => {

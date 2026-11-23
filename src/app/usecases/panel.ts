@@ -76,7 +76,17 @@ export interface PanelState {
    */
   demoRunsAllowed: boolean;
   notices: Notice[];
+  /**
+   * Whether Confluence is connected to this installation (plan 3, Task 1): the backend's
+   * ConfluenceGateway.connected(), never the frontend's product context (ruling F25), in every phase.
+   * While it is not connected the panel says so next to the acceptance record (ruling F21), and the
+   * record is the Markdown attachment alone.
+   */
+  confluence: ConfluenceState;
 }
+
+/** Whether Confluence is connected to the app's installation. */
+export type ConfluenceState = "connected" | "not_connected";
 
 /** FAIL first, then REVIEW, then PASS; a verdict outside the type sorts with FAIL, as the gate counts it (fail closed). */
 const VERDICT_RANK: Readonly<Record<string, number>> = { fail: 0, review: 1, pass: 2 };
@@ -91,10 +101,12 @@ const NO_GATE: GateState = computeGate(null, [], [], { demoRunsAllowed: true });
  * the work item's attachments; the done run's header (statistics, warnings) is read with it. Attachments that cannot be read (Jira refuses the app, or cannot be
  * reached) do not fail the panel: the failure is logged (`attachments_unreadable`, ruling F18), the
  * panel offers no attachment and carries the notice `attachments_unavailable`. A store that cannot be
- * read still fails the call: without it there is no gate to show.
+ * read still fails the call: without it there is no gate to show. Whether Confluence is connected is
+ * read first, from the installation's contexts (no request), so the setting-up state carries it too.
  */
 export async function getPanelState(deps: Deps, actor: Actor, issue: IssueRef): Promise<PanelState> {
-  if (!(await deps.store.ready())) return settingUp();
+  const confluence: ConfluenceState = deps.confluence.connected() ? "connected" : "not_connected";
+  if (!(await deps.store.ready())) return settingUp(confluence);
   const now = deps.clock.now();
   const [current, settings, attachments] = await Promise.all([
     readCurrentRun(deps, issue, now, { header: true }), deps.store.getSettings(issue.projectId), readAttachments(deps, issue),
@@ -132,14 +144,17 @@ export async function getPanelState(deps: Deps, actor: Actor, issue: IssueRef): 
     independentApproval: settings.independentApproval,
     demoRunsAllowed: settings.allowDemoRuns,
     notices,
+    confluence,
   };
 }
 
-function settingUp(): PanelState {
+function settingUp(confluence: ConfluenceState): PanelState {
   return {
     ready: false, gate: { ...NO_GATE }, run: null, stats: null, objects: [], attachments: [], waveAck: null, serializerWarnings: { en: [], de: [] },
     // nothing was read: independent approval shows its default (on), and nobody may act until the store is there
     can: { start: false, decide: false, record: false }, independentApproval: true, demoRunsAllowed: true, notices: ["setting_up"],
+    // not read from the store or Jira: the installation's contexts
+    confluence,
   };
 }
 

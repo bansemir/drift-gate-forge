@@ -21,7 +21,8 @@ import { DecisionLine, ObjectModal } from "./ObjectModal";
 import { StartControls } from "./StartControls";
 import {
   attachmentPath, COMMENT_MAX, decisionState, DECISION_STATES, demoSteps, findingCounts, gateLine, independentApprovalLine, isActive, MAX_POLLS,
-  noticeKey, objectSubline, phaseOf, POLL_MS, inputValue, readOnPress, recordFileName, recordRefusalKey, type RecordWait, recordWaitStep, refusalKey, rowKey,
+  noticeKey, objectSubline, phaseOf, POLL_MS, inputValue, readOnPress, recordConfluenceKey, recordFileName, recordRefusalKey, type RecordWait, recordWaitStep,
+  refusalKey, rowKey,
   runErrorText, runLines, shownNotices, summaryLines, type T, verdictAppearance, verdictKey, errorKey, waveAckArea, waveAckPayload,
 } from "./view";
 
@@ -257,7 +258,7 @@ const App = () => {
           </Stack>
           <ObjectsTable objects={panel.objects} t={t} onOpen={setOpened} />
           {independentApprovalLine(panel) && <Text size="small" color="color.text.subtle">{t("notice.independent_approval")}</Text>}
-          <RecordSection run={run} canRecord={panel.can.record} t={t} busy={recordBusy || recordWait !== null} onRecord={askRecord} />
+          <RecordSection run={run} panel={panel} t={t} busy={recordBusy || recordWait !== null} onRecord={askRecord} />
           {demoSteps(panel).includes(2) && !newRun && startControls(false)}
           <Inline>
             <Button appearance="subtle" iconBefore={newRun ? "chevron-down" : "chevron-right"} onClick={() => setNewRun(!newRun)}>
@@ -325,11 +326,17 @@ function Notices({ panel, t, lang }: { panel: Panel; t: T; lang: Lang }) {
   );
 }
 
-interface RecordSectionProps { run: PanelRun; canRecord: boolean; t: T; busy: boolean; onRecord: (run: PanelRun) => void }
+interface RecordSectionProps { run: PanelRun; panel: Panel; t: T; busy: boolean; onRecord: (run: PanelRun) => void }
 
-/** The acceptance record of the done run (plan 2, Task 13): the link to the attached file, and the button that attaches a new one. */
-function RecordSection({ run, canRecord, t, busy, onRecord }: RecordSectionProps) {
+/**
+ * The acceptance record of the done run (plan 2, Task 13): the link to the attached file, and the
+ * button that attaches a new one; since plan 3, Task 1, the line that Confluence is not connected,
+ * here and not among the notices at the top (ruling F21).
+ */
+function RecordSection({ run, panel, t, busy, onRecord }: RecordSectionProps) {
+  const canRecord = panel.can.record;
   if (!canRecord && run.recordAttachmentId === null) return null;
+  const confluence = recordConfluenceKey(panel);
   return (
     <Stack space="space.075">
       <Text weight="medium">{t("record.heading")}</Text>
@@ -340,6 +347,7 @@ function RecordSection({ run, canRecord, t, busy, onRecord }: RecordSectionProps
         </Inline>
       )}
       <Text size="small" color="color.text.subtle">{t("record.hint")}</Text>
+      {confluence !== null && <Text size="small" color="color.text.subtle">{t(confluence)}</Text>}
       {canRecord && (
         <Inline>
           <LoadingButton isLoading={busy} isDisabled={busy} onClick={() => onRecord(run)}>

@@ -161,4 +161,59 @@ export interface IssueAccess { browse(issueIdOrKey: string): Promise<IssueRef | 
  */
 export interface Logger { error(event: string, fields: Readonly<Record<string, string>>): void }
 
-export interface Deps { store: Store; jira: JiraGateway; queue: JobQueue; clock: Clock; ids: Ids; demo: DemoArchives; log: Logger; access: IssueAccess }
+/** A Confluence space as the settings page offers it (plan 3, Task 1): its id (the v2 API's), its key and its name. */
+export interface SpaceInfo { id: string; key: string; name: string }
+/** A page the app wrote: its id and its link (absolute when Confluence's answer names its base URL, else as Confluence wrote it). */
+export interface PageRef { id: string; url: string }
+/** A page a search found. */
+export interface PageHit { id: string; title: string; url: string; lastModified: string }
+/** A work item a search found (plan 3, Task 4's shape). */
+export interface IssueHit { key: string; summary: string; status: string; updated: string }
+
+/**
+ * Confluence as the app (plan 3, Task 1; ruling F5: the ports are split by principal). Used by the
+ * record job, which runs in a queue consumer without a user. The Forge adapter calls every method as
+ * the app (`api.asApp()`), never as a user; test/app/jiraBinding.test.ts pins it.
+ * - connected(): whether Confluence is connected to this installation (domain/products.ts over the
+ *   installation's contexts); false when that cannot be read, so the app then works as a Jira-only
+ *   app. Never throws. The panel's `confluence` state comes from here (ruling F25), never from the
+ *   frontend.
+ * - createPage: a new current page in the space `spaceId` (the v2 id), its body in storage format.
+ * - updatePage: the page's next version with this title, body and version message.
+ * - findPageByTitle: the current page of exactly this title in the space, or null.
+ * The writing methods throw when Confluence refuses or cannot be reached; the record job (Task 3)
+ * catches that and keeps the Markdown attachment.
+ */
+export interface ConfluenceGateway {
+  connected(): boolean;
+  createPage(spaceId: string, title: string, storageBody: string): Promise<PageRef>;
+  updatePage(pageId: string, title: string, storageBody: string, message: string): Promise<PageRef>;
+  findPageByTitle(spaceId: string, title: string): Promise<PageRef | null>;
+}
+
+/**
+ * Searches as the user of the current invocation (plan 3, Task 1; ruling F5), in the shape of
+ * IssueAccess: built per invocation by the resolvers only, so that a search never shows a space, page
+ * or work item the reader may not see. The default of every other invocation (a queue consumer, the
+ * workflow validator) finds nothing (deps.ts denyAllSearch: fail closed). Each method throws when the
+ * request fails or is refused, a missing consent included (so that the platform asks the user to
+ * allow access); the caller decides what a failure shows.
+ * - listSpaces(): the current spaces the user may view, sorted by name, at most a bounded number.
+ * - searchPages(cql, limit): at most `limit` pages for a CQL query (v1 search, the only one there is).
+ * - searchIssues(jql, limit): at most `limit` work items for a JQL query.
+ */
+export interface UserSearch {
+  listSpaces(): Promise<SpaceInfo[]>;
+  searchPages(cql: string, limit: number): Promise<PageHit[]>;
+  searchIssues(jql: string, limit: number): Promise<IssueHit[]>;
+}
+
+/**
+ * The ports of a use case. `access` and `search` are the user's (deny-all by default, replaced per
+ * invocation by the resolvers and, for `access`, the Rovo actions); `jira` and `confluence` act as
+ * the app.
+ */
+export interface Deps {
+  store: Store; jira: JiraGateway; queue: JobQueue; clock: Clock; ids: Ids; demo: DemoArchives; log: Logger; access: IssueAccess;
+  confluence: ConfluenceGateway; search: UserSearch;
+}

@@ -28,11 +28,22 @@
 // - since the final fix wave (phase A): `readProbe` (step `step` of the read-back probe, readProbe.ts:
 //   does the 4 MiB response limit count escaped characters?) and `varcharProbe` (how a VARCHAR(255)
 //   column takes a longer value: characters or bytes, refused or cut). Both write only rows whose run
-//   id starts with READ_PROBE_PREFIX and delete them again; `cleanup` deletes that prefix too.
+//   id starts with READ_PROBE_PREFIX and delete them again; `cleanup` deletes that prefix too;
+// - since plan 3, Task 1: `contexts` (reads only: the installation as getAppContext and as the resolver
+//   context give it, whether the Confluence gateway counts Confluence as connected, the resolver
+//   context's own keys; and it enqueues the consumer's contexts probe, which logs the same as a queue
+//   consumer sees it: brief Step 5 and ruling F24 item 2) and `confluenceProbe` (ruling F11: may the
+//   app write pages? As the app it reads the space `space` of the payload, a space id or key, or
+//   without one the first space it may see; with a space it creates one page there and updates that
+//   page once. It writes nothing else and deletes nothing, as no delete scope exists. Each step's
+//   answer or error is reported, the error's status and Forge error code included, so that the site
+//   also shows what a request answers while Confluence is not connected (F24 item 5). It writes as
+//   the app, so it needs the actor's canEdit on the work item, as `attach` does).
 import { randomBytes } from "node:crypto";
 import { CATALOG_VERSION, defaultWaveConfig, ENGINE_VERSION } from "../../engine";
 import { deleteByPrefix, forgeSql, objKey, SqlStore, type SqlExecutor } from "../adapters/sqlStore";
 import { ForgeJobQueue } from "../adapters/jobQueue";
+import { describeInstallation, ForgeConfluenceGateway, readInstallation } from "../adapters/confluenceGateway";
 import { ForgeJiraGateway, readProjectAdmin, type ProjectAdminReadResult, type UploadVariant } from "../adapters/jiraGateway";
 import type { Actor, Run } from "../domain/types";
 import type { Deps, Store } from "../ports";
@@ -55,6 +66,9 @@ export type DiagContext = ResolverContext;
 
 /** What `attach` and `mirror` need of the Jira gateway (ForgeJiraGateway, as the app). */
 export type DiagGateway = Pick<ForgeJiraGateway, "attachText" | "readMirror" | "writeMirrorValue">;
+
+/** What `contexts` and `confluenceProbe` need of the Confluence gateway (ForgeConfluenceGateway, as the app; plan 3, Task 1). */
+export type DiagConfluence = Pick<ForgeConfluenceGateway, "connected" | "createPage" | "updatePage" | "spaceAsApp">;
 
 /** The fixed text `attach` uploads: small, Markdown, with characters outside ASCII to show that UTF-8 arrives (escaped here, ruling F19). */
 export const DIAG_ATTACH_TEXT =
@@ -82,6 +96,12 @@ export interface DiagEnv {
   probe: () => ProbeEnv;
   /** The function's environment variables (process.env on Forge), for DRIFT_GATE_DEV_CHECKS. */
   variables: () => Readonly<Record<string, string | undefined>>;
+  /** The Confluence gateway as the app (plan 3, Task 1). */
+  confluence: () => DiagConfluence;
+  /** The invocation's installation as the runtime hands it over (getAppContext().installation on Forge). */
+  installation: () => unknown;
+  /** Enqueues the consumer's contexts probe (ForgeJobQueue.enqueueContextsProbe on Forge). */
+  enqueueContextsProbe: () => Promise<void>;
 }
 
 const forgeDiagEnv = (): DiagEnv => ({
@@ -97,6 +117,9 @@ const forgeDiagEnv = (): DiagEnv => ({
   projectAdmin: (context) => projectAdminFor(context),
   probe: () => forgeProbeEnv(forgeSql),
   variables: () => process.env,
+  confluence: () => new ForgeConfluenceGateway(),
+  installation: readInstallation,
+  enqueueContextsProbe: () => new ForgeJobQueue().enqueueContextsProbe(),
 });
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
@@ -146,12 +169,106 @@ export async function runDiag(payload: unknown, context: DiagContext | undefined
         return await forgeMirrorCheck(env, context);
       case "projectAdmin":
         return await projectAdminCheck(env, context);
+      case "contexts":
+        return await contextsCheck(env, context);
+      case "confluenceProbe":
+        return await confluenceProbe(env, context, p.space);
       default:
         return { ok: false, error: `unknown check ${JSON.stringify(p.check ?? null)}` };
     }
   } catch (err) {
     return { ok: false, error: message(err) };
   }
+}
+
+/**
+ * The installation's contexts (plan 3, Task 1, brief Step 5): as getAppContext gives them to this
+ * function, as the resolver's own context carries them, whether the Confluence gateway counts
+ * Confluence as connected, and the resolver context's keys (names only). The consumer's view comes as
+ * the log line `contexts_probe` of the job this enqueues. Reads only.
+ */
+async function contextsCheck(env: DiagEnv, context: DiagContext) {
+  let appContext: ReturnType<typeof describeInstallation> | { error: string };
+  try {
+    appContext = describeInstallation(env.installation());
+  } catch (err) {
+    appContext = { error: message(err) };
+  }
+  let consumer: string;
+  try {
+    await env.enqueueContextsProbe();
+    consumer = "enqueued: the consumer logs the line contexts_probe (npx forge logs -e development)";
+  } catch (err) {
+    consumer = `not enqueued: ${message(err)}`;
+  }
+  return {
+    ok: true, connected: env.confluence().connected(), appContext, requestContext: describeInstallation(context.installation),
+    contextKeys: Object.keys(context), consumer,
+  };
+}
+
+/** A space id (digits) or key as the probe takes it: letters, digits, `~`, `_` and `-`, at most 255 characters. */
+const SPACE_RE = /^[A-Za-z0-9~_-]{1,255}$/;
+
+/** What a failed step of the probe reports: the error's name and message, and the HTTP status and Forge error code when it has them. */
+function errorView(err: unknown): Record<string, unknown> {
+  const e = err as { name?: unknown; message?: unknown; status?: unknown; errorCode?: unknown };
+  const view: Record<string, unknown> = {
+    name: typeof e?.name === "string" ? e.name : "Error",
+    message: (typeof e?.message === "string" ? e.message : String(err)).slice(0, 400),
+  };
+  if (typeof e?.status === "number") view.status = e.status;
+  if (typeof e?.errorCode === "string") view.errorCode = e.errorCode;
+  return view;
+}
+
+/** The body of the probe's page in Confluence's storage format: what it is and when it was written (no excerpt, nothing from an archive). */
+const probeBody = (what: string, at: string): string => `<p>Drift Gate development probe (plan 3, Task 1): ${what} as the app at ${at}.</p>`;
+
+/**
+ * Ruling F11: may the app write pages in a space? Reads the space as the app; with a space in the
+ * payload, creates one page in it ("Drift Gate probe <time>") and updates that page once. Each step
+ * runs only when the one before succeeded; each reports its answer or its error.
+ */
+async function confluenceProbe(env: DiagEnv, context: DiagContext, space: unknown) {
+  const given = space === undefined || space === null || (typeof space === "string" && space.trim() === "") ? null : space;
+  const spaceArg = typeof given === "string" ? given.trim() : given;
+  if (spaceArg !== null && (typeof spaceArg !== "string" || !SPACE_RE.test(spaceArg))) return { ok: false, error: "space must be a Confluence space id or key" };
+  // writes as the app: only for a user who may edit the work item
+  if (!(await env.actor(context)).canEdit) return NOT_PERMITTED;
+  const g = env.confluence();
+  const out: Record<string, unknown> = { ok: true, connected: g.connected(), space: spaceArg };
+  let found: { id: string } | null = null;
+  try {
+    found = await g.spaceAsApp(spaceArg);
+    out.read = { ok: true, space: found };
+  } catch (err) {
+    out.read = { ok: false, error: errorView(err) };
+  }
+  let pageId: string | null = null;
+  if (spaceArg === null) out.create = "skipped: no space given";
+  else if (!found) out.create = (out.read as { ok: boolean }).ok ? "skipped: the space was not found" : "skipped: the space could not be read";
+  else {
+    const now = env.deps().clock.now();
+    const title = `Drift Gate probe ${now}`;
+    try {
+      const page = await g.createPage(found.id, title, probeBody("created", now));
+      pageId = page.id;
+      out.create = { ok: true, id: page.id, url: page.url, title };
+    } catch (err) {
+      out.create = { ok: false, error: errorView(err) };
+    }
+    if (pageId !== null) {
+      try {
+        const page = await g.updatePage(pageId, title, probeBody("created and then updated once", now), "Drift Gate development probe: one update");
+        out.update = { ok: true, id: page.id, url: page.url };
+      } catch (err) {
+        out.update = { ok: false, error: errorView(err) };
+      }
+    }
+  }
+  if (pageId === null) out.update = "skipped: no page created";
+  return out;
 }
 
 /** What the settings page's admin check sees for this context (plan 2, Task 13). Reads only. */

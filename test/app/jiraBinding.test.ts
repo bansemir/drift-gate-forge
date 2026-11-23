@@ -9,12 +9,23 @@
 //   permissions through readMyPermissions as the user, and the project admin permission of the
 //   settings page (plan 2, Task 13) through readProjectAdmin as the user;
 // - the Rovo actions' Forge wiring (plan 2, Task 12) gives every invocation a UserIssueAccess too, so
-//   the agent's access check is made as the user, never as the app.
+//   the agent's access check is made as the user, never as the app;
+// - plan 3, Task 1 (ruling F5, the RF5 precedent): ForgeConfluenceGateway calls Confluence as the app
+//   only, and ForgeUserSearch calls Confluence and Jira as the user only, without an account id; the
+//   resolvers give every invocation a fresh ForgeUserSearch, and everything else finds nothing.
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const fake = vi.hoisted(() => {
   const calls: { as: "user" | "app"; path: string; method: string }[] = [];
+  /** The product of each recorded call, by index (plan 3, Task 1). */
+  const products: ("jira" | "confluence")[] = [];
+  const PAGE = { id: "65601", title: "t", spaceId: "98306", version: { number: 1 }, _links: { webui: "/spaces/DGR/pages/65601" } };
   const answer = (path: string): Response => {
+    if (path.startsWith("/wiki/api/v2/pages?")) return Response.json({ results: [PAGE] });
+    if (path.startsWith("/wiki/api/v2/pages")) return Response.json(PAGE);
+    if (path.startsWith("/wiki/api/v2/spaces")) return Response.json({ results: [{ id: "98306", key: "DGR", name: "Drift Gate records" }] });
+    if (path.startsWith("/wiki/rest/api/search")) return Response.json({ results: [] });
+    if (path.startsWith("/rest/api/3/search/jql")) return Response.json({ issues: [] });
     if (path.startsWith("/rest/api/3/mypermissions?projectId=")) {
       return Response.json({ permissions: { ADMINISTER_PROJECTS: { havePermission: true }, ADMINISTER: { havePermission: false } } });
     }
@@ -31,22 +42,37 @@ const fake = vi.hoisted(() => {
   const requester = (as: "user" | "app") => ({
     requestJira: async (route: { value: string }, init?: { method?: string }) => {
       calls.push({ as, path: route.value, method: init?.method ?? "GET" });
+      products.push("jira");
+      return answer(route.value);
+    },
+    requestConfluence: async (route: { value: string }, init?: { method?: string }) => {
+      calls.push({ as, path: route.value, method: init?.method ?? "GET" });
+      products.push("confluence");
       return answer(route.value);
     },
   });
   // mock.calls records the arguments a caller passes, although these stand-ins declare none
   const asUser = vi.fn(() => requester("user"));
   const asApp = vi.fn(() => requester("app"));
-  return { calls, asUser, asApp };
+  // the installation of the invocation: Jira and a connected Confluence
+  const getAppContext = vi.fn(() => ({
+    installation: { contexts: [{ resourceOwner: "jira", toString: () => "ari:cloud:jira::site/c1" }, { resourceOwner: "confluence", toString: () => "ari:cloud:confluence::site/c1" }] },
+  }));
+  return { calls, products, asUser, asApp, getAppContext };
 });
 
 vi.mock("@forge/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@forge/api")>();
-  return { ...actual, default: { ...actual.default, asUser: fake.asUser, asApp: fake.asApp }, asUser: fake.asUser, asApp: fake.asApp };
+  return {
+    ...actual, default: { ...actual.default, asUser: fake.asUser, asApp: fake.asApp }, asUser: fake.asUser, asApp: fake.asApp, getAppContext: fake.getAppContext,
+  };
 });
 
 // imported after the mock is declared (vi.mock is hoisted above every import)
 import { ForgeJiraGateway, readMyPermissions, readProjectAdmin, UserIssueAccess } from "../../src/app/adapters/jiraGateway";
+import { ForgeConfluenceGateway } from "../../src/app/adapters/confluenceGateway";
+import { ForgeUserSearch } from "../../src/app/adapters/userSearch";
+import { denyAllSearch, makeForgeDeps } from "../../src/app/forge/deps";
 import { actorFor, projectAdminFor } from "../../src/app/forge/context";
 import { forgeResolverEnv } from "../../src/app/forge/resolvers";
 import { actionHandlers, forgeActionEnv } from "../../src/app/forge/actions";
@@ -57,9 +83,14 @@ const CONTEXT = { accountId: "acct-alice", accountType: "licensed", extension: {
 
 beforeEach(() => {
   fake.calls.length = 0;
+  fake.products.length = 0;
   fake.asUser.mockClear();
   fake.asApp.mockClear();
+  fake.getAppContext.mockClear();
 });
+
+/** Each recorded request as "<principal> <product> <method>". */
+const requests = (): string[] => fake.calls.map((c, i) => `${c.as} ${fake.products[i]} ${c.method}`);
 
 /** The principals of the recorded requests. */
 const principals = (): string[] => [...new Set(fake.calls.map((c) => c.as))];
@@ -113,6 +144,43 @@ describe("the Jira gateway calls as the app only", () => {
   });
 });
 
+describe("Confluence and the user's searches (plan 3, Task 1; ruling F5)", () => {
+  test("new ForgeConfluenceGateway(): every request as the app, to Confluence; connected() reads the installation and requests nothing", async () => {
+    const g = new ForgeConfluenceGateway();
+    expect(g.connected()).toBe(true);
+    expect(fake.getAppContext).toHaveBeenCalledTimes(1);
+    expect(fake.calls).toEqual([]);
+    await g.createPage("98306", "t", "<p>x</p>");
+    await g.updatePage("65601", "t", "<p>y</p>", "m");
+    await g.findPageByTitle("98306", "t");
+    await g.spaceAsApp("DGR");
+    expect(requests()).toEqual([
+      "app confluence POST", "app confluence GET", "app confluence PUT", "app confluence GET", "app confluence GET",
+    ]);
+    expect(fake.asUser).not.toHaveBeenCalled();
+  });
+
+  test("new ForgeUserSearch(): every request as the user of the invocation, without an account id", async () => {
+    const s = new ForgeUserSearch();
+    await s.listSpaces();
+    await s.searchPages('type = page AND text ~ "\\"ZCL_A\\""', 5);
+    await s.searchIssues('text ~ "\\"ZCL_A\\""', 5);
+    expect(requests()).toEqual(["user confluence GET", "user confluence GET", "user jira POST"]);
+    expect(fake.asApp).not.toHaveBeenCalled();
+    for (const args of fake.asUser.mock.calls) expect(args).toEqual([]);
+  });
+
+  test("makeForgeDeps' searches find nothing and request nothing; its Confluence gateway is the app's", async () => {
+    const d = makeForgeDeps();
+    expect(d.search).toBe(denyAllSearch);
+    expect(await d.search.listSpaces()).toEqual([]);
+    expect(await d.search.searchPages("type = page", 5)).toEqual([]);
+    expect(await d.search.searchIssues("project = SAP", 5)).toEqual([]);
+    expect(d.confluence).toBeInstanceOf(ForgeConfluenceGateway);
+    expect(fake.calls).toEqual([]);
+  });
+});
+
 describe("the resolvers' Forge wiring", () => {
   test("every invocation's ports carry a fresh UserIssueAccess that calls as the user, and the gateway as the app", async () => {
     const env = forgeResolverEnv();
@@ -125,6 +193,20 @@ describe("the resolvers' Forge wiring", () => {
     expect(principals()).toEqual(["user"]);
     fake.calls.length = 0;
     await a.jira.listAttachments("10001");
+    expect(principals()).toEqual(["app"]);
+  });
+
+  test("every invocation's ports carry a fresh ForgeUserSearch as the user, and the Confluence gateway as the app (plan 3, Task 1)", async () => {
+    const env = forgeResolverEnv();
+    const a = env.deps();
+    const b = env.deps();
+    expect(a.search).toBeInstanceOf(ForgeUserSearch);
+    expect(b.search).not.toBe(a.search);
+    expect(a.confluence).toBeInstanceOf(ForgeConfluenceGateway);
+    await a.search.listSpaces();
+    expect(principals()).toEqual(["user"]);
+    fake.calls.length = 0;
+    await a.confluence.createPage("98306", "t", "<p>x</p>");
     expect(principals()).toEqual(["app"]);
   });
 

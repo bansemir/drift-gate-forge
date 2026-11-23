@@ -154,7 +154,7 @@ describe("the record and the settings page (plan 2, Task 13; ruling F26)", () =>
   // the keys the two places name, the ones chosen by a condition included (the scan above sees only t("literal"))
   const KEYS = [
     "action.record", "action.record_again", "record.heading", "record.hint", "record.attached", "record.requested", "record.done", "record.not_arrived",
-    "record.not_permitted",
+    "record.not_permitted", "notice.confluence_not_connected",
     "settings.title", "settings.heading", "settings.intro", "settings.independent_label", "settings.independent_default", "settings.independent_on",
     "settings.independent_off", "settings.independent_demo", "settings.effect", "settings.saved_on", "settings.saved_off", "settings.not_admin",
     "settings.loading", "settings.unavailable", "settings.save_failed", "notice.setting_up", "action.reload", "panel.honesty", "panel.trademark",

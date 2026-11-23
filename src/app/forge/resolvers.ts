@@ -32,6 +32,7 @@ import Resolver from "@forge/resolver";
 import { NeedsAuthenticationError } from "@forge/api";
 import type { ObjType } from "../../engine";
 import { UserIssueAccess } from "../adapters/jiraGateway";
+import { ForgeUserSearch } from "../adapters/userSearch";
 import { consoleLog } from "../adapters/system";
 import { buildWaveConfig, MAX_OBJ_NAME } from "../domain/inputs";
 import type { Actor, DecisionKind, IssueRef } from "../domain/types";
@@ -52,7 +53,7 @@ export { actorFor, projectAdminFor } from "./context";
 
 /** What the resolvers need from outside: the ports of one invocation, the actor, the project admin check, the dev-only checks and the log. */
 export interface ResolverEnv {
-  /** The ports for one invocation; on Forge with the IssueAccess of the invocation's user. */
+  /** The ports for one invocation; on Forge with the IssueAccess and the UserSearch of the invocation's user. */
   deps(): Deps;
   actor(context: ResolverContext): Promise<Actor>;
   /** Whether the user administers the context's project (plan 2, Task 13). */
@@ -63,9 +64,9 @@ export interface ResolverEnv {
   log: Logger;
 }
 
-/** The Forge wiring: a fresh set of ports per invocation, the user's access check built for it. */
+/** The Forge wiring: a fresh set of ports per invocation, the user's access check and searches built for it (ruling F5). */
 export const forgeResolverEnv = (): ResolverEnv => ({
-  deps: () => makeForgeDeps({ access: new UserIssueAccess() }),
+  deps: () => makeForgeDeps({ access: new UserIssueAccess(), search: new ForgeUserSearch() }),
   actor: (context) => actorFor(context),
   projectAdmin: (context) => projectAdminFor(context),
   diag: (payload, context) => runDiag(payload, context),

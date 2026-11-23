@@ -11,12 +11,15 @@ export const JOB_QUEUE = "drift-gate-jobs";
 
 /**
  * The body of a job event. `cost` is the dev-only cost measurement of ruling F12 (`diag`), which runs
- * in the same consumer so that it has the same time and memory as an audit.
+ * in the same consumer so that it has the same time and memory as an audit. `contexts` (plan 3, Task 1,
+ * dev-only through `diag`) logs the installation's contexts as a queue consumer sees them (ruling F24
+ * item 2: the record job reads whether Confluence is connected there).
  */
 export type JobBody =
   | { kind: "run"; runId: string }
   | { kind: "record"; runId: string; lang: Language; jobId: string }
-  | { kind: "cost"; runId: string; shape: string };
+  | { kind: "cost"; runId: string; shape: string }
+  | { kind: "contexts" };
 
 /** What the adapter needs of a Forge queue (its push), so that a test can stand in for it. */
 export interface QueuePush { push(event: { body: JobBody }): Promise<unknown> }
@@ -36,5 +39,10 @@ export class ForgeJobQueue implements JobQueue {
   /** The dev-only cost job (ruling F12); `diag` checks the environment before it calls this. */
   async enqueueCost(runId: string, shape: string): Promise<void> {
     await this.queue.push({ body: { kind: "cost", runId, shape } });
+  }
+
+  /** The dev-only contexts probe (plan 3, Task 1); `diag` checks the environment before it calls this. */
+  async enqueueContextsProbe(): Promise<void> {
+    await this.queue.push({ body: { kind: "contexts" } });
   }
 }

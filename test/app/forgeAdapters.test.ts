@@ -2,7 +2,7 @@
 // ids, the wiring of the ports (the Jira gateway and the deny-all access check since Task 9), the
 // consumer's dispatch, the dev-only diag resolver (its Task 9 checks too) and the cost job, each
 // against the in-memory store and fakes.
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { ForgeJobQueue, type JobBody } from "../../src/app/adapters/jobQueue";
 import { consoleLog, randomIds, systemClock } from "../../src/app/adapters/system";
 import { SqlStore } from "../../src/app/adapters/sqlStore";
@@ -11,11 +11,12 @@ import { createHash } from "node:crypto";
 import { costShape, COST_SHAPE_IDS, COST_SHAPES, mixedWave, noiseComment, sourceBytes } from "../../src/app/forge/costShapes";
 import { runCostJob, timedStore, type CostEnv } from "../../src/app/forge/costJob";
 import { ForgeJiraGateway, type UploadVariant } from "../../src/app/adapters/jiraGateway";
-import { denyAllAccess, makeForgeDeps } from "../../src/app/forge/deps";
+import { denyAllAccess, denyAllSearch, makeForgeDeps } from "../../src/app/forge/deps";
+import { ForgeConfluenceGateway } from "../../src/app/adapters/confluenceGateway";
 import { DIAG_ATTACH_TEXT, runDiag, type DiagContext, type DiagEnv } from "../../src/app/forge/diag";
 import type { Run } from "../../src/app/domain/types";
 import type { Deps } from "../../src/app/ports";
-import { makeDeps, type TestDeps } from "../../src/app/testing/fakes";
+import { fakeConfluence, makeDeps, type TestDeps } from "../../src/app/testing/fakes";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
 import { fitForStorage, jsonBytes, MAX_OBJECT_BYTES, requestBytes } from "../../src/app/domain/storageFit";
 import { DEFAULT_LIMITS, defaultWaveConfig, runAudit, validateArchive } from "../../src/engine";
@@ -74,12 +75,20 @@ describe("the wiring of the ports", () => {
     expect(await denyAllAccess.browse("CCR-1")).toBeNull();
   });
 
-  test("makeForgeDeps wires the SQL store, the Jira gateway, the job queue, the bundled demo and the deny-all access check", () => {
+  test("the searches without a user find nothing (fail closed; plan 3, Task 1)", async () => {
+    expect(await denyAllSearch.listSpaces()).toEqual([]);
+    expect(await denyAllSearch.searchPages("type = page", 5)).toEqual([]);
+    expect(await denyAllSearch.searchIssues("project = SAP", 5)).toEqual([]);
+  });
+
+  test("makeForgeDeps wires the SQL store, the Jira gateway, the job queue, the bundled demo, the deny-all access check and searches, and Confluence as the app", () => {
     const deps = makeForgeDeps();
     expect(deps.store).toBeInstanceOf(SqlStore);
     expect(deps.jira).toBeInstanceOf(ForgeJiraGateway);
     expect(deps.queue).toBeInstanceOf(ForgeJobQueue);
     expect(deps.access).toBe(denyAllAccess);
+    expect(deps.search).toBe(denyAllSearch);
+    expect(deps.confluence).toBeInstanceOf(ForgeConfluenceGateway);
     expect(deps.demo.old.length > 0 && deps.demo.new.length > 0 && deps.demo.fixed.length > 0).toBe(true);
     const store = new MemoryStore();
     expect(makeForgeDeps({ store }).store).toBe(store);
@@ -134,6 +143,30 @@ describe("the consumer", () => {
     await expect(makeRunJob(() => deps)({ body: { kind: "run", runId: "r1" }, queueName: "q", jobId: "j", eventId: "e" })).rejects.toThrow(/not reachable/);
   });
 
+  test("a contexts job logs the installation as the consumer sees it, and whether Confluence counts as connected (plan 3, Task 1)", async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((line: unknown) => void lines.push(String(line)));
+    try {
+      const deps = makeDeps({ confluence: fakeConfluence({ connected: true }) });
+      const job = makeRunJob(() => deps, runCostJob, () => ({ contexts: [{ resourceOwner: "confluence", toString: () => "ari:cloud:confluence::site/c1" }] }));
+      await job({ body: { kind: "contexts" }, queueName: "q", jobId: "j", eventId: "e" });
+      const failing = makeRunJob(() => deps, runCostJob, () => { throw new Error("no runtime"); });
+      await failing({ body: { kind: "contexts" }, queueName: "q", jobId: "j", eventId: "e" });
+    } finally {
+      spy.mockRestore();
+    }
+    const parsed = lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(parsed[0]).toMatchObject({ event: "contexts_probe", connected: true, installation: { present: true, confluence: true, contexts: [{ resourceOwner: "confluence" }] } });
+    expect(parsed[1]).toMatchObject({ event: "contexts_probe", connected: true, installation: { error: "Error: no runtime" } });
+    expect(parsed).toHaveLength(2);
+  });
+
+  test("the contexts probe's event body names its kind only", async () => {
+    const pushed: unknown[] = [];
+    await new ForgeJobQueue({ push: async (e) => void pushed.push(e) }).enqueueContextsProbe();
+    expect(pushed).toEqual([{ body: { kind: "contexts" } }]);
+  });
+
   test("a cost job goes to the cost runner with its shape", async () => {
     const seen: string[] = [];
     const job = makeRunJob(() => makeDeps(), async (_deps, runId, shape) => void seen.push(`${runId}:${shape}`));
@@ -143,15 +176,33 @@ describe("the consumer", () => {
 });
 
 describe("diag (ruling F28)", () => {
-  type Env = DiagEnv & { forged: { issueId: string; value: unknown }[]; deleted: string[]; costs: string[]; uploads: { variant: UploadVariant; issueId: string; filename: string; text: string }[] };
+  type Env = DiagEnv & {
+    forged: { issueId: string; value: unknown }[]; deleted: string[]; costs: string[]; uploads: { variant: UploadVariant; issueId: string; filename: string; text: string }[];
+    /** The spaces asked for by the Confluence probe's read (null: the first space), and the consumer probes enqueued (plan 3, Task 1). */
+    spaceReads: (string | null)[]; contextProbes: number[];
+  };
   /** The user of the context may edit and transition; the gateway records uploads and answers a mirror. */
   function env(deps: TestDeps, over: Partial<DiagEnv> = {}): Env {
     const deleted: string[] = [];
     const costs: string[] = [];
     const uploads: Env["uploads"] = [];
     const forged: Env["forged"] = [];
+    const spaceReads: Env["spaceReads"] = [];
+    const contextProbes: Env["contextProbes"] = [];
     return {
-      forged, deleted, costs, uploads,
+      forged, deleted, costs, uploads, spaceReads, contextProbes,
+      // plan 3, Task 1: the deps' Confluence (a FakeConfluence, not connected unless a test says so) with the space DGR = 98306
+      confluence: () => ({
+        connected: () => deps.confluence.connected(),
+        createPage: (spaceId, title, body) => deps.confluence.createPage(spaceId, title, body),
+        updatePage: (pageId, title, body, message) => deps.confluence.updatePage(pageId, title, body, message),
+        spaceAsApp: async (space) => {
+          spaceReads.push(space);
+          return space === null || space === "DGR" || space === "98306" ? { id: "98306", key: "DGR", name: "Drift Gate records" } : null;
+        },
+      }),
+      installation: () => ({ contexts: [{ resourceOwner: "jira", cloudId: "c1", toString: () => "ari:cloud:jira::site/c1" }] }),
+      enqueueContextsProbe: async () => void contextProbes.push(contextProbes.length + 1),
       actor: async (context: DiagContext) => ({ accountId: String(context.accountId ?? ""), canEdit: true, canTransition: true }),
       gateway: (variant) => ({
         attachText: async (issueId, filename, text) => {
@@ -184,7 +235,10 @@ describe("diag (ruling F28)", () => {
     const deps = makeDeps();
     const e = env(deps);
     const off = { ok: false, error: "diag is available in the development environment only, with DRIFT_GATE_DEV_CHECKS=on" };
-    const checks = ["storeContract", "queue", "run", "cost", "sizeProbe", "readProbe", "varcharProbe", "migrations", "cleanup", "actor", "mirror", "attach", "forgeMirror", "projectAdmin"];
+    const checks = [
+      "storeContract", "queue", "run", "cost", "sizeProbe", "readProbe", "varcharProbe", "migrations", "cleanup", "actor", "mirror", "attach", "forgeMirror", "projectAdmin",
+      "contexts", "confluenceProbe",
+    ];
     for (const environmentType of ["PRODUCTION", "STAGING", "development", undefined]) {
       for (const check of checks) expect(await runDiag({ check, shape: "demo", runId: "r" }, { ...DEV, environmentType }, e)).toEqual(off);
     }
@@ -197,6 +251,9 @@ describe("diag (ruling F28)", () => {
     expect(e.deleted).toEqual([]);
     expect(e.costs).toEqual([]);
     expect(e.uploads).toEqual([]);
+    expect(e.spaceReads).toEqual([]);
+    expect(e.contextProbes).toEqual([]);
+    expect(deps.confluence.created).toEqual([]);
   });
 
   test("projectAdmin answers what the settings page's admin check sees for this context, reading only (plan 2, Task 13)", async () => {
@@ -364,6 +421,105 @@ describe("diag (ruling F28)", () => {
   test("a check that throws answers its error instead of failing the invocation", async () => {
     const e = env(makeDeps(), { listMigrations: async () => { throw new Error("DDL limit"); } });
     expect(await runDiag({ check: "migrations" }, DEV, e)).toEqual({ ok: false, error: "Error: DDL limit" });
+  });
+
+  // plan 3, Task 1 (brief Step 5, ruling F24 item 2): the installation's contexts as the function sees
+  // them, as the resolver's own context carries them, and (through a logged consumer job) as a queue
+  // consumer sees them; reads only.
+  test("contexts answers the installation as getAppContext and the resolver context give it, and enqueues the consumer's probe", async () => {
+    const e = env(makeDeps());
+    const context = { ...DEV, installation: { contexts: [{ cloudId: "c1", toString: () => "ari:cloud:confluence::site/c1" }] } };
+    const r = (await runDiag({ check: "contexts" }, context, e)) as Record<string, unknown>;
+    expect(r).toMatchObject({
+      ok: true, connected: false,
+      appContext: { present: true, confluence: false, contexts: [{ resourceOwner: "jira", string: "ari:cloud:jira::site/c1", cloudId: "c1" }] },
+      requestContext: { present: true, confluence: true, contexts: [{ resourceOwner: null, string: "ari:cloud:confluence::site/c1" }] },
+      consumer: "enqueued: the consumer logs the line contexts_probe (npx forge logs -e development)",
+    });
+    expect(r.contextKeys).toEqual(["environmentType", "accountId", "extension", "installation"]);
+    expect(e.contextProbes).toEqual([1]);
+    expect(JSON.parse(JSON.stringify(r))).toEqual(r);
+  });
+
+  test("contexts reports an unreadable installation and a refused enqueue instead of failing", async () => {
+    const e = env(makeDeps(), {
+      installation: () => { throw new Error("Forge runtime not found."); },
+      enqueueContextsProbe: async () => { throw new Error("queue full"); },
+    });
+    expect(await runDiag({ check: "contexts" }, DEV, e)).toMatchObject({
+      ok: true, appContext: { error: "Error: Forge runtime not found." }, requestContext: { present: false, contexts: [] }, consumer: "not enqueued: Error: queue full",
+    });
+  });
+
+  // plan 3, Task 1 (ruling F11): may the app write pages? As the app, in the space the payload names,
+  // one page is created and updated once; nothing else is written, nothing deleted.
+  test("confluenceProbe with a space reads it as the app, creates one page in it and updates that page once", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }) });
+    const e = env(deps);
+    const r = await runDiag({ check: "confluenceProbe", space: " DGR " }, DEV, e);
+    expect(r).toEqual({
+      ok: true, connected: true, space: "DGR",
+      read: { ok: true, space: { id: "98306", key: "DGR", name: "Drift Gate records" } },
+      create: { ok: true, id: "90001", url: "https://example.atlassian.net/wiki/spaces/QA/pages/90001", title: "Drift Gate probe 2026-12-01T10:00:00.000Z" },
+      update: { ok: true, id: "90001", url: "https://example.atlassian.net/wiki/spaces/QA/pages/90001" },
+    });
+    expect(e.spaceReads).toEqual(["DGR"]);
+    expect(deps.confluence.created.map((c) => [c.spaceId, c.title])).toEqual([["98306", "Drift Gate probe 2026-12-01T10:00:00.000Z"]]);
+    expect(deps.confluence.updated.map((u) => [u.pageId, u.version, u.message])).toEqual([["90001", 2, "Drift Gate development probe: one update"]]);
+    expect(deps.confluence.created[0]!.storageBody).toMatch(/^<p>Drift Gate development probe/);
+    // nothing else: no attachment, no mirror, no run
+    expect(deps.jira.attached).toEqual([]);
+    expect(deps.jira.mirrored).toEqual([]);
+    expect(await deps.store.latestRunForIssue("10001")).toBeNull();
+  });
+
+  test("confluenceProbe without a space only reads, so that it shows what Confluence answers before it is connected", async () => {
+    const deps = makeDeps();
+    const failing = env(deps, {
+      confluence: () => ({
+        ...env(deps).confluence(),
+        spaceAsApp: async () => {
+          throw Object.assign(new Error("Forge platform failed to process runtime HTTP request - 403 - INVALID_PRODUCT"), { name: "PROXY_ERR", status: 403, errorCode: "INVALID_PRODUCT" });
+        },
+      }),
+    });
+    expect(await runDiag({ check: "confluenceProbe" }, DEV, failing)).toEqual({
+      ok: true, connected: false, space: null,
+      read: { ok: false, error: { name: "PROXY_ERR", message: "Forge platform failed to process runtime HTTP request - 403 - INVALID_PRODUCT", status: 403, errorCode: "INVALID_PRODUCT" } },
+      create: "skipped: no space given", update: "skipped: no page created",
+    });
+    const reading = env(deps);
+    expect(await runDiag({ check: "confluenceProbe", space: "" }, DEV, reading)).toMatchObject({ read: { ok: true }, create: "skipped: no space given" });
+    expect(reading.spaceReads).toEqual([null]);
+    expect(deps.confluence.created).toEqual([]);
+  });
+
+  test("confluenceProbe stops at the first step Confluence refuses, and writes nothing for a space it cannot find", async () => {
+    const unknown = makeDeps({ confluence: fakeConfluence({ connected: true }) });
+    expect(await runDiag({ check: "confluenceProbe", space: "NOPE" }, DEV, env(unknown))).toMatchObject({
+      read: { ok: true, space: null }, create: "skipped: the space was not found", update: "skipped: no page created",
+    });
+    const refused = makeDeps({ confluence: fakeConfluence({ connected: true, failCreate: true }) });
+    expect(await runDiag({ check: "confluenceProbe", space: "98306" }, DEV, env(refused))).toMatchObject({
+      read: { ok: true }, create: { ok: false, error: { name: "Error", message: "fakeConfluence: the space 98306 refused the page" } }, update: "skipped: no page created",
+    });
+    const noUpdate = makeDeps({ confluence: fakeConfluence({ connected: true, failUpdate: true }) });
+    expect(await runDiag({ check: "confluenceProbe", space: "DGR" }, DEV, env(noUpdate))).toMatchObject({ create: { ok: true }, update: { ok: false } });
+    expect(noUpdate.confluence.created).toHaveLength(1);
+    for (const d of [unknown, refused]) expect(d.confluence.created).toEqual([]);
+  });
+
+  test("confluenceProbe needs a user who may edit the work item (it writes as the app) and a plain space id or key", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }) });
+    const viewer = env(deps, { actor: async () => ({ accountId: "acct-dev", canEdit: false, canTransition: true }) });
+    expect(await runDiag({ check: "confluenceProbe", space: "DGR" }, DEV, viewer)).toEqual({ ok: false, reason: "not_permitted" });
+    expect(viewer.spaceReads).toEqual([]);
+    const e = env(deps);
+    for (const space of ["a/b", "x".repeat(256), 7, "DG R"]) {
+      expect(await runDiag({ check: "confluenceProbe", space }, DEV, e)).toEqual({ ok: false, error: "space must be a Confluence space id or key" });
+    }
+    expect(e.spaceReads).toEqual([]);
+    expect(deps.confluence.created).toEqual([]);
   });
 });
 
