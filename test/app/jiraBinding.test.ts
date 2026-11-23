@@ -121,6 +121,16 @@ describe("the resolvers' Forge wiring", () => {
 });
 
 describe("the Rovo actions' Forge wiring (plan 2, Task 12)", () => {
+  test("every invocation's ports are read-only: the store's five reads, the user's access check, the log, the clock", () => {
+    const d = forgeActionEnv().deps();
+    expect(Object.keys(d).sort()).toEqual(["access", "clock", "log", "store"]);
+    expect(Object.keys(d.store).sort()).toEqual(["getObjectResult", "latestRunForIssue", "listDecisions", "listObjectRows", "objectHistory"]);
+    for (const m of ["createRun", "claimRun", "finishRun", "failStaleRun", "setRunRecord", "replaceObjectResults", "appendDecision", "saveSettings"]) {
+      expect((d.store as unknown as Record<string, unknown>)[m], m).toBeUndefined();
+    }
+    for (const k of ["jira", "queue", "ids", "demo"]) expect((d as unknown as Record<string, unknown>)[k], k).toBeUndefined();
+  });
+
   test("every invocation's ports carry a fresh UserIssueAccess that calls as the user only", async () => {
     const env = forgeActionEnv();
     const a = env.deps();

@@ -6,20 +6,28 @@
 // usecases/agent.ts decide everything else (ruling F11). The invocation's `context.principal` is not
 // read: no action acts for anyone, and the access check is made as the user by the adapter.
 //
-// Every invocation gets its own ports with the user's access check (UserIssueAccess: the work item read
-// as the user, never as the app), like the resolvers; test/app/jiraBinding.test.ts pins that. The
+// Every invocation gets its own ports, limited to what the actions read (the Task 12 review: read-only
+// structurally): the SQL store's five reads (agentStoreOf), the user's access check (UserIssueAccess:
+// the work item read as the user, never as the app, like the resolvers), the log and the clock; no Jira
+// gateway, no queue, no store write exist in them. test/app/jiraBinding.test.ts pins that. The
 // language input (ruling F27) is "de" for a German question: `de`, `de-DE`, `de_CH` (languageOf) or the
 // words German and Deutsch, any case; anything else is English. One log line per invocation: the
 // action, the work item asked about when it looks like a key, the language, the outcome and the time
-// (no other payload content, as the validator's line).
+// (no other payload content, as the validator's line). An error that escapes a use case (or the ports'
+// construction) is logged by name, message and stack (`agent_action_failed`, ruling F18), its line says
+// `reason=internal_error`, and the answer is the refusal `internal_error` (fail closed).
 import type { Language } from "../../engine";
 import { UserIssueAccess } from "../adapters/jiraGateway";
+import { SqlStore } from "../adapters/sqlStore";
+import { consoleLog, systemClock } from "../adapters/system";
+import { AGENT_MESSAGES, agentText } from "../domain/agentViews";
+import type { Logger } from "../ports";
 import {
-  agentExplainRule, agentGateStatus, agentObjectFindings, agentObjectHistory, agentOpenReviews, chooseIssue,
+  agentExplainRule, agentGateStatus, agentObjectFindings, agentObjectHistory, agentOpenReviews, agentStoreOf, chooseIssue,
   type AgentDeps, type AgentIssueQuery,
 } from "../usecases/agent";
+import { errorFields } from "../usecases/common";
 import { languageOf } from "./context";
-import { makeForgeDeps } from "./deps";
 
 /** What the handlers need from outside, replaceable in the unit tests. */
 export interface ActionEnv {
@@ -28,13 +36,19 @@ export interface ActionEnv {
   /** Milliseconds, monotonic, for the duration in the log line. */
   nowMs: () => number;
   log: (line: string) => void;
+  /** Where an error that escapes a handler's use case is logged (ruling F18). */
+  errors: Logger;
 }
 
-/** The Forge wiring: a fresh set of ports per invocation, the user's access check built for it. */
+/**
+ * The Forge wiring: per invocation a fresh set of read-only ports, exactly the store's five reads,
+ * the user's access check, the function's log and the system clock.
+ */
 export const forgeActionEnv = (): ActionEnv => ({
-  deps: () => makeForgeDeps({ access: new UserIssueAccess() }),
+  deps: () => ({ store: agentStoreOf(new SqlStore()), access: new UserIssueAccess(), log: consoleLog, clock: systemClock }),
   nowMs: () => performance.now(),
   log: (line) => console.log(line),
+  errors: consoleLog,
 });
 
 type Fields = Record<string, unknown>;
@@ -74,9 +88,21 @@ export function actionHandlers(env: ActionEnv = forgeActionEnv()): ActionHandler
       const t0 = env.nowMs();
       const p = fieldsOf(payload);
       const lang = actionLanguage(p.language);
-      const answer = fieldsOf(await call(env.deps(), p, lang));
+      let issue = "none";
+      let answer: Fields;
+      try {
+        issue = loggable(issueOf(p));
+        answer = fieldsOf(await call(env.deps(), p, lang));
+      } catch (err) {
+        try {
+          env.errors.error("agent_action_failed", { action, issueKey: issue, ...errorFields(err) });
+        } catch {
+          // a failing logger changes nothing: the answer stays the refusal
+        }
+        answer = { ok: false, reason: "internal_error", message: agentText(AGENT_MESSAGES.internal_error, lang) };
+      }
       const outcome = answer.ok === true ? "ok" : String(answer.reason);
-      env.log(`drift-gate-action action=${action} issue=${loggable(issueOf(p))} lang=${lang} ok=${answer.ok === true} reason=${loggable(outcome)} ms=${Math.round(env.nowMs() - t0)}`);
+      env.log(`drift-gate-action action=${action} issue=${issue} lang=${lang} ok=${answer.ok === true} reason=${loggable(outcome)} ms=${Math.round(env.nowMs() - t0)}`);
       return answer;
     };
   const asked = (p: Fields): string | null => chooseIssue(issueQuery(p));

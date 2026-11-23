@@ -4,8 +4,13 @@
 // state and those findings. Never the evidence (the code excerpts), never the detail texts (they quote
 // statements), never a decision's comment. The texts the actions add (why a gate is in its state, the
 // refusals, the note on what the audit is) are the agent's own, in English and German (ruling F27);
-// they follow the wording rules of handoff section 7 (ruling F29). Pure; no Forge import
-// (test/app/layering.test.ts).
+// they follow the wording rules of handoff section 7 (ruling F29).
+//
+// Names and paths are data from the archive, whose producer is the party the gate distrusts (the
+// Task 12 review): an object name and a finding's file path reach an answer only when they have the
+// shape abapGit writes (plainObjectName, plainFilePath); any other is replaced by a placeholder and
+// flagged (`unusual_name`, `unusual_file`), so that no sentence, line break or instruction from an
+// archive member name reaches the agent. Pure; no Forge import (test/app/layering.test.ts).
 import { DOC_REFERENCES, RULES_BY_ID } from "../../engine";
 import type { Finding, FindingSeverity, Language, ObjectChange, ObjectVerdict, ObjType } from "../../engine";
 import type { Decision, DecisionKind, GateReason, ObjectResult } from "./types";
@@ -13,10 +18,14 @@ import type { Decision, DecisionKind, GateReason, ObjectResult } from "./types";
 export interface AgentFinding {
   rule_id: string; severity: FindingSeverity; title: string; file: string; line_start: number; line_end: number;
   match_confidence: Finding["match_confidence"];
+  /** Present (true) only when the file path was not abapGit-shaped and `file` is the placeholder. */
+  unusual_file?: true;
 }
 export interface AgentObject {
   type: ObjType; name: string; change: ObjectChange; verdict: ObjectVerdict; decision: DecisionKind | null; decided_by: string | null;
   findings: AgentFinding[];
+  /** Present (true) only when the object name was not abapGit-shaped and `name` is the placeholder. */
+  unusual_name?: true;
 }
 export interface AgentRule {
   rule_id: string; severity: FindingSeverity; title: string; rationale: string; references: { label: string; url: string }[];
@@ -34,6 +43,55 @@ export const ACCESS_REFUSAL_DE =
   "Ich konnte deinen Zugriff auf diesen Vorgang nicht pr\u00fcfen und kann daher seine Abnahmedaten nicht zeigen. \u00d6ffne den Vorgang in Jira und frage dort erneut.";
 
 /**
+ * An object name as abapGit writes it, once the engine has unescaped it (filenameLogic.ts): upper-case
+ * ASCII letters, digits, `_`, the namespace slashes (`/NS/`, `#` in a file name) and the characters a
+ * repository object name may carry and abapGit escapes as %xx (`# % . < = > ?`), plus `$ & ! -`; at
+ * most 40 characters (TADIR's OBJ_NAME). Every name of the demo's two steps, of the site's own pair
+ * and of the golden corpus's real-shaped objects has it; what does not is a hazard input of the corpus
+ * (blanks, control characters, line breaks, Markdown, characters outside ASCII, over-long names) or a
+ * crafted archive member. No blank, colon, quote, bracket or line break passes.
+ */
+const OBJECT_NAME_RE = /^[A-Z0-9_/#%.<=>?$&!-]{1,40}$/;
+/**
+ * A file path inside an abapGit archive: ASCII letters, digits, `_`, `-`, `.`, `/` (folders), `#`
+ * (a namespace), `%` (an escape), `(` `)` (the AFF namespace form `(ns)`), `$ & !`; at most 260
+ * characters. abapGit writes lower case; upper case passes too, as it cannot form a sentence without
+ * blanks either.
+ */
+const FILE_PATH_RE = /^[A-Za-z0-9_/#%.()$&!-]{1,260}$/;
+
+/** Whether `name` of an object of type `type` has abapGit's shape; an UNKNOWN inventory entry is named by its file path. */
+export function plainObjectName(type: ObjType, name: string): boolean {
+  return type === "UNKNOWN" ? FILE_PATH_RE.test(name) : OBJECT_NAME_RE.test(name);
+}
+
+/** Whether a finding's file path has abapGit's shape; the empty path (no file) is plain. */
+export function plainFilePath(path: string): boolean {
+  return path === "" || FILE_PATH_RE.test(path);
+}
+
+/** What replaces a name that is not abapGit-shaped. */
+export const UNUSUAL_NAME: AgentText = {
+  en: "(unusual name - see the Drift Gate panel)",
+  de: "(ungew\u00f6hnlicher Name - siehe Drift-Gate-Panel)",
+};
+/** What replaces a file path that is not abapGit-shaped. */
+export const UNUSUAL_FILE: AgentText = {
+  en: "(unusual file path - see the Drift Gate panel)",
+  de: "(ungew\u00f6hnlicher Dateipfad - siehe Drift-Gate-Panel)",
+};
+
+/** An object's name for an answer: as stored when plain, else the placeholder and the flag `unusual_name`. */
+export function agentName(type: ObjType, name: string, lang: Language): { name: string; unusual_name?: true } {
+  return plainObjectName(type, name) ? { name } : { name: pick(lang, UNUSUAL_NAME), unusual_name: true };
+}
+
+/** A finding's file for an answer: as stored when plain, else the placeholder and the flag `unusual_file`. */
+export function agentFile(path: string, lang: Language): { file: string; unusual_file?: true } {
+  return plainFilePath(path) ? { file: path } : { file: pick(lang, UNUSUAL_FILE), unusual_file: true };
+}
+
+/**
  * The rule's title from the catalog, in `lang`; for a rule id the catalog does not hold, the id itself.
  * Never a text of the finding: the title is looked up by the id (the brief), so a stored finding cannot
  * bring any text of its own into an answer. A cut header's count line (rule id "\u2026", Task 6) is no
@@ -44,24 +102,31 @@ export function ruleTitle(ruleId: string, lang: Language): string {
   return rule ? (lang === "de" ? rule.title_de : rule.title_en) : ruleId;
 }
 
-/** A finding as the agent sees it: rule, severity, title, location and match confidence; exactly these seven fields. */
+/**
+ * A finding as the agent sees it: rule, severity, title, location and match confidence; exactly these
+ * seven fields, and `unusual_file` when the path was replaced (agentFile).
+ */
 export function toAgentFinding(f: Finding, lang: Language): AgentFinding {
+  const { file, unusual_file } = agentFile(f.evidence.file, lang);
   return {
-    rule_id: f.rule_id, severity: f.severity, title: ruleTitle(f.rule_id, lang), file: f.evidence.file,
+    rule_id: f.rule_id, severity: f.severity, title: ruleTitle(f.rule_id, lang), file,
     line_start: f.evidence.line_start, line_end: f.evidence.line_end, match_confidence: f.match_confidence,
+    ...(unusual_file ? { unusual_file } : {}),
   };
 }
 
 /**
  * An object as the agent sees it. `d` is the object's latest decision in the result's run (or null); a
  * decision of another run, type or object is not this object's and counts as none (fail closed). The
- * decision's comment is never part of the view.
+ * decision's comment is never part of the view. The name passes through agentName.
  */
 export function toAgentObject(o: ObjectResult, d: Decision | null, lang: Language): AgentObject {
   const own = d !== null && d.runId === o.runId && d.objType === o.objType && d.objName === o.objName ? d : null;
+  const { name, unusual_name } = agentName(o.objType, o.objName, lang);
   return {
-    type: o.objType, name: o.objName, change: o.change, verdict: o.verdict, decision: own?.decision ?? null, decided_by: own?.accountId ?? null,
+    type: o.objType, name, change: o.change, verdict: o.verdict, decision: own?.decision ?? null, decided_by: own?.accountId ?? null,
     findings: o.audit.findings.map((f) => toAgentFinding(f, lang)),
+    ...(unusual_name ? { unusual_name } : {}),
   };
 }
 
@@ -133,18 +198,19 @@ export const GATE_REASON_TEXTS: Readonly<Record<GateReason, AgentText>> = {
 
 /** Why an action answers `ok: false`. */
 export type AgentRefusal =
-  | "access_not_verified" | "no_work_item" | "invalid_input" | "no_finished_run" | "unknown_object" | "ambiguous_object" | "unknown_rule" | "unavailable";
+  | "access_not_verified" | "no_work_item" | "invalid_input" | "no_finished_run" | "unknown_object" | "ambiguous_object" | "unknown_rule" | "unavailable"
+  | "internal_error";
 
 /** The message of every refusal; `access_not_verified` is the brief's ACCESS_REFUSAL. */
 export const AGENT_MESSAGES: Readonly<Record<AgentRefusal, AgentText>> = {
   access_not_verified: { en: ACCESS_REFUSAL, de: ACCESS_REFUSAL_DE },
   no_work_item: {
-    en: "No work item was named and none is open. Ask the user for the work item key, for example ABC-123.",
-    de: "Es wurde kein Vorgang genannt und keiner ist ge\u00f6ffnet. Frage nach dem Schl\u00fcssel des Vorgangs, zum Beispiel ABC-123.",
+    en: "No work item was named and none is open. Ask the user for the work item key: its project key, a hyphen and its number.",
+    de: "Es wurde kein Vorgang genannt und keiner ist ge\u00f6ffnet. Frage nach dem Schl\u00fcssel des Vorgangs: Projektschl\u00fcssel, Bindestrich und Nummer.",
   },
   invalid_input: {
-    en: "The input was not accepted. Give an object name or a rule id as Drift Gate lists it, for example ZCL_EXAMPLE or DR-AUTH-001.",
-    de: "Die Eingabe wurde nicht akzeptiert. Gib einen Objektnamen oder eine Regel-ID so an, wie Drift Gate sie auflistet, zum Beispiel ZCL_EXAMPLE oder DR-AUTH-001.",
+    en: "The input was not accepted. Give an object name or a rule id exactly as Drift Gate lists it.",
+    de: "Die Eingabe wurde nicht akzeptiert. Gib einen Objektnamen oder eine Regel-ID genau so an, wie Drift Gate sie auflistet.",
   },
   no_finished_run: {
     en: "The work item has no finished acceptance run, so there are no objects to report.",
@@ -165,6 +231,10 @@ export const AGENT_MESSAGES: Readonly<Record<AgentRefusal, AgentText>> = {
   unavailable: {
     en: "The acceptance data could not be read just now. Try again in a moment.",
     de: "Die Abnahmedaten konnten gerade nicht gelesen werden. Versuche es gleich noch einmal.",
+  },
+  internal_error: {
+    en: "Drift Gate could not answer because of an unexpected error. Nothing was changed. Try again, or open the Drift Gate panel on the work item.",
+    de: "Drift Gate konnte wegen eines unerwarteten Fehlers nicht antworten. Es wurde nichts ge\u00e4ndert. Versuche es erneut oder \u00f6ffne das Drift-Gate-Panel des Vorgangs.",
   },
 };
 

@@ -51,7 +51,7 @@ modules:
           title: Work item key
           type: string
           required: false
-          description: Jira work item key such as ABC-123, only when the user names one. Leave empty to use the work item the user is viewing.
+          description: The Jira work item key (project key, hyphen, number) exactly as the user wrote it, only when the user names one. Leave empty to use the work item the user is viewing.
         language:
           title: Language
           type: string
@@ -70,12 +70,12 @@ modules:
           title: Work item key
           type: string
           required: false
-          description: Jira work item key such as ABC-123, only when the user names one. Leave empty to use the work item the user is viewing.
+          description: The Jira work item key (project key, hyphen, number) exactly as the user wrote it, only when the user names one. Leave empty to use the work item the user is viewing.
         objectName:
           title: Object name
           type: string
           required: true
-          description: SAP object name as Drift Gate lists it, for example ZCL_PM_AUTH.
+          description: The SAP object name exactly as the user wrote it or as a Drift Gate tool listed it.
         objectType:
           title: Object type
           type: string
@@ -98,7 +98,7 @@ modules:
           title: Work item key
           type: string
           required: false
-          description: Jira work item key such as ABC-123, only when the user names one. Leave empty to use the work item the user is viewing.
+          description: The Jira work item key (project key, hyphen, number) exactly as the user wrote it, only when the user names one. Leave empty to use the work item the user is viewing.
         language:
           title: Language
           type: string
@@ -134,7 +134,7 @@ modules:
           title: Object name
           type: string
           required: true
-          description: SAP object name as Drift Gate lists it, for example ZCL_PM_AUTH.
+          description: The SAP object name exactly as the user wrote it or as a Drift Gate tool listed it.
         objectType:
           title: Object type
           type: string

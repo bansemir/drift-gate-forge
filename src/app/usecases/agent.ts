@@ -21,13 +21,16 @@
 //
 // What an answer carries is the agentViews' allow-list: never evidence, a detail text, a decision's
 // comment or a run's stored error message (which quotes the engine and so the archives); a failed
-// run's code and the app's own action text instead. Lists are cut to a bound, with the total. A store
+// run's code and the app's own action text instead. Every object name in an answer passes agentName
+// and every file path agentFile (the Task 12 review: an archive member name is data from the party the
+// gate distrusts, so a name that is not abapGit-shaped becomes a flagged placeholder). Lists are cut to a bound, with the total. A store
 // that fails after the check gives `unavailable` (logged, ruling F18). No Forge import
 // (test/app/layering.test.ts).
 import { DRIFT_RULES } from "../../engine";
 import type { Language, ObjectVerdict, ObjType } from "../../engine";
 import {
-  AGENT_MESSAGES, AGENT_NOTE, agentText, GATE_REASON_TEXTS, HISTORY_NOTE, parseIssueKey, toAgentObject, toAgentRule,
+  AGENT_MESSAGES, AGENT_NOTE, agentName, agentText, GATE_REASON_TEXTS, HISTORY_NOTE, parseIssueKey, plainObjectName, toAgentObject, toAgentRule,
+  UNUSUAL_NAME,
 } from "../domain/agentViews";
 import type { AgentObject, AgentRefusal, AgentRule } from "../domain/agentViews";
 import { computeGate, latestDecisions, objectKey } from "../domain/gate";
@@ -43,6 +46,20 @@ import { browseAsUser, HISTORY_LIMIT, visibleHistory } from "./history";
 export type AgentStore = Pick<Store, "latestRunForIssue" | "listObjectRows" | "listDecisions" | "getObjectResult" | "objectHistory">;
 /** The ports of the actions: the store's reads, the access check as the user, the log and the clock. */
 export interface AgentDeps { store: AgentStore; access: IssueAccess; log: Logger; clock: Clock }
+
+/**
+ * A store limited to the five reads at run time too (the Task 12 review: read-only structurally, not
+ * only by type): an object that holds exactly these five functions, each calling the store.
+ */
+export function agentStoreOf(store: AgentStore): AgentStore {
+  return {
+    latestRunForIssue: (issueId) => store.latestRunForIssue(issueId),
+    listObjectRows: (runId) => store.listObjectRows(runId),
+    listDecisions: (runId) => store.listDecisions(runId),
+    getObjectResult: (runId, objType, objName) => store.getObjectResult(runId, objType, objName),
+    objectHistory: (objType, objName, excludeRunId, limit) => store.objectHistory(objType, objName, excludeRunId, limit),
+  };
+}
 
 /** The most findings one object-findings answer lists (fail first); the total is given. */
 export const MAX_AGENT_FINDINGS = 50;
@@ -71,7 +88,8 @@ export interface AgentRunView {
   object_counts: { total: number; fail: number; review: number; pass: number } | null;
   error_code: string | null; error_action: string | null;
 }
-export interface AgentObjectRef { type: ObjType; name: string; verdict: ObjectVerdict }
+/** An object in a list: `unusual_name` is present (true) only when `name` is agentName's placeholder. */
+export interface AgentObjectRef { type: ObjType; name: string; verdict: ObjectVerdict; unusual_name?: true }
 export interface AgentAttention extends AgentObjectRef { decision: DecisionKind | null }
 export interface AgentRunMark { is_demo: boolean; demo_step: Run["demoStep"] }
 
@@ -86,7 +104,7 @@ export type ObjectFindingsAnswer =
   | AgentRefused;
 export type OpenReviewsAnswer =
   | {
-    ok: true; issue_key: string; run: AgentRunMark; gate: AgentGateView; reviews: { type: ObjType; name: string; decision: "rejected" | null }[];
+    ok: true; issue_key: string; run: AgentRunMark; gate: AgentGateView; reviews: { type: ObjType; name: string; decision: "rejected" | null; unusual_name?: true }[];
     reviews_total: number; fail_object_count: number; wave_acknowledgement_needed: boolean; note: string;
   }
   | (AgentRefused & { reason: "no_finished_run"; issue_key: string; gate: Pick<AgentGateView, "status" | "reason" | "explanation"> })
@@ -97,7 +115,7 @@ export interface AgentAcceptance {
   decision: DecisionKind | null; decided_by: string | null; decided_at: string | null;
 }
 export type ObjectHistoryAnswer =
-  | { ok: true; object_name: string; object_type: ObjType | null; acceptances: AgentAcceptance[]; note: string }
+  | { ok: true; object_name: string; unusual_name?: true; object_type: ObjType | null; acceptances: AgentAcceptance[]; note: string }
   | AgentRefused;
 
 const refused = (reason: AgentRefusal, lang: Language): AgentRefused => ({ ok: false, reason, message: agentText(AGENT_MESSAGES[reason], lang) });
@@ -176,17 +194,21 @@ function runView(run: Run, rows: readonly ObjectRow[], lang: Language): AgentRun
 const isFail = (v: ObjectVerdict): boolean => v !== "pass" && v !== "review";
 
 /** The objects that hold the gate: FAIL objects, then REVIEW objects whose latest decision is not an approval, each in the engine's order. */
-function attention(rows: readonly ObjectRow[], latest: ReturnType<typeof latestDecisions>): AgentAttention[] {
+function attention(rows: readonly ObjectRow[], latest: ReturnType<typeof latestDecisions>, lang: Language): AgentAttention[] {
   const decisionOf = (r: ObjectRow) => latest.get(objectKey(r.objType, r.objName))?.decision ?? null;
-  const fails = rows.filter((r) => isFail(r.verdict)).map((r) => ({ type: r.objType, name: r.objName, verdict: r.verdict, decision: null }));
+  const fails = rows.filter((r) => isFail(r.verdict)).map((r) => ({ ...objectRef(r, lang), decision: null }));
   const reviews = rows
     .filter((r) => r.verdict === "review" && decisionOf(r) !== "approved")
-    .map((r) => ({ type: r.objType, name: r.objName, verdict: r.verdict, decision: decisionOf(r) }));
+    .map((r) => ({ ...objectRef(r, lang), decision: decisionOf(r) }));
   return [...fails, ...reviews];
 }
 
 const runMark = (run: Run): AgentRunMark => ({ is_demo: run.isDemo, demo_step: run.demoStep });
-const objectRef = (r: ObjectRow): AgentObjectRef => ({ type: r.objType, name: r.objName, verdict: r.verdict });
+/** An object for a list, its name through agentName. */
+function objectRef(r: ObjectRow, lang: Language): AgentObjectRef {
+  const { name, unusual_name } = agentName(r.objType, r.objName, lang);
+  return { type: r.objType, name, verdict: r.verdict, ...(unusual_name ? { unusual_name } : {}) };
+}
 
 /** gate-status: the work item's gate as the store has it now (the panel's and the validator's gate). */
 export async function agentGateStatus(deps: AgentDeps, q: AgentIssueQuery, lang: Language): Promise<GateStatusAnswer> {
@@ -195,7 +217,7 @@ export async function agentGateStatus(deps: AgentDeps, q: AgentIssueQuery, lang:
   return guarded(deps, "gate-status", { issueKey: checked.key }, lang, async () => {
     const { run, rows, decisions } = await readCurrentRun(deps, checked.issue.id);
     const gate = computeGate(run, rows, decisions);
-    const all = attention(rows, latestDecisions(decisions.filter((d) => d.runId === run?.id)));
+    const all = attention(rows, latestDecisions(decisions.filter((d) => d.runId === run?.id)), lang);
     return {
       ok: true as const, issue_key: checked.key, gate: gateView(gate, lang), run: run ? runView(run, rows, lang) : null,
       attention: all.slice(0, MAX_AGENT_OBJECTS), attention_total: all.length, note: agentText(AGENT_NOTE, lang),
@@ -235,14 +257,14 @@ export async function agentObjectFindings(
     let matches = ofType.filter((r) => r.objName === name);
     if (matches.length === 0) matches = ofType.filter((r) => r.objName.toUpperCase() === name.toUpperCase());
     if (matches.length === 0) {
-      return { ...refused("unknown_object", lang), reason: "unknown_object", issue_key: checked.key, objects: rows.slice(0, MAX_AGENT_OBJECTS).map(objectRef) };
+      return { ...refused("unknown_object", lang), reason: "unknown_object", issue_key: checked.key, objects: rows.slice(0, MAX_AGENT_OBJECTS).map((r) => objectRef(r, lang)) };
     }
     if (matches.length > 1) {
-      return { ...refused("ambiguous_object", lang), reason: "ambiguous_object", issue_key: checked.key, candidates: matches.slice(0, MAX_AGENT_OBJECTS).map(objectRef) };
+      return { ...refused("ambiguous_object", lang), reason: "ambiguous_object", issue_key: checked.key, candidates: matches.slice(0, MAX_AGENT_OBJECTS).map((r) => objectRef(r, lang)) };
     }
     const row = matches[0]!;
     const result = await deps.store.getObjectResult(run.id, row.objType, row.objName);
-    if (!result) return { ...refused("unknown_object", lang), reason: "unknown_object", issue_key: checked.key, objects: rows.slice(0, MAX_AGENT_OBJECTS).map(objectRef) };
+    if (!result) return { ...refused("unknown_object", lang), reason: "unknown_object", issue_key: checked.key, objects: rows.slice(0, MAX_AGENT_OBJECTS).map((r) => objectRef(r, lang)) };
     const latest = latestDecisions(decisions.filter((d) => d.runId === run.id)).get(objectKey(row.objType, row.objName)) ?? null;
     const view = toAgentObject(result, latest, lang);
     const ordered = view.findings.map((f, i) => ({ f, i })).sort((a, b) => rank(a.f.severity) - rank(b.f.severity) || a.i - b.i).map((x) => x.f);
@@ -262,9 +284,11 @@ export async function agentOpenReviews(deps: AgentDeps, q: AgentIssueQuery, lang
     const { run, rows, decisions } = await readCurrentRun(deps, checked.issue.id);
     const gate = computeGate(run, rows, decisions);
     if (!run || run.status !== "done") return noFinishedRun(checked.key, gate, lang);
-    const all = attention(rows, latestDecisions(decisions.filter((d) => d.runId === run.id)))
+    const all = attention(rows, latestDecisions(decisions.filter((d) => d.runId === run.id)), lang)
       .filter((o) => o.verdict === "review")
-      .map((o) => ({ type: o.type, name: o.name, decision: o.decision === "rejected" ? ("rejected" as const) : null }));
+      .map((o) => ({
+        type: o.type, name: o.name, decision: o.decision === "rejected" ? ("rejected" as const) : null, ...(o.unusual_name ? { unusual_name: o.unusual_name } : {}),
+      }));
     return {
       ok: true, issue_key: checked.key, run: runMark(run), gate: gateView(gate, lang), reviews: all.slice(0, MAX_AGENT_OBJECTS), reviews_total: all.length,
       fail_object_count: rows.filter((r) => isFail(r.verdict)).length, wave_acknowledgement_needed: gate.reason === "nothing_audited",
@@ -309,8 +333,11 @@ export async function agentObjectHistory(deps: AgentDeps, input: { objectName: u
     // newest first across the types, as the store orders one type: finishedAt, then the greater run id
     entries.sort((a, b) => (a.finishedAt < b.finishedAt ? 1 : a.finishedAt > b.finishedAt ? -1 : a.runId < b.runId ? 1 : a.runId > b.runId ? -1 : 0));
     const visible = await visibleHistory(deps, entries.slice(0, HISTORY_LIMIT), null);
+    // the name echoed is the input's, yet it passes agentName as well: a name copied from elsewhere stays data too
+    const plain = plainObjectName(type ?? "CLAS", used) || plainObjectName("UNKNOWN", used);
+    const echo = plain ? { object_name: used } : { object_name: agentText(UNUSUAL_NAME, lang), unusual_name: true as const };
     return {
-      ok: true, object_name: used, object_type: type,
+      ok: true, ...echo, object_type: type,
       acceptances: visible.map((e) => ({
         issue_key: e.issueKey, object_type: e.objType, finished_at: e.finishedAt, is_demo: e.isDemo, demo_step: e.demoStep, verdict: e.verdict,
         decision: e.decision, decided_by: e.decidedBy, decided_at: e.decidedAt,
