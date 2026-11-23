@@ -2200,3 +2200,14 @@ Brief: `.superpowers/sdd/2026-11-21-drift-gate-cut-b/task-1-brief.md`, with the 
 7. The brief's Step 4 CLI line becomes the build record's working form (F27): `npx forge deploy -e development --approve MAJOR_VERSION_RULE --non-interactive`, then `npx forge install --upgrade --demo-site -p Jira -e development --confirm-scopes --non-interactive`, under Node 24. Not run yet (phase 2, after the coordinator's go).
 
 **Verification (pre-deploy).** `npm test` 6,953 passed in 44 files under Node 26.13.1 and under Node 24.22.3 (6,912 at `e3725b3`: +4 `products.test.ts`, +15 `confluenceGateway.test.ts`, +4 `jiraBinding.test.ts`, +9 `forgeAdapters.test.ts`, +2 `manifest.test.ts`, +2 `panel.test.ts`, +4 `panelView.test.ts`, +1 `i18n.test.ts`; the output has no warning); `npm run typecheck` and `npm run lint` exit 0; `npx forge lint -e development`: one approval, MAJOR_VERSION_RULE (scope modification); the byte check prints nothing, over the tracked and the new files. The engine is untouched. Nothing deployed.
+
+### Phase 2: the major deploy and the upgrade (2026-11-23, about 21:00 CET)
+
+The user approved the scope set (the plan's six) and the compatibility block; the coordinator gave the go. Under Node 24.22.3:
+- `npx forge deploy -e development --approve MAJOR_VERSION_RULE --non-interactive`: lint "No issues found.", "Deployed drift-gate to the development environment with 1 approval acknowledged.", "We've detected new scopes or egress URLs in your app", version **6.0.0**, eligible for Runs on Atlassian.
+- `npx forge install --upgrade --demo-site -p Jira -e development --confirm-scopes --non-interactive`: "Your app will be upgraded with the following additional scopes: read:space:confluence, read:page:confluence, write:page:confluence, search:confluence", then "Upgrade complete!" (with the CLI's usual warning about a development app on a production site). So the Jira upgrade asks for the Confluence scopes while Confluence is not connected (F20's open point). The CLI then said: "We detected your app requires scopes across multiple Atlassian apps. Run forge install for each of the following: forge install -p Confluence -s one-atlas-ctzy.atlassian.net -e development". That is the connect command of phase 3, with the site written out.
+- `npx forge install list`: installation `399f8f70-...`, development, one-atlas-ctzy.atlassian.net: Jira, version 6, Up-to-date (Confluence not connected).
+- `npx forge eligibility -e development`: 6.0.0 eligible for Runs on Atlassian.
+- The upgrade trigger ran: `{"event":"migrations_applied","applied":[]}` at 20:00:29Z (nothing new to apply). `DRIFT_GATE_DEV_CHECKS` is still `on` for development.
+
+Next: the coordinator re-consents in the browser and checks the not-connected state on the site.
