@@ -5,12 +5,12 @@
 import type { Language } from "../../engine";
 import { DEMO_FIXED, DEMO_NEW, DEMO_OLD } from "../demo/demoWave";
 import type { AttachmentInfo, GateState, IssueRef } from "../domain/types";
-import type { Clock, Deps, Ids, IssueAccess, JiraGateway, JobQueue, Logger } from "../ports";
+import type { Clock, Deps, Ids, IssueAccess, JiraGateway, JobQueue, Logger, MirrorMarks } from "../ports";
 import { MemoryStore } from "./memoryStore";
 
 export interface FakeJira extends JiraGateway {
   /** Every mirrorGate call, in order. */
-  readonly mirrored: { issueId: string; gate: GateState }[];
+  readonly mirrored: { issueId: string; gate: GateState; marks: MirrorMarks }[];
   /** Every attachText call, in order, with the attachment id it returned. */
   readonly attached: { issueId: string; filename: string; text: string; id: string }[];
 }
@@ -33,8 +33,8 @@ export function fakeJira(attachments: readonly AttachmentInfo[] = [], files: Rea
       if (!bytes) throw new Error(`fakeJira: the attachment ${attachmentId} cannot be read`);
       return bytes.slice();
     },
-    async mirrorGate(issueId, gate) {
-      mirrored.push({ issueId, gate: { ...gate } });
+    async mirrorGate(issueId, gate, marks) {
+      mirrored.push({ issueId, gate: { ...gate }, marks: { ...marks } });
     },
     async attachText(issueId, filename, text) {
       const id = String(20000 + attached.length);

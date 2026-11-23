@@ -97,7 +97,7 @@ const ZIPS: AttachmentInfo[] = [
 
 type Panel = {
   ready: boolean; dev: boolean; gate: { status: string; reason: string }; run: { id: string; status: string; isDemo: boolean } | null;
-  can: { start: boolean; decide: boolean; record: boolean };
+  can: { start: boolean; decide: boolean; record: boolean }; demoRunsAllowed: boolean;
 };
 type Ok = { ok: true; runId: string };
 
@@ -338,10 +338,10 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
 
   test("getSettings answers the context's project's setting, and whether the user administers that project", async () => {
     const deps = makeDeps();
-    await deps.store.saveSettings({ projectId: "99999", independentApproval: false, confluenceSpaceId: null });
+    await deps.store.updateSettings("99999", { independentApproval: false, allowDemoRuns: false });
     const { h, reads } = setup(deps);
-    expect(await h.getSettings!({ payload: { projectId: "99999" }, context: settingsCtx(ALICE) })).toEqual({ ready: true, independentApproval: true, canChange: true });
-    expect(await h.getSettings!({ payload: {}, context: settingsCtx(BOB) })).toEqual({ ready: true, independentApproval: true, canChange: false });
+    expect(await h.getSettings!({ payload: { projectId: "99999" }, context: settingsCtx(ALICE) })).toEqual({ ready: true, independentApproval: true, allowDemoRuns: true, canChange: true });
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(BOB) })).toEqual({ ready: true, independentApproval: true, allowDemoRuns: true, canChange: false });
     expect(reads).toEqual(["admin:acct-alice@10000", "admin:acct-bob@10000"]);
   });
 
@@ -355,12 +355,28 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
     }
     // the payload's validation comes before the permission read
     expect(reads).toEqual(["admin:acct-bob@10000"]);
-    expect(await h.saveSettings!({ payload: { independentApproval: false, projectId: "99999" }, context: settingsCtx(ALICE) })).toEqual({ ok: true, independentApproval: false });
-    expect(await deps.store.getSettings("10000")).toEqual({ projectId: "10000", independentApproval: false, confluenceSpaceId: null });
+    expect(await h.saveSettings!({ payload: { independentApproval: false, projectId: "99999" }, context: settingsCtx(ALICE) })).toEqual({ ok: true, setting: "independentApproval", on: false });
+    expect(await deps.store.getSettings("10000")).toEqual({ projectId: "10000", independentApproval: false, allowDemoRuns: true, confluenceSpaceId: null });
     expect((await deps.store.getSettings("99999")).independentApproval).toBe(true);
     expect(await h.getSettings!({ payload: {}, context: settingsCtx(BOB) })).toMatchObject({ independentApproval: false, canChange: false });
     // the issue panel's context carries the project too; the admin check applies there alike
     expect(await h.saveSettings!({ payload: { independentApproval: true }, context: ctx(BOB) })).toEqual({ ok: false, reason: "not_permitted" });
+  });
+
+  test("saveSettings: allowDemoRuns on its own, exactly one setting per call (final fix wave, I1, ruling P24)", async () => {
+    const deps = makeDeps();
+    const { h, reads } = setup(deps);
+    for (const payload of [{ allowDemoRuns: "false" }, { allowDemoRuns: false, independentApproval: false }, { allowDemoRuns: false, independentApproval: "x" }, {}]) {
+      expect(await h.saveSettings!({ payload, context: settingsCtx(ALICE) }), JSON.stringify(payload)).toEqual(INVALID_INPUT);
+    }
+    expect(reads).toEqual([]);
+    expect(await h.saveSettings!({ payload: { allowDemoRuns: false }, context: settingsCtx(BOB) })).toEqual({ ok: false, reason: "not_permitted" });
+    expect(await h.saveSettings!({ payload: { allowDemoRuns: false }, context: settingsCtx(ALICE) })).toEqual({ ok: true, setting: "allowDemoRuns", on: false });
+    expect(await deps.store.getSettings("10000")).toEqual({ projectId: "10000", independentApproval: true, allowDemoRuns: false, confluenceSpaceId: null });
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toMatchObject({ allowDemoRuns: false, independentApproval: true });
+    // the panel then offers no demo, and the start is refused
+    expect(((await h.getPanel!({ payload: {}, context: ctx(ALICE) })) as Panel).demoRunsAllowed).toBe(false);
+    expect(await h.startDemo!({ payload: { step: 1 }, context: ctx(ALICE) })).toEqual({ ok: false, reason: "demo_disabled" });
   });
 
   test("a settings context without a project is an error of the invocation; a store whose schema is not there shows setting up", async () => {
@@ -370,18 +386,18 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
     await expect(h.saveSettings!({ payload: { independentApproval: true }, context: undefined })).rejects.toThrow(/names no project/);
     expect(log.entries.map((e) => [e.event, e.fields.resolver])).toEqual([["resolver_failed", "getSettings"], ["resolver_failed", "saveSettings"]]);
     deps.store.ready = async () => false;
-    expect(await h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toEqual({ ready: false, independentApproval: true, canChange: false });
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toEqual({ ready: false, independentApproval: true, allowDemoRuns: true, canChange: false });
   });
 
   test("the settings page's context as the site sends it: a project admin and a Jira administrator may change the setting, nobody else (ruling P22, SITE step 5)", async () => {
     const deps = makeDeps();
     const { h, reads, log, notes } = setup(deps);
     // the site's admin: global ADMINISTER, no ADMINISTER_PROJECTS on the project (the 5.11.0 log line)
-    expect(await h.getSettings!({ payload: { locale: "en-US" }, context: settingsCtx(CAROL) })).toEqual({ ready: true, independentApproval: true, canChange: true });
-    expect(await h.saveSettings!({ payload: { locale: "en-US", independentApproval: false }, context: settingsCtx(CAROL) })).toEqual({ ok: true, independentApproval: false });
+    expect(await h.getSettings!({ payload: { locale: "en-US" }, context: settingsCtx(CAROL) })).toEqual({ ready: true, independentApproval: true, allowDemoRuns: true, canChange: true });
+    expect(await h.saveSettings!({ payload: { locale: "en-US", independentApproval: false }, context: settingsCtx(CAROL) })).toEqual({ ok: true, setting: "independentApproval", on: false });
     expect((await deps.store.getSettings("10000")).independentApproval).toBe(false);
     // a project admin who is no Jira administrator
-    expect(await h.saveSettings!({ payload: { independentApproval: true }, context: settingsCtx(ALICE) })).toEqual({ ok: true, independentApproval: true });
+    expect(await h.saveSettings!({ payload: { independentApproval: true }, context: settingsCtx(ALICE) })).toEqual({ ok: true, setting: "independentApproval", on: true });
     // neither: denied by the permission read, and the denial is logged with Jira's answer
     expect(await h.saveSettings!({ payload: { independentApproval: false }, context: settingsCtx(BOB) })).toEqual({ ok: false, reason: "not_permitted" });
     expect((await deps.store.getSettings("10000")).independentApproval).toBe(true);

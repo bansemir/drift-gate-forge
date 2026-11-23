@@ -11,13 +11,17 @@ import { objectKey } from "../domain/gate";
 import { fitsObjName, MAX_OBJ_NAME, runIsStale } from "../domain/inputs";
 import { RUN_ERROR_ACTIONS } from "../domain/messages";
 import type { RunErrorCode } from "../domain/messages";
-import { fitForStorage, fitHeaderForStorage } from "../domain/storageFit";
+import { fitForStorage, fitHeaderForStorage, resultFitsReadBack, rowOfResult } from "../domain/storageFit";
 import type { ObjectFit } from "../domain/storageFit";
 import type { AuditHeader, ObjectResult, Run } from "../domain/types";
 import type { Deps, FinishPatch } from "../ports";
 import { errorFields, failIfStale, failPatch, mirrorIssueGate } from "./common";
 
-/** `done` and `failed`: how this call ended the run; `skipped`: it changed nothing. */
+/**
+ * `done`: this call finished the run as done. `failed`: the run ended failed, by this call or, when
+ * this call's finish found the run already ended, by another (a stale-fail by a new start or a
+ * redelivered event, which stands; ruling F23). `skipped`: this call changed nothing.
+ */
 export type ExecuteResult = "done" | "failed" | "skipped";
 
 /** What the audit of a claimed run comes to: the patch to finish it with, and the results to store first (none for a failure). */
@@ -32,7 +36,8 @@ interface Outcome { patch: FinishPatch; results: ObjectResult[] }
  *   and the panel show it so since it went stale; ledger ruling P12);
  * - otherwise the run is claimed (a claim that fails: another worker has it, skipped) and audited.
  * The audit ends the run `done`, or `failed` with an actionable text: `attachment_unavailable`, an
- * engine input error (its message followed by what to do, ruling F6), `result_too_large` (ruling F8),
+ * engine input error (its message followed by what to do, ruling F6), `result_too_large` (ruling F8;
+ * since the final fix wave, I2, also a result whose rows or panel answer could not be read back),
  * `object_name_too_long` (an object name over the store's MAX_OBJ_NAME characters, which the store
  * could not insert; plan 2, Task 10), or `internal_error` for anything else, which is logged and not
  * rethrown. A run that was failed
@@ -83,7 +88,7 @@ export async function executeRun(deps: Deps, runId: string): Promise<ExecuteResu
 function failedFinish(code: RunErrorCode, finishedAt: string, en?: string, de?: string): FinishPatch {
   const p = failPatch(code, finishedAt);
   return {
-    status: "failed", finishedAt, sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null,
+    status: "failed", finishedAt, sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null, objectsTotal: null,
     errorCode: p.errorCode, errorEn: en ?? p.errorEn, errorDe: de ?? p.errorDe,
   };
 }
@@ -191,12 +196,14 @@ async function auditClaimed(deps: Deps, run: Run): Promise<Outcome> {
   }
   const header = fitHeaderForStorage(headerOf(wave, finishedAt));
   if (!header.fits) return failed(failedFinish("result_too_large", finishedAt));
+  // every reader must be able to read the finished run back (final fix wave, I2): else it fails here, and the work item stays usable
+  if (!resultFitsReadBack(results.map(rowOfResult), header.header)) return failed(failedFinish("result_too_large", finishedAt));
   const sha256Old = wave.footer.input_sha256_old;
   const sha256New = wave.footer.input_sha256_new;
   return {
     patch: {
       status: "done", finishedAt, sha256Old, sha256New, identicalInputs: sha256Old === sha256New, waveVerdict: wave.wave_verdict,
-      auditHeader: header.header, errorCode: null, errorEn: "", errorDe: "",
+      auditHeader: header.header, objectsTotal: wave.stats.objects_total, errorCode: null, errorEn: "", errorDe: "",
     },
     results,
   };

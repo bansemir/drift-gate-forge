@@ -1,7 +1,7 @@
 // The workflow validator of the function type (plan 2, Task 11; the spike of Task 3 proved the type).
 // It only translates arguments: the payload carries the work item's key (`issue.key`) and no id and no
-// user or locale, so the key is resolved to the id as the app (one request) and transitionCheck, the
-// use case, decides (ruling F11). It never gets a user access check: there is no user context here, and
+// user or locale, so the key is resolved to the id and the project as the app (one request) and
+// transitionCheck, the use case, decides (ruling F11). It never gets a user access check: there is no user context here, and
 // makeForgeDeps' default denies every work item. English messages only (ruling F24). One log line per
 // invocation: the key, the answer, why, and how long it took (ruling: no other payload content).
 import { ForgeJiraGateway } from "../adapters/jiraGateway";
@@ -18,8 +18,8 @@ export interface ValidatorResult { result: boolean; errorMessage?: string }
 /** What the validator needs from outside, replaceable in the unit tests. */
 export interface ValidatorEnv {
   deps: () => Deps;
-  /** The id of the work item with this key (throws when it cannot be read). */
-  resolveIssueId: (issueKey: string) => Promise<string>;
+  /** The id and the project of the work item with this key (throws when it cannot be read). */
+  resolveIssue: (issueKey: string) => Promise<{ id: string; projectId: string | null }>;
   /** Milliseconds, monotonic, for the duration in the log line. */
   nowMs: () => number;
   log: (line: string) => void;
@@ -27,7 +27,7 @@ export interface ValidatorEnv {
 
 const forgeValidatorEnv = (): ValidatorEnv => ({
   deps: () => makeForgeDeps(),
-  resolveIssueId: (key) => new ForgeJiraGateway().issueIdForKey(key),
+  resolveIssue: (key) => new ForgeJiraGateway().issueForKey(key),
   nowMs: () => performance.now(),
   log: (line) => console.log(line),
 });
@@ -51,15 +51,15 @@ export async function runValidator(payload: unknown, env: ValidatorEnv = forgeVa
   let reason: TransitionReason | "error" = "error";
   try {
     const deps = env.deps();
-    let issueId: string | null = null;
+    let issue: { id: string; projectId: string | null } | null = null;
     if (key !== null) {
       try {
-        issueId = await env.resolveIssueId(key);
+        issue = await env.resolveIssue(key);
       } catch (err) {
         deps.log.error("transition_check_resolve_failed", { issueKey: loggable(key), ...errorFields(err) });
       }
     }
-    const check = await transitionCheck(deps, issueId, loggable(key));
+    const check = await transitionCheck(deps, issue?.id ?? null, loggable(key), issue?.projectId ?? null);
     reason = check.reason;
     result = check.result ? { result: true } : { result: false, errorMessage: check.errorMessage ?? VALIDATOR_UNREADABLE_MESSAGE };
   } catch (err) {

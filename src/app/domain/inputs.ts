@@ -2,15 +2,21 @@
 // configuration. Pure rules; the use case startRun (plan 2, Task 6) reads the inputs and applies them.
 import { DEFAULT_LIMITS, defaultWaveConfig } from "../../engine";
 import type { Language, Producer, WaveConfig } from "../../engine";
-import type { Actor, AttachmentInfo, Run } from "./types";
+import type { Actor, AttachmentInfo, Run, Settings } from "./types";
 
 /** The engine's own upload limit (ruling F29: one value, not a second constant). */
 export const MAX_ZIP_BYTES = DEFAULT_LIMITS.max_zip_bytes;
+/** The run consumer's time limit (manifest.yml, function `run-consumer`, `timeoutSeconds: 900`), in milliseconds. */
+export const RUN_CONSUMER_TIMEOUT_MS = 900 * 1000;
+/** The margin past the consumer's limit, for the clocks of different functions (final fix wave, M10). */
+export const STALE_MARGIN_MS = 2 * 60 * 1000;
 /**
  * A queued or running run older than this no longer blocks a new start and counts as failed: a running
- * one as interrupted, a queued one as never started (domain/gate.ts effectiveRun).
+ * one as interrupted, a queued one as never started (domain/gate.ts effectiveRun). The consumer's limit
+ * and two minutes (final fix wave, M10): a run that finishes in the last second of its consumer is
+ * never failed as stale by a start whose clock runs a little ahead.
  */
-export const STALE_RUN_MS = 15 * 60 * 1000;
+export const STALE_RUN_MS = RUN_CONSUMER_TIMEOUT_MS + STALE_MARGIN_MS;
 /** The longest wave name a user may give, in characters (code points). */
 export const MAX_WAVE_NAME = 120;
 /**
@@ -26,8 +32,10 @@ export function fitsObjName(name: string): boolean {
 }
 
 export type StartRefusal = "not_permitted" | "run_in_progress" | "attachment_not_on_issue" | "not_a_zip" | "too_large";
-/** What can refuse a start that needs no attachment (the bundled demo): the first two of StartRefusal. */
+/** What can refuse a start that needs no attachment: the first two of StartRefusal. */
 export type MayStartRefusal = Extract<StartRefusal, "not_permitted" | "run_in_progress">;
+/** What can refuse a demo run: the first two of StartRefusal, then the project's setting (final fix wave, I1). */
+export type DemoStartRefusal = MayStartRefusal | "demo_disabled";
 
 /**
  * True when the run's last sign of life (its claim, or its start before a claim) lies more than
@@ -59,6 +67,17 @@ export function checkMayStart(actor: Actor, latestRun: Run | null, nowIso: strin
     return { ok: false, reason: "run_in_progress" };
   }
   return { ok: true };
+}
+
+/**
+ * Whether `actor` may start a demo run now (final fix wave, I1: the user's decision): checkMayStart's
+ * rules, then the project's setting "Allow demo runs" (`settings`, the work item's project's), which a
+ * project admin switches off for a real project.
+ */
+export function checkDemoStart(actor: Actor, latestRun: Run | null, nowIso: string, settings: Pick<Settings, "allowDemoRuns">): { ok: true } | { ok: false; reason: DemoStartRefusal } {
+  const may = checkMayStart(actor, latestRun, nowIso);
+  if (!may.ok) return may;
+  return settings.allowDemoRuns === true ? { ok: true } : { ok: false, reason: "demo_disabled" };
 }
 
 /**

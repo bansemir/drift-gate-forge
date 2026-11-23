@@ -46,7 +46,7 @@ async function main() {
     id: "cost-local", issueId: "cost-local", issueKey: "COST-1", projectId: "cost-project", status: "queued", isDemo: true, demoStep: 1,
     startedBy: "local", startedAt: base.clock.now(), claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
     oldAttachmentId: null, newAttachmentId: null, oldName: "old.zip", newName: "new.zip", sha256Old: "", sha256New: "",
-    identicalInputs: false, catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null,
+    identicalInputs: false, catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null, objectsTotal: null,
     errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
   };
   await base.store.createRun(run);
@@ -55,7 +55,8 @@ async function main() {
   const result = await executeRun(deps, run.id);
   const totalMs = Math.round(performance.now() - t1);
   const end = await base.store.getRun(run.id);
-  const stats = end && end.auditHeader ? end.auditHeader.stats : null;
+  const header = await base.store.getRunHeader(run.id);
+  const stats = header ? header.stats : null;
   const rows = await base.store.listObjectRows(run.id);
   console.log(JSON.stringify({
     shape: shapeId, node: process.version, oldBytes: input.old.length, newBytes: input.new.length,

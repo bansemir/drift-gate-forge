@@ -20,8 +20,10 @@ const SMALLER = {
  * message, which says what is wrong (executeRun stores `message_en + " " + en`, the same in German);
  * the engine names the archives 'old' and 'new', so the archive texts say which is which. For the
  * app's six codes there is no engine message: the text is the whole message (executeRun adds the
- * object to `result_too_large` and `object_name_too_long`). `run_not_started` is a
+ * object to `result_too_large` when one object is too large, and to `object_name_too_long`). `run_not_started` is a
  * queued run whose job never began (ledger ruling P12): its job was lost, or could not be queued.
+ * `result_too_large` names no single cause (final fix wave, I2): one object's result, the run's header,
+ * the object listing or the panel's answer may be what is too large to read back.
  */
 export const RUN_ERROR_ACTIONS: Readonly<Record<RunErrorCode, Readonly<{ en: string; de: string }>>> = {
   invalid_zip: {
@@ -72,8 +74,8 @@ export const RUN_ERROR_ACTIONS: Readonly<Record<RunErrorCode, Readonly<{ en: str
     de: "Ein Objektname oder Dateipfad in den Archiven ist l\u00e4nger als 1.024 Zeichen; das kann die App nicht speichern. abapGit schreibt keine so langen Namen. Pr\u00fcfe beide Archive, exportiere das Paket erneut mit abapGit, h\u00e4nge beide an diesen Vorgang an und starte einen neuen Lauf.",
   },
   result_too_large: {
-    en: "The result of one object is too large to store, even with every code excerpt left out, because the object has very many findings. The run is not accepted. Split the change into smaller steps, attach the before and after archives of each step to this work item and audit each step in its own run.",
-    de: "Das Ergebnis eines Objekts ist zu gro\u00df zum Speichern, selbst wenn alle Code-Ausz\u00fcge weggelassen werden, weil das Objekt sehr viele Befunde hat. Der Lauf gilt nicht als abgenommen. Teile die \u00c4nderung in kleinere Schritte auf, h\u00e4nge f\u00fcr jeden Schritt das Vorher- und das Nachher-Archiv an diesen Vorgang an und pr\u00fcfe jeden Schritt in einem eigenen Lauf.",
+    en: "The result of this run is too large to store so that it can be read back: an object has very many findings, or the archives hold very many objects or very long names. The run is not accepted. Split the change into smaller steps, attach the before and after archives of each step to this work item and audit each step in its own run.",
+    de: "Das Ergebnis dieses Laufs ist zu gro\u00df, um es so zu speichern, dass es wieder gelesen werden kann: Ein Objekt hat sehr viele Befunde, oder die Archive enthalten sehr viele Objekte oder sehr lange Namen. Der Lauf gilt nicht als abgenommen. Teile die \u00c4nderung in kleinere Schritte auf, h\u00e4nge f\u00fcr jeden Schritt das Vorher- und das Nachher-Archiv an diesen Vorgang an und pr\u00fcfe jeden Schritt in einem eigenen Lauf.",
   },
 };
 
@@ -91,6 +93,10 @@ export function validatorMessage(gate: GateState): string | null {
       return "Drift Gate: an acceptance run is still in progress.";
     case "run_failed":
       return "Drift Gate: the last acceptance run failed. Start a new run.";
+    case "run_inconsistent":
+      return "Drift Gate: the stored result of the last acceptance run is incomplete, so the transition is blocked. Start a new run.";
+    case "demo_disabled":
+      return "Drift Gate: the last acceptance run is a demo run, and demo runs are switched off for this project. Start a run on your own archives.";
     case "nothing_audited":
       return "Drift Gate: the last acceptance run audited no object. Open the Drift Gate panel on this work item: check the archives, or acknowledge the run.";
     case "fail_objects":

@@ -13,8 +13,14 @@ import { HISTORY_LIMIT, listHistory, suggestedReviewer } from "../../src/app/use
 import { docLinks, getObjectDetail } from "../../src/app/usecases/objectDetail";
 import { getPanelState } from "../../src/app/usecases/panel";
 import { startDemoRun, startRun } from "../../src/app/usecases/startRun";
+import { agentGateStatus } from "../../src/app/usecases/agent";
+import { transitionCheck } from "../../src/app/usecases/transition";
+import { exportRecord } from "../../src/app/usecases/record";
+import { READ_BUDGET_BYTES, READ_ESCAPE_FACTOR, jsonBytes } from "../../src/app/domain/storageFit";
+import type { Decision } from "../../src/app/domain/types";
 import { defaultWaveConfig, DOC_REFERENCES, runAudit } from "../../src/engine";
 import { buildZip, DOT_ABAPGIT, progFiles } from "../engine/helpers/fixtureBuilder";
+import { STALE_RUN_MS } from "../../src/app/domain/inputs";
 
 // The brief's tests (plan 2, Task 7) come first, with the changes the rulings force:
 // - makeDeps() instead of makeDeps({demo: {old, new}}): Deps.demo also carries the step-2 archive
@@ -70,7 +76,7 @@ test("deciding every review object clears a wave without fails, and the gate is 
     last = await decide(deps, alice, issue, { runId, objType: o.objType, objName: o.objName, decision: "approved", comment: "ok" });
     expect(last.ok).toBe(true);
   }
-  const g = await gateForIssue(deps, issue.id);
+  const g = await gateForIssue(deps, { id: issue.id });
   expect(g).toEqual({ status: "cleared", reason: "cleared", runId, waveVerdict: "review", fails: 0, rejected: 0, openReviews: 0 });
   expect(last).toEqual({ ok: true, gate: g });
   expect(deps.jira.mirrored.at(-1)!.gate).toEqual(g);
@@ -83,7 +89,7 @@ test("deciding every review object of the recorded demo leaves it blocked by its
   for (const o of p.objects.filter((x) => x.verdict === "review")) {
     expect((await decide(deps, alice, issue, { runId, objType: o.objType, objName: o.objName, decision: "approved", comment: "ok" })).ok).toBe(true);
   }
-  const g = await gateForIssue(deps, issue.id);
+  const g = await gateForIssue(deps, { id: issue.id });
   expect(g.openReviews).toBe(0);
   expect(g.fails).toBeGreaterThan(0);
   expect(g).toMatchObject({ status: "blocked", reason: "fail_objects", fails: p.objects.filter((o) => o.verdict === "fail").length });
@@ -133,7 +139,8 @@ test("a long comment is stored trimmed", async () => {
 
 const carol = { accountId: "carol", canEdit: true, canTransition: true };
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
-const MINUTES_16 = 16 * 60 * 1000;
+/** Past the stale limit (domain STALE_RUN_MS) by a minute. */
+const PAST_STALE = STALE_RUN_MS + 60_000;
 const ACK = { objType: "UNKNOWN", objName: "" } as const;
 
 /** An archive with `src` in the starting folder /src/ and `elsewhere` in /abap/, outside it (the reader warns). */
@@ -188,7 +195,7 @@ describe("panel state", () => {
     const p = await getPanelState(deps, alice, issue);
     expect(p.attachments).toEqual([atts[0], atts[1]]);
     expect(p.independentApproval).toBe(true);
-    await deps.store.saveSettings({ projectId: issue.projectId, independentApproval: false, confluenceSpaceId: null });
+    await deps.store.updateSettings(issue.projectId, { independentApproval: false });
     expect((await getPanelState(deps, alice, issue)).independentApproval).toBe(false);
   });
 
@@ -203,7 +210,7 @@ describe("panel state", () => {
     expect(await getPanelState(deps, alice, issue)).toEqual({
       ready: false, gate: { status: "none", reason: "no_run", runId: null, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 },
       run: null, stats: null, objects: [], attachments: [], waveAck: null, serializerWarnings: { en: [], de: [] },
-      can: { start: false, decide: false, record: false }, independentApproval: true, notices: ["setting_up"],
+      can: { start: false, decide: false, record: false }, independentApproval: true, demoRunsAllowed: true, notices: ["setting_up"],
     });
   });
 
@@ -219,7 +226,7 @@ describe("panel state", () => {
   test("a run that never reported back shows as failed and the panel offers a new start (ruling F2)", async () => {
     const queued = makeDeps();
     const q = (await startDemoRun(queued, alice, issue)) as { runId: string };
-    queued.clock.advance(MINUTES_16);
+    queued.clock.advance(PAST_STALE);
     const pq = await getPanelState(queued, alice, issue);
     expect(pq.run).toMatchObject({
       id: q.runId, status: "failed", errorCode: "run_not_started", errorEn: RUN_ERROR_ACTIONS.run_not_started.en, errorDe: RUN_ERROR_ACTIONS.run_not_started.de,
@@ -232,7 +239,7 @@ describe("panel state", () => {
     const running = makeDeps();
     const r = (await startDemoRun(running, alice, issue)) as { runId: string };
     expect(await running.store.claimRun(r.runId, running.clock.now())).toBe(true);
-    running.clock.advance(MINUTES_16);
+    running.clock.advance(PAST_STALE);
     const pr = await getPanelState(running, alice, issue);
     expect(pr.run).toMatchObject({ status: "failed", errorCode: "run_interrupted", errorEn: RUN_ERROR_ACTIONS.run_interrupted.en });
     expect(pr).toMatchObject({ gate: { reason: "run_failed" }, can: { start: true, decide: false } });
@@ -243,7 +250,7 @@ describe("panel state", () => {
     const { deps, runId } = await demoDone();
     const p = await getPanelState(deps, alice, issue);
     const stored = (await deps.store.getRun(runId))!;
-    expect(p.stats).toEqual(stored.auditHeader!.stats);
+    expect(p.stats).toEqual((await deps.store.getRunHeader(runId))!.stats);
     expect(Object.keys(p.run!).sort()).toEqual([
       "catalogVersion", "demoStep", "engineVersion", "errorCode", "errorDe", "errorEn", "finishedAt", "id", "isDemo", "newName", "oldName",
       "producer", "recordAttachmentId", "recordPageId", "startedAt", "startedBy", "status", "waveName", "waveVerdict",
@@ -282,7 +289,7 @@ describe("panel state", () => {
     };
     await deps.store.replaceObjectResults(runId, [left]);
     expect(await deps.store.finishRun(runId, {
-      status: "failed", finishedAt: deps.clock.now(), sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null,
+      status: "failed", finishedAt: deps.clock.now(), sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null, objectsTotal: null,
       errorCode: "internal_error", errorEn: RUN_ERROR_ACTIONS.internal_error.en, errorDe: RUN_ERROR_ACTIONS.internal_error.de,
     })).toBe(true);
     expect(await getPanelState(deps, alice, issue)).toMatchObject({ run: { status: "failed" }, gate: { reason: "run_failed" }, objects: [], stats: null, waveAck: null });
@@ -373,7 +380,7 @@ describe("panel state", () => {
     expect(await decide(deps, bob, other, { runId: something, ...ACK, decision: "approved", comment: "" })).toEqual({ ok: false, reason: "not_a_review_object" });
     expect(await decide(deps, bob, other, { runId: nothing, ...ACK, decision: "approved", comment: "" })).toEqual({ ok: false, reason: "unknown_run" });
     expect(await decide(deps, bob, issue, { runId: nothing, ...ACK, decision: "approved", comment: "" })).toMatchObject({ ok: true, gate: { status: "cleared" } });
-    expect(await gateForIssue(deps, other.id)).toMatchObject({ status: "blocked", reason: "fail_objects" });
+    expect(await gateForIssue(deps, { id: other.id })).toMatchObject({ status: "blocked", reason: "fail_objects" });
   });
 
   test("whether the reader may decide follows the decide rules (Review Focus 5)", async () => {
@@ -382,7 +389,7 @@ describe("panel state", () => {
     expect((await getPanelState(deps, viewer, issue)).can).toEqual({ start: false, decide: false, record: false });
     // the person who started a run on attachments, while independent approval is on; the record is no decision (Task 13)
     expect((await getPanelState(deps, alice, issue)).can).toEqual({ start: true, decide: false, record: true });
-    await deps.store.saveSettings({ projectId: issue.projectId, independentApproval: false, confluenceSpaceId: null });
+    await deps.store.updateSettings(issue.projectId, { independentApproval: false });
     expect((await getPanelState(deps, alice, issue)).can.decide).toBe(true);
     // the demo run is exempt
     expect((await getPanelState((await demoDone()).deps, alice, issue)).can.decide).toBe(true);
@@ -622,7 +629,7 @@ describe("object detail", () => {
   test("the suggested reviewer is the newest approver of the history", () => {
     const e = (decision: DecisionKind | null, decidedBy: string | null): HistoryEntry => ({
       runId: "r", issueId: "10001", issueKey: "SAP-1", finishedAt: "2026-12-01T10:00:00.000Z", isDemo: false, demoStep: null, verdict: "review",
-      decision, decidedBy, decidedAt: decidedBy === null ? null : "2026-12-01T10:00:00.000Z",
+      decision, decidedBy, decidedAt: decidedBy === null ? null : "2026-12-01T10:00:00.000Z", selfApproval: false,
     });
     expect(suggestedReviewer([e("rejected", "carol"), e(null, null), e("approved", "bob"), e("approved", "dave")])).toBe("bob");
     expect(suggestedReviewer([e("rejected", "carol"), e(null, null)])).toBeNull();
@@ -637,7 +644,7 @@ describe("decide", () => {
     const n = deps.jira.mirrored.length;
     expect((await decide(deps, bob, issue, { runId, objType: first!.objType, objName: first!.objName, decision: "approved", comment: "fine" })).ok).toBe(true);
     expect(deps.jira.mirrored).toHaveLength(n + 1);
-    await deps.store.saveSettings({ projectId: issue.projectId, independentApproval: false, confluenceSpaceId: null });
+    await deps.store.updateSettings(issue.projectId, { independentApproval: false });
     deps.clock.advance(1000);
     expect((await decide(deps, alice, issue, { runId, objType: second!.objType, objName: second!.objName, decision: "rejected", comment: "" })).ok).toBe(true);
     expect(await deps.store.listDecisions(runId)).toEqual([
@@ -675,7 +682,7 @@ describe("decide", () => {
     const stored = await deps.store.listDecisions(runId);
     expect(stored.map((d) => d.accountId).sort()).toEqual(["bob", "carol"]);
     const latest = stored.at(-1)!;
-    const g = await gateForIssue(deps, issue.id);
+    const g = await gateForIssue(deps, { id: issue.id });
     expect(g).toMatchObject({ status: "blocked", rejected: latest.decision === "rejected" ? 1 : 0 });
     expect((await getPanelState(deps, alice, issue)).objects.find((o) => o.objName === review.objName))
       .toMatchObject({ decision: latest.decision, decidedBy: latest.accountId });
@@ -711,4 +718,70 @@ describe("decide", () => {
     expect(a!.comment).toBe(face.repeat(2000));
     expect(b!.comment).toBe(`  ${"y".repeat(1996)}\n `);
   });
+});
+
+// ---- the final fix wave --------------------------------------------------------------------------
+
+describe("while demo runs are off, every reader of the one gate shows the demo run blocked (final fix wave, I1, ruling P23)", () => {
+  async function clearedDemo() {
+    const deps = makeDeps();
+    const { runId } = await demoDone(deps, issue, alice, 2);
+    for (const o of (await getPanelState(deps, alice, issue)).objects.filter((x) => x.verdict === "review")) {
+      expect(await decide(deps, alice, issue, { runId, objType: o.objType, objName: o.objName, decision: "approved", comment: "" })).toMatchObject({ ok: true });
+    }
+    return { deps, runId };
+  }
+
+  test("panel, validator, agent, mirror and record agree; switching demo runs on again clears the gate again", async () => {
+    const { deps, runId } = await clearedDemo();
+    expect(await transitionCheck(deps, issue.id)).toEqual({ result: true, reason: "cleared" });
+    await deps.store.updateSettings(issue.projectId, { allowDemoRuns: false });
+    const panel = await getPanelState(deps, alice, issue);
+    expect(panel).toMatchObject({ gate: { status: "blocked", reason: "demo_disabled" }, demoRunsAllowed: false, can: { start: true } });
+    expect(await transitionCheck(deps, issue.id, issue.key, issue.projectId)).toMatchObject({ result: false, reason: "demo_disabled" });
+    expect(await transitionCheck(deps, issue.id)).toMatchObject({ result: false, reason: "demo_disabled" });
+    const agentDeps = { store: deps.store, access: { browse: async () => issue }, log: deps.log, clock: deps.clock };
+    expect(await agentGateStatus(agentDeps, { contextIssue: issue.key, issueKey: undefined }, "en")).toMatchObject({ ok: true, gate: { reason: "demo_disabled" } });
+    // the record of the run says the same
+    expect(await exportRecord(deps, runId, "en")).toBe("attached");
+    expect(deps.jira.attached.at(-1)!.text).toContain("**BLOCKED.** The run is a demo run, and demo runs are switched off for this project.");
+    await deps.store.updateSettings(issue.projectId, { allowDemoRuns: true });
+    expect(await transitionCheck(deps, issue.id)).toEqual({ result: true, reason: "cleared" });
+  });
+
+  test("the work item's own project decides when the reader knows it: a demo run cleared elsewhere does not clear in a project that switched demo runs off", async () => {
+    const { deps } = await clearedDemo();
+    // the work item moved to project 20000, which switched demo runs off; the run's own project (10000) still allows them
+    await deps.store.updateSettings("20000", { allowDemoRuns: false });
+    const moved = { ...issue, projectId: "20000" };
+    expect(await transitionCheck(deps, issue.id, issue.key, "20000")).toMatchObject({ result: false, reason: "demo_disabled" });
+    expect((await getPanelState(deps, alice, moved)).gate).toMatchObject({ reason: "demo_disabled" });
+    // without the work item's project (the queue consumer's view), the run's project decides
+    expect(await transitionCheck(deps, issue.id, issue.key)).toEqual({ result: true, reason: "cleared" });
+  });
+
+  test("the mirror carries the demo mark and the gate of the moment it is written", async () => {
+    const { deps } = await clearedDemo();
+    expect(deps.jira.mirrored.at(-1)).toMatchObject({ gate: { status: "cleared" }, marks: { isDemo: true, identicalInputs: false } });
+  });
+});
+
+describe("decisions per run are bounded by the read budget (final fix wave, M15)", () => {
+  test("a decision that would make the run's decisions unreadable in one listing is refused, and nothing is appended", async () => {
+    const deps = makeDeps();
+    const { runId } = await demoDone(deps, issue, alice, 2);
+    const review = (await getPanelState(deps, bob, issue)).objects.find((o) => o.verdict === "review")!;
+    const long = "c".repeat(2_000);
+    const one: Decision = {
+      id: "seed-0", runId, objType: review.objType, objName: review.objName, decision: "rejected", accountId: "bob", decidedAt: "2026-12-01T09:00:00.000Z", comment: long, selfApproval: false,
+    };
+    // fill the run with decisions up to the budget
+    const count = Math.floor(READ_BUDGET_BYTES / READ_ESCAPE_FACTOR / jsonBytes([one]));
+    for (let i = 0; i < count; i += 1) await deps.store.appendDecision({ ...one, id: `seed-${String(i).padStart(5, "0")}` });
+    const before = (await deps.store.listDecisions(runId)).length;
+    expect(await decide(deps, bob, issue, { runId, objType: review.objType, objName: review.objName, decision: "approved", comment: long })).toEqual({ ok: false, reason: "too_many_decisions" });
+    expect(await deps.store.listDecisions(runId)).toHaveLength(before);
+    // the refusal comes after the decide rules: a reader who may not decide is told that first
+    expect(await decide(deps, viewer, issue, { runId, objType: review.objType, objName: review.objName, decision: "approved", comment: "" })).toEqual({ ok: false, reason: "not_permitted" });
+  }, 60_000);
 });

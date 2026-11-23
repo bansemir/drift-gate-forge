@@ -3,7 +3,7 @@
 // pushes one event, and `runMigration` (its 900-second consumer) runs the migration runner, which
 // applies each name once per installation, in this order (storage-reference/sql-api-schema). Every
 // statement is idempotent, as the documentation demands. The store's ready() probes what the LAST
-// migration creates (sqlStore.ts READY_PROBE: since plan 2, Task 13 the column runs.record_job_id),
+// migration creates (sqlStore.ts READY_PROBE: since the final fix wave the column runs.objects_total),
 // so a new migration must move the probe.
 //
 // Changes to the plan's schema (build record, plan 2, Task 8): `runs` carries `demo_step` (ruling
@@ -11,7 +11,10 @@
 // of ruling F13: one active run per issue; a separate CREATE UNIQUE INDEX could be missing while the
 // table exists), and `decisions` carries `obj_type` and `obj_name` (ruling F15). Plan 2, Task 13 adds
 // `runs.record_job_id` (ruling F23: the job id of the run's last record job, so that a redelivered
-// record event attaches nothing) with TiDB's idempotent `ADD COLUMN IF NOT EXISTS`.
+// record event attaches nothing) with TiDB's idempotent `ADD COLUMN IF NOT EXISTS`. The final fix wave
+// adds `settings.allow_demo_runs` (I1: "Allow demo runs", on by default, so every saved row reads 1)
+// and `runs.objects_total` (M16: the engine's object count, which the gate checks the rows against
+// without reading the header), in the same form.
 import { Queue } from "@forge/events";
 import { migrationRunner } from "@forge/sql";
 
@@ -47,6 +50,8 @@ export const MIGRATIONS: readonly (readonly [name: string, statement: string])[]
   ["v007_settings", `CREATE TABLE IF NOT EXISTS settings (
   project_id VARCHAR(32) NOT NULL PRIMARY KEY, independent_approval TINYINT NOT NULL, confluence_space_id VARCHAR(64) NULL)`],
   ["v008_runs_record_job", "ALTER TABLE runs ADD COLUMN IF NOT EXISTS record_job_id VARCHAR(32) NULL"],
+  ["v009_settings_allow_demo", "ALTER TABLE settings ADD COLUMN IF NOT EXISTS allow_demo_runs TINYINT NOT NULL DEFAULT 1"],
+  ["v010_runs_objects_total", "ALTER TABLE runs ADD COLUMN IF NOT EXISTS objects_total INT NULL"],
 ];
 
 /** The one migration runner chain of the app (enqueue ignores a name it already holds). */

@@ -10,13 +10,13 @@
 // case or in a trailing blank are two objects (the Forge SQL store keys objects by a hash).
 import type { Language, ObjectVerdict, ObjType } from "../engine";
 import type {
-  AttachmentInfo, AuditHeader, Decision, DecisionKind, GateState, IssueRef, ObjectResult, ObjectRow, Run, Settings,
+  AttachmentInfo, AuditHeader, Decision, DecisionKind, GateState, IssueRef, ObjectResult, ObjectRow, Run, Settings, SettingsPatch,
 } from "./domain/types";
 
-/** What finishRun writes over a running run. */
+/** What finishRun writes over a running run; `objectsTotal` is the engine's object count of a done run (final fix wave, M16), else null. */
 export interface FinishPatch {
   status: "done" | "failed"; finishedAt: string; sha256Old: string; sha256New: string; identicalInputs: boolean;
-  waveVerdict: ObjectVerdict | null; auditHeader: AuditHeader | null; errorCode: string | null; errorEn: string; errorDe: string;
+  waveVerdict: ObjectVerdict | null; auditHeader: AuditHeader | null; objectsTotal: number | null; errorCode: string | null; errorEn: string; errorDe: string;
 }
 
 /** What failStaleRun writes over a stale run, which becomes `failed`. */
@@ -25,11 +25,12 @@ export interface FailPatch { finishedAt: string; errorCode: string; errorEn: str
 /**
  * One earlier acceptance of an object: a done run that holds it, the object's verdict there and its
  * latest decision there. `isDemo` and `demoStep` are the run's, so that the history marks the demo
- * (ruling F25; `demoStep` added in plan 2, Task 7).
+ * (ruling F25; `demoStep` added in plan 2, Task 7). `selfApproval` is the latest decision's (false
+ * without one; final fix wave, M3: a self-approval suggests no reviewer).
  */
 export interface HistoryEntry {
   runId: string; issueId: string; issueKey: string; finishedAt: string; isDemo: boolean; demoStep: Run["demoStep"]; verdict: ObjectVerdict;
-  decision: DecisionKind | null; decidedBy: string | null; decidedAt: string | null;
+  decision: DecisionKind | null; decidedBy: string | null; decidedAt: string | null; selfApproval: boolean;
 }
 
 /** createRun's answer: stored, or refused because the issue already has an active run. */
@@ -45,14 +46,18 @@ export interface Store {
    * The issue's slot is freed by finishRun and failStaleRun, the only statements that end an active
    * run; a start over a stale run therefore fails that run first. (Forge SQL: a unique nullable
    * column `active_issue_id`, the issue id while the run is active and NULL otherwise, which MySQL
-   * and TiDB unique indexes allow many of. If the site's database cannot enforce it, the fallback is
-   * "the newest startedAt wins" (latestRunForIssue): createRun then never refuses, and only the
-   * adapter and the contract's check of the rule change.) A run id that exists is an error.
+   * and TiDB unique indexes allow many of. The site's database enforces it (plan 2, Task 8); were it
+   * not so, the fallback would be "the newest startedAt wins" (latestRunForIssue): createRun would
+   * then never refuse, and the adapter, the MemoryStore's createRun and the contract's check of the
+   * rule would change.) A run id that exists is an error.
    */
   createRun(run: Run): Promise<CreateRunResult>;
+  /** The run, its `auditHeader` null: the header is never read here (final fix wave, I2), getRunHeader reads it. */
   getRun(id: string): Promise<Run | null>;
-  /** The issue's run with the greatest startedAt; of two with the same, the one with the greater id. */
+  /** The issue's run with the greatest startedAt; of two with the same, the one with the greater id. Its `auditHeader` null, as getRun's. */
   latestRunForIssue(issueId: string): Promise<Run | null>;
+  /** The run's stored header, or null (no such run, or none stored): the one read of the column, for the readers that show it. */
+  getRunHeader(id: string): Promise<AuditHeader | null>;
   /**
    * A queued run becomes running with claimedAt = nowIso; true when this call claimed it. A running
    * run is never taken over (ruling F2): a stale one is ended by failStaleRun instead.
@@ -104,19 +109,26 @@ export interface Store {
    * id), or nulls.
    */
   objectHistory(objType: ObjType, objName: string, excludeRunId: string, limit: number): Promise<HistoryEntry[]>;
-  /** The project's settings; a project without saved settings has independentApproval true and confluenceSpaceId null. */
+  /** The project's settings; a project without saved settings has independentApproval and allowDemoRuns true and confluenceSpaceId null. */
   getSettings(projectId: string): Promise<Settings>;
-  /** Saves the project's settings over earlier ones (an upsert). */
-  saveSettings(s: Settings): Promise<void>;
+  /**
+   * Writes the settings `patch` names and nothing else (ruling P24: one upsert that changes only the
+   * patched columns, so that two toggles changed at once never undo each other); a project without
+   * saved settings gets the defaults for the rest.
+   */
+  updateSettings(projectId: string, patch: SettingsPatch): Promise<void>;
 }
+
+/** What the mirror says about the current run besides its gate (final fix wave, I1 (b)): demo data, and identical archives. */
+export interface MirrorMarks { isDemo: boolean; identicalInputs: boolean }
 
 export interface JiraGateway {
   /** The work item's attachments. */
   listAttachments(issueId: string): Promise<AttachmentInfo[]>;
   /** The bytes of an attachment; throws when it cannot be read (deleted, replaced, not permitted). */
   downloadAttachment(attachmentId: string): Promise<Uint8Array>;
-  /** Writes the gate state to the work item's mirror (the issue property aiGate); the store stays the truth. */
-  mirrorGate(issueId: string, gate: GateState): Promise<void>;
+  /** Writes the gate state and the run's marks to the work item's mirror (the issue property aiGate); the store stays the truth. */
+  mirrorGate(issueId: string, gate: GateState, marks: MirrorMarks): Promise<void>;
   /** Attaches a text file to the work item and returns the new attachment's id. */
   attachText(issueId: string, filename: string, text: string): Promise<string>;
 }

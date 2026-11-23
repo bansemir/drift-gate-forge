@@ -104,7 +104,7 @@ describe("the Jira gateway calls as the app only", () => {
     const g = new ForgeJiraGateway();
     await g.listAttachments("10001");
     await g.downloadAttachment("20001");
-    await g.mirrorGate("10001", GATE);
+    await g.mirrorGate("10001", GATE, { isDemo: false, identicalInputs: false });
     await g.readMirror("10001");
     await g.attachText("10001", "f.md", "x");
     await new ForgeJiraGateway({ upload: "formdata" }).attachText("10001", "f.md", "x");
@@ -142,11 +142,13 @@ describe("the resolvers' Forge wiring", () => {
 });
 
 describe("the Rovo actions' Forge wiring (plan 2, Task 12)", () => {
-  test("every invocation's ports are read-only: the store's five reads, the user's access check, the log, the clock", () => {
+  test("every invocation's ports are read-only: the store's seven reads, the user's access check, the log, the clock", () => {
     const d = forgeActionEnv().deps();
     expect(Object.keys(d).sort()).toEqual(["access", "clock", "log", "store"]);
-    expect(Object.keys(d.store).sort()).toEqual(["getObjectResult", "latestRunForIssue", "listDecisions", "listObjectRows", "objectHistory"]);
-    for (const m of ["createRun", "claimRun", "finishRun", "failStaleRun", "setRunRecord", "claimRecordJob", "replaceObjectResults", "appendDecision", "saveSettings"]) {
+    expect(Object.keys(d.store).sort()).toEqual([
+      "getObjectResult", "getRunHeader", "getSettings", "latestRunForIssue", "listDecisions", "listObjectRows", "objectHistory",
+    ]);
+    for (const m of ["createRun", "claimRun", "finishRun", "failStaleRun", "setRunRecord", "claimRecordJob", "replaceObjectResults", "appendDecision", "updateSettings"]) {
       expect((d.store as unknown as Record<string, unknown>)[m], m).toBeUndefined();
     }
     for (const k of ["jira", "queue", "ids", "demo"]) expect((d as unknown as Record<string, unknown>)[k], k).toBeUndefined();

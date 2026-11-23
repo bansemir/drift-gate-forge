@@ -8,7 +8,8 @@ import type { ObjType } from "../../engine";
 import { checkDecide, waveAckTarget } from "../domain/decisions";
 import type { DecideRefusal } from "../domain/decisions";
 import { effectiveRun, WAVE_ACK_OBJ_NAME, WAVE_ACK_OBJ_TYPE } from "../domain/gate";
-import type { Actor, DecisionKind, GateState, IssueRef } from "../domain/types";
+import { decisionsFitReadBack } from "../domain/storageFit";
+import type { Actor, Decision, DecisionKind, GateState, IssueRef } from "../domain/types";
 import type { Deps } from "../ports";
 import { gateForIssue, mirrorIssueGate } from "./common";
 
@@ -18,7 +19,8 @@ export { gateForIssue } from "./common";
 export const MAX_COMMENT = 2000;
 
 export interface DecideInput { runId: string; objType: ObjType; objName: string; decision: DecisionKind; comment: string }
-export type DecideResult = { ok: true; gate: GateState } | { ok: false; reason: DecideRefusal | "unknown_run" | "unknown_object" };
+/** `too_many_decisions` (final fix wave, M15): the run's decisions could no longer be read back in one listing with one more. */
+export type DecideResult = { ok: true; gate: GateState } | { ok: false; reason: DecideRefusal | "unknown_run" | "unknown_object" | "too_many_decisions" };
 
 /** The first MAX_COMMENT code points of `comment`: a cut never splits a surrogate pair. */
 function cutComment(comment: string): string {
@@ -35,7 +37,9 @@ function cutComment(comment: string): string {
  *   acknowledgement: it is no object, and its target is built from that run's own stored rows
  *   (waveAckTarget), so the domain admits it only when that run audited nothing;
  * - the domain's checkDecide, on the run as effectiveRun sees it: not permitted, run superseded, run
- *   not done, not a review object, independent approval required.
+ *   not done, not a review object, independent approval required;
+ * - `too_many_decisions`: the run's decisions with this one would no longer fit the read budget of
+ *   one listing (domain/storageFit.ts decisionsFitReadBack; final fix wave, M15).
  * Then the decision is appended with the clock's time, the comment cut to MAX_COMMENT code points and
  * the self-approval flag; the gate is mirrored after the store write, best effort; and the work item's
  * gate after the decision is returned. Throws a TypeError, before anything is read, when the decision
@@ -59,10 +63,12 @@ export async function decide(deps: Deps, actor: Actor, issue: IssueRef, input: D
   // the run belongs to the work item, so the work item has a latest run; without one, fail closed (superseded)
   const check = checkDecide(actor, run, latest?.id ?? "", target, settings);
   if (!check.ok) return check;
-  await deps.store.appendDecision({
+  const decision: Decision = {
     id: deps.ids.next(), runId: run.id, objType: target.objType, objName: target.objName, decision: input.decision,
     accountId: actor.accountId, decidedAt: now, comment: cutComment(input.comment), selfApproval: check.selfApproval,
-  });
+  };
+  if (!decisionsFitReadBack(await deps.store.listDecisions(run.id), decision)) return { ok: false, reason: "too_many_decisions" };
+  await deps.store.appendDecision(decision);
   await mirrorIssueGate(deps, issue, run.id);
-  return { ok: true, gate: await gateForIssue(deps, issue.id) };
+  return { ok: true, gate: await gateForIssue(deps, issue) };
 }

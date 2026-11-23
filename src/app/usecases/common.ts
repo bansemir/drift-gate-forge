@@ -5,7 +5,7 @@ import { computeGate, effectiveRun, staleRunCode } from "../domain/gate";
 import { staleBefore } from "../domain/inputs";
 import { RUN_ERROR_ACTIONS } from "../domain/messages";
 import type { RunErrorCode } from "../domain/messages";
-import type { Decision, GateState, IssueRef, ObjectRow, Run } from "../domain/types";
+import type { AuditHeader, Decision, GateState, IssueRef, ObjectRow, Run } from "../domain/types";
 import type { Clock, Deps, FailPatch, Store } from "../ports";
 
 /** How an error is logged (ruling F18): its name, message and stack, never anything else it carries. */
@@ -20,47 +20,75 @@ export function errorFields(err: unknown): { errorName: string; errorMessage: st
   return { errorName: typeof err, errorMessage: message, errorStack: "" };
 }
 
-/** The work item's current run as the gate and the panel see it (readCurrentRun). */
-export interface CurrentRun { run: Run | null; rows: ObjectRow[]; decisions: Decision[] }
+/**
+ * The work item's current run as the gate and the panel see it (readCurrentRun): the run, its rows
+ * and decisions, the one gate computed over them, and the run's header when it was asked for.
+ */
+export interface CurrentRun { run: Run | null; rows: ObjectRow[]; decisions: Decision[]; gate: GateState; header: AuditHeader | null }
+
+/**
+ * The work item a reader asks about: its id, and its project when the reader knows it (from the Forge
+ * context, the access check as the user, or the validator's key lookup). Without it, the project the
+ * run was started in stands in (a queue consumer knows only the run).
+ */
+export interface IssueScope { id: string; projectId?: string | null }
+
+/** What readCurrentRun reads: the store's reads it needs, and the clock. */
+export type CurrentRunDeps = { store: Pick<Store, "latestRunForIssue" | "listObjectRows" | "listDecisions" | "getSettings" | "getRunHeader">; clock: Clock };
 
 /**
  * The work item's latest run seen through effectiveRun at `nowIso` (a run that never reported back
- * counts as failed, ruling F2), with that run's object rows and decisions. They are read only for a
- * done run and are empty otherwise: the gate of any other run does not depend on them, and the rows
- * that a run failed meanwhile may still hold are never shown (ruling F23). The one reader of the
- * current run for gateForIssue, the panel (plan 2, Task 7) and the agent's actions (Task 12), so that
- * all of them show the same gate; it needs the store's three reads and the clock only.
+ * counts as failed, ruling F2), with that run's object rows and decisions, and the gate over them
+ * (computeGate). The rows and decisions are read only for a done run and are empty otherwise: the
+ * gate of any other run does not depend on them, and the rows that a run failed meanwhile may still
+ * hold are never shown (ruling F23). For a done demo run the project's settings are read too (final
+ * fix wave, I1, ruling P23: while "Allow demo runs" is off, a demo run never clears the gate): the
+ * work item's project when `issue` names it, else the run's. `options.header` reads the done run's
+ * header as well (the panel shows its statistics and warnings); it is never needed for the gate. The
+ * one reader of the current run for gateForIssue (the validator, the mirror, decisions), the panel and
+ * the agent's actions, so that all of them show the same gate.
  */
 export async function readCurrentRun(
-  deps: { store: Pick<Store, "latestRunForIssue" | "listObjectRows" | "listDecisions">; clock: Clock },
-  issueId: string,
+  deps: CurrentRunDeps,
+  issue: IssueScope,
   nowIso: string = deps.clock.now(),
+  options: { header?: boolean } = {},
 ): Promise<CurrentRun> {
-  const run = effectiveRun(await deps.store.latestRunForIssue(issueId), nowIso);
-  if (!run || run.status !== "done") return { run, rows: [], decisions: [] };
-  const [rows, decisions] = await Promise.all([deps.store.listObjectRows(run.id), deps.store.listDecisions(run.id)]);
-  return { run, rows, decisions };
+  const run = effectiveRun(await deps.store.latestRunForIssue(issue.id), nowIso);
+  if (!run || run.status !== "done") return { run, rows: [], decisions: [], gate: computeGate(run, [], [], ALL_ALLOWED), header: null };
+  const projectId = issue.projectId || run.projectId;
+  const [rows, decisions, settings, header] = await Promise.all([
+    deps.store.listObjectRows(run.id), deps.store.listDecisions(run.id),
+    run.isDemo ? deps.store.getSettings(projectId) : null,
+    options.header === true ? deps.store.getRunHeader(run.id) : null,
+  ]);
+  const gate = computeGate(run, rows, decisions, { demoRunsAllowed: settings === null || settings.allowDemoRuns === true });
+  return { run, rows, decisions, gate, header };
+}
+
+/** The rules of a gate that does not depend on the settings (no run, or a run that is not done). */
+const ALL_ALLOWED = { demoRunsAllowed: true } as const;
+
+/**
+ * The gate of the work item as the store has it at the clock's time: readCurrentRun's. Plan 2, Task
+ * 7's gateForIssue (decide.ts re-exports it).
+ */
+export async function gateForIssue(deps: CurrentRunDeps, issue: IssueScope): Promise<GateState> {
+  return (await readCurrentRun(deps, issue)).gate;
 }
 
 /**
- * The gate of the work item as the store has it at the clock's time: computeGate over readCurrentRun.
- * Plan 2, Task 7's gateForIssue (decide.ts re-exports it).
+ * Writes the work item's gate to its mirror, the issue property (ruling F3), with the current run's
+ * marks (demo data, identical archives; final fix wave, I1 (b)). Best effort: the store is the truth
+ * and the workflow validator reads only the store, so a failure is logged and changes nothing else;
+ * this function never throws. The gate is read from the store at this moment, not passed in, so that
+ * every writer mirrors the work item's current state rather than its own view of one run (a run that
+ * was superseded meanwhile is not mirrored over its successor).
  */
-export async function gateForIssue(deps: Deps, issueId: string): Promise<GateState> {
-  const { run, rows, decisions } = await readCurrentRun(deps, issueId);
-  return computeGate(run, rows, decisions);
-}
-
-/**
- * Writes the work item's gate to its mirror, the issue property (ruling F3). Best effort: the store is
- * the truth and the workflow validator reads only the store, so a failure is logged and changes
- * nothing else; this function never throws. The gate is read from the store at this moment, not
- * passed in, so that every writer mirrors the work item's current state rather than its own view of
- * one run (a run that was superseded meanwhile is not mirrored over its successor).
- */
-export async function mirrorIssueGate(deps: Deps, issue: Pick<IssueRef, "id" | "key">, runId: string): Promise<void> {
+export async function mirrorIssueGate(deps: Deps, issue: Pick<IssueRef, "id" | "key"> & Pick<IssueScope, "projectId">, runId: string): Promise<void> {
   try {
-    await deps.jira.mirrorGate(issue.id, await gateForIssue(deps, issue.id));
+    const { run, gate } = await readCurrentRun(deps, issue);
+    await deps.jira.mirrorGate(issue.id, gate, { isDemo: run?.isDemo === true, identicalInputs: run?.status === "done" && run.identicalInputs });
   } catch (err) {
     deps.log.error("mirror_failed", { issueId: issue.id, issueKey: issue.key, runId, ...errorFields(err) });
   }

@@ -85,10 +85,13 @@ function queued(c: Ctx, issueId: string, over: Partial<Run> = {}): Run {
     startedBy: "acct-alice", startedAt: at(0), claimedAt: null, finishedAt: null, config: { ...CONFIG },
     oldAttachmentId: "10100", newAttachmentId: "10101", oldName: "before.zip", newName: "after.zip",
     sha256Old: "", sha256New: "", identicalInputs: false, catalogVersion: "2026-08-17.1", engineVersion: "0.1.0",
-    waveVerdict: null, auditHeader: null, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
+    waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
     ...over,
   };
 }
+
+/** `run` as getRun and latestRunForIssue give it: without its header (final fix wave, I2). */
+const read = (run: Run): Run => ({ ...copyOf(run), auditHeader: null });
 
 /** A run created as done, finished at `finishedAt`. */
 function done(c: Ctx, issueId: string, finishedAt: string, over: Partial<Run> = {}): Run {
@@ -157,21 +160,21 @@ function decision(c: Ctx, runId: string, objType: ObjType, objName: string, over
 function entry(run: Run, verdict: ObjectVerdict, d: Decision | null): HistoryEntry {
   return {
     runId: run.id, issueId: run.issueId, issueKey: run.issueKey, finishedAt: run.finishedAt ?? "", isDemo: run.isDemo, demoStep: run.demoStep, verdict,
-    decision: d?.decision ?? null, decidedBy: d?.accountId ?? null, decidedAt: d?.decidedAt ?? null,
+    decision: d?.decision ?? null, decidedBy: d?.accountId ?? null, decidedAt: d?.decidedAt ?? null, selfApproval: d?.selfApproval ?? false,
   };
 }
 
 function donePatch(): FinishPatch {
   return {
     status: "done", finishedAt: at(2), sha256Old: sha("a"), sha256New: sha("a"), identicalInputs: true, waveVerdict: "review",
-    auditHeader: header(), errorCode: null, errorEn: "", errorDe: "",
+    auditHeader: header(), objectsTotal: 3, errorCode: null, errorEn: "", errorDe: "",
   };
 }
 
 function brokenPatch(): FinishPatch {
   return {
     status: "failed", finishedAt: at(2), sha256Old: sha("c"), sha256New: sha("d"), identicalInputs: false, waveVerdict: null,
-    auditHeader: null, errorCode: "invalid_zip",
+    auditHeader: null, objectsTotal: null, errorCode: "invalid_zip",
     errorEn: `The archive 'old' is not a valid ZIP file. ${TRICKY}`, errorDe: `Das Archiv 'old' ist keine gueltige ZIP-Datei. ${TRICKY}`,
   };
 }
@@ -189,6 +192,9 @@ async function claim(c: Ctx, run: Run, nowIso: string): Promise<void> {
 }
 
 const REFUSED = { ok: false, reason: "run_in_progress" };
+
+/** The settings of a project that has none saved. */
+const defaults = (projectId: string): Settings => ({ projectId, independentApproval: true, allowDemoRuns: true, confluenceSpaceId: null });
 
 /**
  * The ports of the record job over the store under test, with a Jira that keeps what is attached (the
@@ -215,14 +221,14 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
       config: { wave_name: `Wave ${TRICKY}`, producer: "joule_abap_ai", target_release: "pce_2025", policy_profile: "default", language: "de" },
     });
     const finished = done(c, c.id(), at(3), {
-      startedBy: "acct-bob", claimedAt: at(1), waveVerdict: "fail", auditHeader: header(), identicalInputs: true,
+      startedBy: "acct-bob", claimedAt: at(1), waveVerdict: "fail", auditHeader: header(), objectsTotal: 3, identicalInputs: true,
       sha256Old: sha("c"), sha256New: sha("c"), recordAttachmentId: "10200", recordPageId: "98765",
     });
     const failed = queued(c, c.id(), {
       status: "failed", isDemo: true, demoStep: 1, claimedAt: at(1), finishedAt: at(2),
       errorCode: "invalid_zip", errorEn: `The archive 'old' is not a ZIP file. ${TRICKY}`, errorDe: `Das Archiv 'old' ist keine ZIP-Datei. ${TRICKY}`,
     });
-    const want = [demo, finished, failed].map(copyOf);
+    const want = [demo, finished, failed].map(read);
     await create(c, demo, finished, failed);
     // the store keeps values: changing an object handed in, or one handed out, changes nothing stored
     demo.status = "done";
@@ -234,6 +240,26 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     }
     for (const w of want) eq(await c.s.getRun(w.id), w, `getRun of ${w.id}`);
     eq(await c.s.getRun(c.id()), null, "getRun of an unknown id");
+    // the header is read on its own (final fix wave, I2)
+    eq(await c.s.getRunHeader(finished.id), header(), "getRunHeader of the run created with a header");
+    eq(await c.s.getRunHeader(demo.id), null, "getRunHeader of a run without one");
+    eq(await c.s.getRunHeader(c.id()), null, "getRunHeader of an unknown id");
+  }],
+
+  ["getRun and latestRunForIssue never carry the header; getRunHeader reads it", async (c) => {
+    const issue = c.id();
+    const run = queued(c, issue);
+    await create(c, run);
+    await claim(c, run, at(1));
+    ok(await c.s.finishRun(run.id, donePatch()), "a running run was not finished");
+    eq((await c.s.getRun(run.id))?.auditHeader, null, "getRun's header");
+    eq((await c.s.latestRunForIssue(issue))?.auditHeader, null, "latestRunForIssue's header");
+    eq((await c.s.getRun(run.id))?.objectsTotal, 3, "the stored object count");
+    const got = await c.s.getRunHeader(run.id);
+    eq(got, header(), "getRunHeader");
+    // a header handed out cannot change the stored one
+    if (got) got.wave_name = "changed";
+    eq(await c.s.getRunHeader(run.id), header(), "getRunHeader after the handed-out copy was changed");
   }],
 
   ["latest run is the one started last", async (c) => {
@@ -243,7 +269,7 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     const first = done(c, issue, at(10), { startedAt: at(1) });
     const elsewhere = done(c, c.id(), at(10), { startedAt: at(9) });
     await create(c, second, third, first, elsewhere);
-    eq(await c.s.latestRunForIssue(issue), third, "the latest of three runs created out of order");
+    eq(await c.s.latestRunForIssue(issue), read(third), "the latest of three runs created out of order");
     // the same start time: the greater id wins, whatever the order of creation
     const lo = c.id();
     const hi = c.id();
@@ -319,7 +345,8 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     await claim(c, good, at(1));
     await claim(c, bad, at(1));
     ok(await c.s.finishRun(good.id, donePatch()), "a running run was not finished as done");
-    eq(await c.s.getRun(good.id), { ...good, claimedAt: at(1), ...donePatch() }, "the done run");
+    eq(await c.s.getRun(good.id), { ...good, claimedAt: at(1), ...donePatch(), auditHeader: null }, "the done run");
+    eq(await c.s.getRunHeader(good.id), header(), "the done run's header");
     ok(await c.s.finishRun(bad.id, brokenPatch()), "a running run was not finished as failed");
     eq(await c.s.getRun(bad.id), { ...bad, claimedAt: at(1), ...brokenPatch() }, "the failed run");
   }],
@@ -332,7 +359,8 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     await claim(c, run, at(1));
     ok(await c.s.finishRun(run.id, donePatch()), "a running run was not finished");
     ok(!(await c.s.finishRun(run.id, brokenPatch())), "a done run was finished again");
-    eq(await c.s.getRun(run.id), { ...run, claimedAt: at(1), ...donePatch() }, "the done run after a second finish");
+    eq(await c.s.getRun(run.id), { ...run, claimedAt: at(1), ...donePatch(), auditHeader: null }, "the done run after a second finish");
+    eq(await c.s.getRunHeader(run.id), header(), "the done run's header after a second finish");
     // the worker of a run failed as stale comes back late: its result is not taken
     const late = queued(c, c.id());
     await create(c, late);
@@ -592,7 +620,7 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     await c.s.replaceObjectResults(current.id, [result(current.id, 0, "CLAS", name)]);
     await c.s.replaceObjectResults(unrelated.id, [result(unrelated.id, 0, "INTF", name), result(unrelated.id, 1, "CLAS", `${name}_X`)]);
     // appended out of time order: the latest by time counts
-    const approved = decision(c, oldest.id, "CLAS", name, { decision: "approved", accountId: "acct-carol", decidedAt: at(12) });
+    const approved = decision(c, oldest.id, "CLAS", name, { decision: "approved", accountId: "acct-carol", decidedAt: at(12), selfApproval: true });
     const rejected = decision(c, oldest.id, "CLAS", name, { decision: "rejected", accountId: "acct-bob", decidedAt: at(11) });
     for (const d of [
       approved, rejected,
@@ -631,21 +659,26 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     eq(await c.s.objectHistory("CLAS", name, c.id(), 0), [], "the history with a limit of 0");
   }],
 
-  ["settings default to independent approval on", async (c) => {
+  ["settings default to independent approval and demo runs on", async (c) => {
     const project = c.id();
-    eq(await c.s.getSettings(project), { projectId: project, independentApproval: true, confluenceSpaceId: null }, "the settings of a new project");
+    eq(await c.s.getSettings(project), defaults(project), "the settings of a new project");
   }],
 
-  ["settings round-trip", async (c) => {
+  ["settings round-trip, each toggle on its own (ruling P24)", async (c) => {
     const project = c.id();
     const other = c.id();
-    const off: Settings = { projectId: project, independentApproval: false, confluenceSpaceId: "SPACE-7" };
-    await c.s.saveSettings(off);
-    eq(await c.s.getSettings(project), off, "the saved settings");
-    const on: Settings = { projectId: project, independentApproval: true, confluenceSpaceId: null };
-    await c.s.saveSettings(on);
-    eq(await c.s.getSettings(project), on, "the settings saved again");
-    eq(await c.s.getSettings(other), { projectId: other, independentApproval: true, confluenceSpaceId: null }, "the settings of another project");
+    await c.s.updateSettings(project, { independentApproval: false });
+    eq(await c.s.getSettings(project), { ...defaults(project), independentApproval: false }, "after independent approval was switched off");
+    await c.s.updateSettings(project, { allowDemoRuns: false });
+    eq(await c.s.getSettings(project), { ...defaults(project), independentApproval: false, allowDemoRuns: false }, "after demo runs were switched off too");
+    await c.s.updateSettings(project, { independentApproval: true });
+    eq(await c.s.getSettings(project), { ...defaults(project), allowDemoRuns: false }, "after independent approval was switched on again");
+    await c.s.updateSettings(project, {});
+    eq(await c.s.getSettings(project), { ...defaults(project), allowDemoRuns: false }, "after an empty patch");
+    await c.s.updateSettings(other, { allowDemoRuns: false });
+    eq(await c.s.getSettings(other), { ...defaults(other), allowDemoRuns: false }, "a new project's row from one toggle");
+    const third = c.id();
+    eq(await c.s.getSettings(third), defaults(third), "the settings of a project without a saved row");
   }],
 ];
 

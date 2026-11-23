@@ -31,6 +31,7 @@ const json = (body: unknown, status = 200): Response => new Response(JSON.string
 const empty = (status: number): Response => new Response(null, { status });
 
 const GATE: GateState = { status: "blocked", reason: "fail_objects", runId: "r1", waveVerdict: "fail", fails: 6, rejected: 0, openReviews: 2 };
+const NO_MARKS = { isDemo: false, identicalInputs: false } as const;
 
 describe("ForgeJiraGateway (as the app)", () => {
   test("listAttachments reads the issue's attachment field and maps every well-formed entry", async () => {
@@ -73,31 +74,38 @@ describe("ForgeJiraGateway (as the app)", () => {
     expect(calls[0]!.init).toBeUndefined();
   });
 
-  test("mirrorGate puts the gate's fields and the clock's time into the issue property aiGate", async () => {
+  test("mirrorGate puts the gate's fields, the run's marks and the clock's time into the issue property aiGate", async () => {
     const { calls, request } = scripted(empty(201), empty(200), json({ errorMessages: ["no"] }, 403));
     const g = new ForgeJiraGateway({ request, clock: fixedClock("2026-11-23T02:00:00.000Z") });
-    await g.mirrorGate("10001", GATE);
-    await g.mirrorGate("10001", { ...GATE, runId: null, waveVerdict: null });
-    await expect(g.mirrorGate("10001", GATE)).rejects.toThrow(/HTTP 403/);
+    await g.mirrorGate("10001", GATE, { isDemo: true, identicalInputs: false });
+    await g.mirrorGate("10001", { ...GATE, runId: null, waveVerdict: null }, { isDemo: false, identicalInputs: true });
+    await expect(g.mirrorGate("10001", GATE, NO_MARKS)).rejects.toThrow(/HTTP 403/);
     expect(MIRROR_PROPERTY).toBe("aiGate");
     expect(calls[0]!.path).toBe("/rest/api/3/issue/10001/properties/aiGate");
     expect(calls[0]!.init).toMatchObject({ method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" } });
     expect(JSON.parse(String(calls[0]!.init!.body))).toEqual({
-      status: "blocked", reason: "fail_objects", runId: "r1", waveVerdict: "fail", fails: 6, rejected: 0, openReviews: 2, updatedAt: "2026-11-23T02:00:00.000Z",
+      status: "blocked", reason: "fail_objects", runId: "r1", waveVerdict: "fail", fails: 6, rejected: 0, openReviews: 2, isDemo: true, identicalInputs: false,
+      updatedAt: "2026-11-23T02:00:00.000Z",
     });
-    // exactly the brief's eight fields, in its order
-    expect(Object.keys(JSON.parse(String(calls[1]!.init!.body)))).toEqual(["status", "reason", "runId", "waveVerdict", "fails", "rejected", "openReviews", "updatedAt"]);
-    expect(JSON.parse(String(calls[1]!.init!.body))).toMatchObject({ runId: null, waveVerdict: null });
+    // the brief's eight fields in its order, the two marks of the final fix wave (I1 (b)) before the time
+    expect(Object.keys(JSON.parse(String(calls[1]!.init!.body)))).toEqual([
+      "status", "reason", "runId", "waveVerdict", "fails", "rejected", "openReviews", "isDemo", "identicalInputs", "updatedAt",
+    ]);
+    expect(JSON.parse(String(calls[1]!.init!.body))).toMatchObject({ runId: null, waveVerdict: null, isDemo: false, identicalInputs: true });
   });
 
-  test("issueIdForKey resolves a key to the work item's id as the app, and throws on any other answer (plan 2, Task 11)", async () => {
-    const { calls, request } = scripted(json({ id: "10001", key: "CCR-1", fields: { summary: "s" } }), json({ errorMessages: ["gone"] }, 404), json({ key: "CCR-1" }), json({ id: "" }));
+  test("issueForKey resolves a key to the work item's id and project as the app, and throws on any other answer (plan 2, Task 11; the project since the final fix wave)", async () => {
+    const { calls, request } = scripted(
+      json({ id: "10001", key: "CCR-1", fields: { project: { id: "10202", key: "CCR" } } }), json({ id: "10002", fields: {} }),
+      json({ errorMessages: ["gone"] }, 404), json({ key: "CCR-1" }), json({ id: "" }),
+    );
     const g = new ForgeJiraGateway({ request });
-    expect(await g.issueIdForKey("CCR-1")).toBe("10001");
-    await expect(g.issueIdForKey("CCR-1")).rejects.toThrow(/HTTP 404/);
-    await expect(g.issueIdForKey("CCR-1")).rejects.toThrow(/names no id/);
-    await expect(g.issueIdForKey("CCR-1")).rejects.toThrow(/names no id/);
-    expect(calls[0]).toEqual({ path: "/rest/api/3/issue/CCR-1?fields=summary", init: { headers: { Accept: "application/json" } } });
+    expect(await g.issueForKey("CCR-1")).toEqual({ id: "10001", projectId: "10202" });
+    expect(await g.issueForKey("CCR-2")).toEqual({ id: "10002", projectId: null });
+    await expect(g.issueForKey("CCR-1")).rejects.toThrow(/HTTP 404/);
+    await expect(g.issueForKey("CCR-1")).rejects.toThrow(/names no id/);
+    await expect(g.issueForKey("CCR-1")).rejects.toThrow(/names no id/);
+    expect(calls[0]).toEqual({ path: "/rest/api/3/issue/CCR-1?fields=project", init: { headers: { Accept: "application/json" } } });
   });
 
   test("writeMirrorValue puts the value as it is, and throws on a refusal", async () => {
@@ -167,7 +175,7 @@ describe("ForgeJiraGateway (as the app)", () => {
     const { calls, request } = scripted(json({}));
     const g = new ForgeJiraGateway({ request });
     await expect(g.listAttachments("../10001")).rejects.toThrow(/path manipulation/);
-    await expect(g.mirrorGate("10001/comment", GATE)).rejects.toThrow(/path manipulation/);
+    await expect(g.mirrorGate("10001/comment", GATE, NO_MARKS)).rejects.toThrow(/path manipulation/);
     await expect(g.downloadAttachment("1?x=1")).rejects.toThrow(/path manipulation/);
     expect(calls).toEqual([]);
   });

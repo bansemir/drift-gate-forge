@@ -66,7 +66,7 @@ function run(over: Partial<Run> = {}): Run {
     id: "r1", issueId: "10001", issueKey: "SAP-1", projectId: "10000", status: "queued", isDemo: false, demoStep: null,
     startedBy: "acct-a", startedAt: "2026-12-01T10:00:00.000Z", claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
     oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip", sha256Old: "", sha256New: "", identicalInputs: false,
-    catalogVersion: "c", engineVersion: "e", waveVerdict: null, auditHeader: null, errorCode: null, errorEn: "", errorDe: "",
+    catalogVersion: "c", engineVersion: "e", waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "",
     recordAttachmentId: null, recordPageId: null, ...over,
   };
 }
@@ -87,8 +87,9 @@ describe("statements", () => {
     await s.createRun(run());
     await s.getRun("r1");
     await s.latestRunForIssue("10001");
+    await s.getRunHeader("r1");
     await s.claimRun("r1", "t");
-    await s.finishRun("r1", { status: "done", finishedAt: "t", sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "pass", auditHeader: null, errorCode: null, errorEn: "", errorDe: "" });
+    await s.finishRun("r1", { status: "done", finishedAt: "t", sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "pass", auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "" });
     await s.failStaleRun("r1", "t", { finishedAt: "t", errorCode: "run_interrupted", errorEn: "e", errorDe: "d" });
     await s.setRunRecord("r1", { recordAttachmentId: "9" });
     await s.claimRecordJob("r1", "j1");
@@ -99,8 +100,9 @@ describe("statements", () => {
     await s.listDecisions("r1");
     await s.objectHistory("CLAS", "ZCL_A", "r1", 5);
     await s.getSettings("p");
-    await s.saveSettings({ projectId: "p", independentApproval: true, confluenceSpaceId: null });
-    expect(sql.calls.length).toBeGreaterThanOrEqual(18);
+    await s.updateSettings("p", { independentApproval: true });
+    await s.updateSettings("p", { allowDemoRuns: false, independentApproval: false });
+    expect(sql.calls.length).toBeGreaterThanOrEqual(20);
     for (const c of sql.calls) {
       expect(placeholders(c.statement), c.statement).toBe(c.params.length);
       expect(c.statement, c.statement).not.toContain(";");
@@ -122,7 +124,7 @@ describe("statements", () => {
     const sql = new FakeSql();
     const s = store(sql);
     await s.claimRun("r1", "t");
-    await s.finishRun("r1", { status: "failed", finishedAt: "t", sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null, errorCode: "x", errorEn: "", errorDe: "" });
+    await s.finishRun("r1", { status: "failed", finishedAt: "t", sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: "x", errorEn: "", errorDe: "" });
     await s.failStaleRun("r1", "limit", { finishedAt: "t", errorCode: "run_not_started", errorEn: "e", errorDe: "d" });
     const [claim, finish, fail] = sql.calls.map((c) => c.statement);
     expect(claim).toMatch(/WHERE run_id = \? AND status = 'queued'$/);
@@ -195,19 +197,32 @@ describe("rows", () => {
     run_id: "r1", issue_id: "10001", issue_key: "SAP-1", project_id: "10000", status: "done", is_demo: "1", demo_step: 2, started_by: "a",
     started_at: "t0", claimed_at: "t1", finished_at: "t2", config: JSON.stringify(defaultWaveConfig()), old_attachment_id: null,
     new_attachment_id: null, old_name: "o", new_name: "n", sha256_old: "a", sha256_new: "a", identical_inputs: 1, catalog_version: "c",
-    engine_version: "e", wave_verdict: "review", audit_header: JSON.stringify({ wave_name: "w" }), error_code: null, error_en: "", error_de: "",
+    engine_version: "e", wave_verdict: "review", objects_total: "11", error_code: null, error_en: "", error_de: "",
     record_attachment_id: "7", record_page_id: null,
   };
 
-  test("a run row maps to the Run: flags from TINYINT (number or string), the demo step, JSON columns parsed", async () => {
-    const s = store(new FakeSql().on(/FROM runs WHERE run_id/, [row]));
+  test("a run row maps to the Run: flags from TINYINT (number or string), the demo step, the object count, JSON columns parsed, no header", async () => {
+    const sql = new FakeSql().on(/FROM runs WHERE run_id/, [row]);
+    const s = store(sql);
     expect(await s.getRun("r1")).toEqual({
       id: "r1", issueId: "10001", issueKey: "SAP-1", projectId: "10000", status: "done", isDemo: true, demoStep: 2, startedBy: "a",
       startedAt: "t0", claimedAt: "t1", finishedAt: "t2", config: defaultWaveConfig(), oldAttachmentId: null, newAttachmentId: null,
       oldName: "o", newName: "n", sha256Old: "a", sha256New: "a", identicalInputs: true, catalogVersion: "c", engineVersion: "e",
-      waveVerdict: "review", auditHeader: { wave_name: "w" }, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: "7", recordPageId: null,
+      waveVerdict: "review", auditHeader: null, objectsTotal: 11, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: "7", recordPageId: null,
     });
     expect(await store(new FakeSql()).getRun("r1")).toBeNull();
+    expect(await store(new FakeSql().on(/FROM runs WHERE run_id/, [{ ...row, objects_total: null }])).getRun("r1")).toMatchObject({ objectsTotal: null });
+    // the header is never read with a run (final fix wave, I2): neither getRun nor latestRunForIssue names the column
+    await s.latestRunForIssue("10001");
+    expect(sql.calls.map((c) => c.statement).filter((t) => t.includes("audit_header"))).toEqual([]);
+  });
+
+  test("getRunHeader reads the header column alone and parses it", async () => {
+    const sql = new FakeSql().on(/^SELECT audit_header FROM runs WHERE run_id = \?$/, [{ audit_header: JSON.stringify({ wave_name: "w" }) }]);
+    expect(await store(sql).getRunHeader("r1")).toEqual({ wave_name: "w" });
+    expect(sql.calls).toEqual([{ kind: "select", statement: "SELECT audit_header FROM runs WHERE run_id = ?", params: ["r1"] }]);
+    expect(await store(new FakeSql().on(/audit_header/, [{ audit_header: null }])).getRunHeader("r1")).toBeNull();
+    expect(await store(new FakeSql()).getRunHeader("r1")).toBeNull();
   });
 
   test("getObjectResult compares the type and the name exactly in code, so a folding collation cannot hand out another object", async () => {
@@ -221,24 +236,44 @@ describe("rows", () => {
       { run_id: "r2", issue_id: "2", issue_key: "K-2", finished_at: "t2", is_demo: 1, demo_step: 1, verdict: "review", obj_type: "CLAS", obj_name: "Z" },
       { run_id: "r1", issue_id: "1", issue_key: "K-1", finished_at: "t1", is_demo: 0, demo_step: null, verdict: "fail", obj_type: "CLAS", obj_name: "Z" },
     ];
-    const dec = (id: string, runId: string, at: string, decision: string, name = "Z") =>
-      ({ decision_id: id, run_id: runId, obj_type: "CLAS", obj_name: name, decision, account_id: `by-${id}`, decided_at: at, comment: "", self_approval: 0 });
+    const dec = (id: string, runId: string, at: string, decision: string, name = "Z", self = 0) =>
+      ({ decision_id: id, run_id: runId, obj_type: "CLAS", obj_name: name, decision, account_id: `by-${id}`, decided_at: at, comment: "", self_approval: self });
     const sql = new FakeSql().on(/FROM object_results o JOIN runs r/, hist).on(/FROM decisions WHERE obj_key/, [
       // the latest (t5, then the greater id d3) is neither the first nor the last row; d9 names another object
-      dec("d9", "r2", "t9", "approved", "z"), dec("d2", "r2", "t4", "approved"), dec("d3", "r2", "t5", "rejected"), dec("d1", "r2", "t5", "approved"),
+      dec("d9", "r2", "t9", "approved", "z"), dec("d2", "r2", "t4", "approved"), dec("d3", "r2", "t5", "rejected", "Z", 1), dec("d1", "r2", "t5", "approved"),
     ]);
     const h = await store(sql).objectHistory("CLAS", "Z", "r0", 5);
     expect(h).toEqual([
-      { runId: "r2", issueId: "2", issueKey: "K-2", finishedAt: "t2", isDemo: true, demoStep: 1, verdict: "review", decision: "rejected", decidedBy: "by-d3", decidedAt: "t5" },
-      { runId: "r1", issueId: "1", issueKey: "K-1", finishedAt: "t1", isDemo: false, demoStep: null, verdict: "fail", decision: null, decidedBy: null, decidedAt: null },
+      { runId: "r2", issueId: "2", issueKey: "K-2", finishedAt: "t2", isDemo: true, demoStep: 1, verdict: "review", decision: "rejected", decidedBy: "by-d3", decidedAt: "t5", selfApproval: true },
+      { runId: "r1", issueId: "1", issueKey: "K-1", finishedAt: "t1", isDemo: false, demoStep: null, verdict: "fail", decision: null, decidedBy: null, decidedAt: null, selfApproval: false },
     ]);
     expect(sql.calls[1]!.params).toEqual([objKey("CLAS", "Z"), "r2", "r1"]);
   });
 
-  test("settings default to independent approval on and map their TINYINT", async () => {
-    expect(await store(new FakeSql()).getSettings("p")).toEqual({ projectId: "p", independentApproval: true, confluenceSpaceId: null });
-    const sql = new FakeSql().on(/FROM settings/, [{ project_id: "p", independent_approval: "0", confluence_space_id: "S" }]);
-    expect(await store(sql).getSettings("p")).toEqual({ projectId: "p", independentApproval: false, confluenceSpaceId: "S" });
+  test("settings default to both toggles on and map their TINYINT", async () => {
+    expect(await store(new FakeSql()).getSettings("p")).toEqual({ projectId: "p", independentApproval: true, allowDemoRuns: true, confluenceSpaceId: null });
+    const sql = new FakeSql().on(/FROM settings/, [{ project_id: "p", independent_approval: "0", allow_demo_runs: 1, confluence_space_id: "S" }]);
+    expect(await store(sql).getSettings("p")).toEqual({ projectId: "p", independentApproval: false, allowDemoRuns: true, confluenceSpaceId: "S" });
+  });
+
+  test("updateSettings is one upsert that updates only the patched toggles (ruling P24); an empty patch writes nothing", async () => {
+    const sql = new FakeSql();
+    const s = store(sql);
+    await s.updateSettings("p", { allowDemoRuns: false });
+    await s.updateSettings("q", { independentApproval: false });
+    await s.updateSettings("r", {});
+    expect(sql.calls).toEqual([
+      {
+        kind: "update", params: ["p", 1, 0],
+        statement: "INSERT INTO settings (project_id, independent_approval, allow_demo_runs, confluence_space_id) VALUES (?, ?, ?, NULL) " +
+          "ON DUPLICATE KEY UPDATE allow_demo_runs = VALUES(allow_demo_runs)",
+      },
+      {
+        kind: "update", params: ["q", 0, 1],
+        statement: "INSERT INTO settings (project_id, independent_approval, allow_demo_runs, confluence_space_id) VALUES (?, ?, ?, NULL) " +
+          "ON DUPLICATE KEY UPDATE independent_approval = VALUES(independent_approval)",
+      },
+    ]);
   });
 });
 
@@ -284,14 +319,14 @@ describe("errors", () => {
     const won = new FakeSql().on(/^UPDATE runs SET status = 'failed'/, conflict()).on(/^UPDATE runs SET status = 'failed'/, 1);
     expect(await store(won).failStaleRun("r1", "t", { finishedAt: "t", errorCode: "x", errorEn: "", errorDe: "" })).toBe(true);
     const always = new FakeSql().on(/^UPDATE runs SET status = \?/, conflict(), true);
-    expect(await store(always).finishRun("r1", { status: "done", finishedAt: "t", sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: "pass", auditHeader: null, errorCode: null, errorEn: "", errorDe: "" })).toBe(false);
+    expect(await store(always).finishRun("r1", { status: "done", finishedAt: "t", sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: "pass", auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "" })).toBe(false);
     // any other error is not a race: it is passed on
     await expect(store(new FakeSql().on(/^UPDATE/, missing())).claimRun("r1", "t")).rejects.toThrow(/Failed to execute/);
   });
 
   test("an upsert or an insert without a typed answer passes a persisting conflict on as the database's error", async () => {
     const always = new FakeSql().on(/^INSERT INTO settings/, conflict(), true);
-    await expect(store(always).saveSettings({ projectId: "p", independentApproval: true, confluenceSpaceId: null })).rejects.toThrow(/Failed to execute/);
+    await expect(store(always).updateSettings("p", { independentApproval: true })).rejects.toThrow(/Failed to execute/);
     const once = new FakeSql().on(/^INSERT INTO decisions/, conflict());
     await store(once).appendDecision({ id: "d", runId: "r", objType: "UNKNOWN", objName: "", decision: "approved", accountId: "a", decidedAt: "t", comment: "", selfApproval: false });
     expect(once.calls).toHaveLength(2);
@@ -306,16 +341,16 @@ describe("ready and the migrations", () => {
     };
     expect(await store(new FakeSql(), migrate).ready()).toBe(true);
     expect(migrated).toBe(0);
-    expect(READY_PROBE).toBe("SELECT record_job_id FROM runs LIMIT 1");
-    const sql = new FakeSql().on(/^SELECT record_job_id FROM runs LIMIT 1$/, missing());
+    expect(READY_PROBE).toBe("SELECT objects_total FROM runs LIMIT 1");
+    const sql = new FakeSql().on(/^SELECT objects_total FROM runs LIMIT 1$/, missing());
     expect(await store(sql, migrate).ready()).toBe(true);
     expect(migrated).toBe(1);
     expect(sql.calls.map((c) => c.statement)).toEqual([READY_PROBE, READY_PROBE]);
-    // plan 2, Task 13: an installation whose schema predates v008 has the tables but not the column
-    const older = new FakeSql().on(/^SELECT record_job_id/, missingColumn());
+    // plan 2, Task 13: an installation whose schema predates the last migration has the tables but not the column
+    const older = new FakeSql().on(/^SELECT objects_total/, missingColumn());
     expect(await store(older, migrate).ready()).toBe(true);
     expect(migrated).toBe(2);
-    const still = new FakeSql().on(/^SELECT record_job_id/, missingColumn(), true);
+    const still = new FakeSql().on(/^SELECT objects_total/, missingColumn(), true);
     expect(await store(still, migrate).ready()).toBe(false);
   });
 
@@ -323,8 +358,8 @@ describe("ready and the migrations", () => {
     const failing = async () => {
       throw new Error("DDL limit");
     };
-    expect(await store(new FakeSql().on(/^SELECT record_job_id/, missing(), true), failing).ready()).toBe(false);
-    await expect(store(new FakeSql().on(/^SELECT record_job_id/, conflict())).ready()).rejects.toThrow();
+    expect(await store(new FakeSql().on(/^SELECT objects_total/, missing(), true), failing).ready()).toBe(false);
+    await expect(store(new FakeSql().on(/^SELECT objects_total/, conflict())).ready()).rejects.toThrow();
   });
 
   test("a missing column is read from its number, its code or its text", () => {
@@ -335,19 +370,22 @@ describe("ready and the migrations", () => {
     expect(isMissingColumn(conflict())).toBe(false);
   });
 
-  test("the migrations: the plan's names in order, each statement idempotent and single, record_job_id last (ready() probes it)", () => {
+  test("the migrations: the plan's names in order, each statement idempotent and single, objects_total last (ready() probes it)", () => {
     expect(MIGRATIONS.map(([n]) => n)).toEqual([
       "v001_runs", "v002_runs_issue_idx", "v003_object_results", "v004_object_results_key_idx", "v005_decisions", "v006_decisions_run_idx", "v007_settings",
-      "v008_runs_record_job",
+      "v008_runs_record_job", "v009_settings_allow_demo", "v010_runs_objects_total",
     ]);
     for (const [name, statement] of MIGRATIONS) {
       expect(statement, name).toMatch(/^(CREATE (TABLE|INDEX) IF NOT EXISTS |ALTER TABLE \w+ ADD COLUMN IF NOT EXISTS )/);
       expect(statement, name).not.toContain(";");
     }
-    expect(MIGRATIONS.at(-2)![1]).toMatch(/^CREATE TABLE IF NOT EXISTS settings /);
-    // ruling F23; ready() probes this column
-    expect(MIGRATIONS.at(-1)![1]).toBe("ALTER TABLE runs ADD COLUMN IF NOT EXISTS record_job_id VARCHAR(32) NULL");
-    expect(READY_PROBE).toContain("record_job_id FROM runs");
+    expect(MIGRATIONS[6]![1]).toMatch(/^CREATE TABLE IF NOT EXISTS settings /);
+    // ruling F23
+    expect(MIGRATIONS[7]![1]).toBe("ALTER TABLE runs ADD COLUMN IF NOT EXISTS record_job_id VARCHAR(32) NULL");
+    // the final fix wave: "Allow demo runs", on for every row (I1), and the engine's object count (M16), which ready() probes
+    expect(MIGRATIONS[8]![1]).toBe("ALTER TABLE settings ADD COLUMN IF NOT EXISTS allow_demo_runs TINYINT NOT NULL DEFAULT 1");
+    expect(MIGRATIONS[9]![1]).toBe("ALTER TABLE runs ADD COLUMN IF NOT EXISTS objects_total INT NULL");
+    expect(READY_PROBE).toContain("objects_total FROM runs");
     const runs = MIGRATIONS[0]![1];
     expect(runs).toMatch(/demo_step TINYINT NULL/);
     expect(runs).toMatch(/active_issue_id VARCHAR\(32\) NULL, UNIQUE KEY uq_runs_active \(active_issue_id\)/);
@@ -362,14 +400,14 @@ function rowOfRun(r: Run): Record<string, unknown> {
     demo_step: r.demoStep, started_by: r.startedBy, started_at: r.startedAt, claimed_at: r.claimedAt, finished_at: r.finishedAt,
     config: JSON.stringify(r.config), old_attachment_id: r.oldAttachmentId, new_attachment_id: r.newAttachmentId, old_name: r.oldName,
     new_name: r.newName, sha256_old: r.sha256Old, sha256_new: r.sha256New, identical_inputs: r.identicalInputs ? 1 : 0,
-    catalog_version: r.catalogVersion, engine_version: r.engineVersion, wave_verdict: r.waveVerdict,
-    audit_header: r.auditHeader === null ? null : JSON.stringify(r.auditHeader), error_code: r.errorCode, error_en: r.errorEn,
+    catalog_version: r.catalogVersion, engine_version: r.engineVersion, wave_verdict: r.waveVerdict, objects_total: r.objectsTotal,
+    error_code: r.errorCode, error_en: r.errorEn,
     error_de: r.errorDe, record_attachment_id: r.recordAttachmentId, record_page_id: r.recordPageId,
   };
 }
 
 describe("a request lost in transport (ruling P17)", () => {
-  const done = { status: "done" as const, finishedAt: "t9", sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "fail" as const, auditHeader: null, errorCode: null, errorEn: "", errorDe: "" };
+  const done = { status: "done" as const, finishedAt: "t9", sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "fail" as const, auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "" };
 
   test("only the runtime's lost requests count: fetch failed, or a socket error as the cause", () => {
     expect(isTransportFailure(fetchFailed())).toBe(true);
@@ -389,7 +427,7 @@ describe("a request lost in transport (ruling P17)", () => {
     expect(upserts.calls).toHaveLength(3);
     expect(upserts.calls[1]!.params).toEqual(upserts.calls[0]!.params);
     const twice = new FakeSql().on(/^INSERT INTO settings/, fetchFailed()).on(/^INSERT INTO settings/, fetchFailed());
-    await expect(store(twice).saveSettings({ projectId: "p", independentApproval: true, confluenceSpaceId: null })).rejects.toThrow(/fetch failed/);
+    await expect(store(twice).updateSettings("p", { allowDemoRuns: true })).rejects.toThrow(/fetch failed/);
   });
 
   test("finish sent again: applied by the lost request is true (not 'ended meanwhile'), ended by a stale fail is false", async () => {

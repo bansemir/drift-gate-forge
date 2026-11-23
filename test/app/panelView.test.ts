@@ -17,6 +17,7 @@ import {
   startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally,
 } from "../../src/frontend/panel/view";
 import { listFiles } from "../helpers/files";
+import { STALE_RUN_MS } from "../../src/app/domain/inputs";
 
 // The panel's state-to-view mapping (plan 2, Task 10; src/frontend/panel/view.ts) over the states
 // that getPanelState gives for the demo and for runs on attachments, with the English texts.
@@ -30,7 +31,8 @@ const issue = { id: "10001", key: "SAP-1", projectId: "10000" };
 const alice = { accountId: "alice", canEdit: true, canTransition: true };
 const bob = { accountId: "bob", canEdit: true, canTransition: true };
 const viewer = { accountId: "eve", canEdit: false, canTransition: false };
-const MINUTES_16 = 16 * 60 * 1000;
+/** Past the stale limit (domain STALE_RUN_MS) by a minute. */
+const PAST_STALE = STALE_RUN_MS + 60_000;
 
 async function demoState(step: 1 | 2 = 1, by = alice) {
   const deps = makeDeps();
@@ -52,7 +54,7 @@ describe("phases", () => {
     const queued = await getPanelState(deps, alice, issue);
     expect(phaseOf(queued)).toBe("in_progress");
     expect(isActive(queued)).toBe(true);
-    deps.clock.advance(MINUTES_16);
+    deps.clock.advance(PAST_STALE);
     const stale = await getPanelState(deps, alice, issue);
     expect(phaseOf(stale)).toBe("failed");
     expect(isActive(stale)).toBe(false);

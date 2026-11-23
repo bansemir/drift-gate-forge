@@ -70,6 +70,11 @@ export interface PanelState {
   can: { start: boolean; decide: boolean; record: boolean };
   /** The project's setting: the person who started a run may not decide on it (the demo run is exempt). */
   independentApproval: boolean;
+  /**
+   * The project's setting "Allow demo runs" (final fix wave, I1, on by default): while it is off the
+   * panel offers no demo, and a demo run never clears the gate (gate reason `demo_disabled`).
+   */
+  demoRunsAllowed: boolean;
   notices: Notice[];
 }
 
@@ -77,13 +82,13 @@ export interface PanelState {
 const VERDICT_RANK: Readonly<Record<string, number>> = { fail: 0, review: 1, pass: 2 };
 const rank = (o: ObjectRow): number => (Object.hasOwn(VERDICT_RANK, o.verdict) ? VERDICT_RANK[o.verdict]! : 0);
 
-const NO_GATE: GateState = computeGate(null, [], []);
+const NO_GATE: GateState = computeGate(null, [], [], { demoRunsAllowed: true });
 
 /**
  * The panel's state for `actor` on `issue`. When the store's schema is not there, only that is read:
  * the state is `ready: false` with the gate `none` and the notice `setting_up`. Otherwise the current
  * run is read through readCurrentRun (the same reader as the gate's), with the project's settings and
- * the work item's attachments. Attachments that cannot be read (Jira refuses the app, or cannot be
+ * the work item's attachments; the done run's header (statistics, warnings) is read with it. Attachments that cannot be read (Jira refuses the app, or cannot be
  * reached) do not fail the panel: the failure is logged (`attachments_unreadable`, ruling F18), the
  * panel offers no attachment and carries the notice `attachments_unavailable`. A store that cannot be
  * read still fails the call: without it there is no gate to show.
@@ -92,15 +97,14 @@ export async function getPanelState(deps: Deps, actor: Actor, issue: IssueRef): 
   if (!(await deps.store.ready())) return settingUp();
   const now = deps.clock.now();
   const [current, settings, attachments] = await Promise.all([
-    readCurrentRun(deps, issue.id, now), deps.store.getSettings(issue.projectId), readAttachments(deps, issue),
+    readCurrentRun(deps, issue, now, { header: true }), deps.store.getSettings(issue.projectId), readAttachments(deps, issue),
   ]);
-  const { run, rows, decisions } = current;
-  const gate = computeGate(run, rows, decisions);
+  const { run, rows, decisions, gate } = current;
   const done = run !== null && run.status === "done" ? run : null;
   const latest = latestDecisions(decisions);
   const nothingAudited = done !== null && !auditedSomething(rows);
   const ackTarget = done && nothingAudited ? waveAckTarget(done.id, rows) : null;
-  const header = done?.auditHeader ?? null;
+  const header = done ? current.header : null;
   const serializerWarnings = { en: [...(header?.footer.serializer_warnings_en ?? [])], de: [...(header?.footer.serializer_warnings_de ?? [])] };
 
   const notices: Notice[] = [];
@@ -126,6 +130,7 @@ export async function getPanelState(deps: Deps, actor: Actor, issue: IssueRef): 
       record: done !== null && checkRecord(actor, done, done.id).ok,
     },
     independentApproval: settings.independentApproval,
+    demoRunsAllowed: settings.allowDemoRuns,
     notices,
   };
 }
@@ -134,7 +139,7 @@ function settingUp(): PanelState {
   return {
     ready: false, gate: { ...NO_GATE }, run: null, stats: null, objects: [], attachments: [], waveAck: null, serializerWarnings: { en: [], de: [] },
     // nothing was read: independent approval shows its default (on), and nobody may act until the store is there
-    can: { start: false, decide: false, record: false }, independentApproval: true, notices: ["setting_up"],
+    can: { start: false, decide: false, record: false }, independentApproval: true, demoRunsAllowed: true, notices: ["setting_up"],
   };
 }
 

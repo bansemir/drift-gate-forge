@@ -3,7 +3,7 @@
 // and both probes against a fake SQL client that holds the probe rows and refuses an answer whose JSON,
 // escaped as a chosen server would escape it, exceeds 4 MiB.
 import { describe, expect, test } from "vitest";
-import { GET_RUN_SQL, LIST_OBJECT_ROWS_SQL, type SqlExecutor, type SqlValue } from "../../src/app/adapters/sqlStore";
+import { GET_RUN_HEADER_SQL, LIST_OBJECT_ROWS_SQL, type SqlExecutor, type SqlValue } from "../../src/app/adapters/sqlStore";
 import { runDiag, VARCHAR_CASES, varcharProbe } from "../../src/app/forge/diag";
 import {
   DEADLINE_MS, MAX_BYTES, NAME_CHARS, nextUnits, PROBE_CLASSES, PROBE_DELETE_ROWS, PROBE_DELETE_RUN, PROBE_ROWS_SIZE, PROBE_RUN_APPEND,
@@ -52,9 +52,9 @@ class FakeSql implements SqlExecutor {
   async select<T>(statement: string, params: readonly SqlValue[]): Promise<T[]> {
     this.statements.push(statement);
     const id = String(params[0]);
-    if (statement === GET_RUN_SQL) {
+    if (statement === GET_RUN_HEADER_SQL) {
       const r = this.runs.get(id);
-      return this.answer(r ? [{ run_id: id, status: "failed", audit_header: r.audit_header, old_name: r.old_name } as T] : []);
+      return this.answer(r ? [{ audit_header: r.audit_header } as T] : []);
     }
     if (statement === LIST_OBJECT_ROWS_SQL) {
       const rows = [...(this.rows.get(id) ?? [])].sort((a, b) => a.seq - b.seq);
@@ -246,7 +246,7 @@ describe("the read-back probe against a fake Forge SQL", () => {
     const plain = await probed("lt", "rows", "none");
     const html = await probed("lt", "rows", "htmlAscii");
     expect(plain.sql.statements).toContain(LIST_OBJECT_ROWS_SQL);
-    expect(plain.sql.statements).not.toContain(GET_RUN_SQL);
+    expect(plain.sql.statements).not.toContain(GET_RUN_HEADER_SQL);
     expect(plain.r.factorVsJson).toBeLessThanOrEqual(1.01);
     // the rows' other columns are not escaped, so the factor over the whole answer is a little below 6
     expect(html.r.factorVsJson).toBeGreaterThan(4.5);
@@ -255,9 +255,9 @@ describe("the read-back probe against a fake Forge SQL", () => {
     expect(html.sql.statements.some((s) => /^DELETE FROM object_results WHERE run_id = \? AND seq >= \d+$/.test(s))).toBe(true);
   }, 60_000);
 
-  test("shape run reads with getRun's statement, and every probe row is gone afterwards", async () => {
+  test("shape run reads with getRunHeader's statement, and every probe row is gone afterwards", async () => {
     const { r, sql } = await probed("letters", "run", "none");
-    expect(sql.statements).toContain(GET_RUN_SQL);
+    expect(sql.statements).toContain(GET_RUN_HEADER_SQL);
     expect(sql.statements.some((s) => s.startsWith("UPDATE runs SET audit_header = LEFT("))).toBe(true);
     expect(r.deleted).toEqual({ runs: 1, object_results: 0 });
     expect(sql.runs.size).toBe(0);
@@ -301,7 +301,7 @@ describe("the read-back probe against a fake Forge SQL", () => {
     const select = sql.select.bind(sql);
     let failed = false;
     sql.select = async <T,>(statement: string, params: readonly SqlValue[]): Promise<T[]> => {
-      if (statement === GET_RUN_SQL && !failed) {
+      if (statement === GET_RUN_HEADER_SQL && !failed) {
         failed = true;
         throw new TypeError("fetch failed");
       }

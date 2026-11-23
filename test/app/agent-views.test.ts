@@ -151,7 +151,9 @@ describe("parseIssueKey", () => {
 });
 
 describe("the agent's own texts (rulings F27 and F29, handoff section 7)", () => {
-  const reasons: GateReason[] = ["no_run", "run_in_progress", "run_failed", "nothing_audited", "fail_objects", "review_rejected", "reviews_open", "cleared"];
+  const reasons: GateReason[] = [
+    "no_run", "run_in_progress", "run_failed", "run_inconsistent", "demo_disabled", "nothing_audited", "fail_objects", "review_rejected", "reviews_open", "cleared",
+  ];
 
   test("a text in both languages for every gate reason and every refusal, and the two languages differ", () => {
     expect(Object.keys(GATE_REASON_TEXTS).sort()).toEqual([...reasons].sort());

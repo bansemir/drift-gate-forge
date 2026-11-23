@@ -19,9 +19,11 @@
 // The project settings page (plan 2, Task 13) shares this resolver function; its context names the
 // project only (`context.extension.project.id`), never a work item:
 // - getSettings {locale} -> getSettingsPage's state for the context's project.
-// - saveSettings {locale, independentApproval: boolean} -> setIndependentApproval's result: the project
-//   is the context's, never the payload's, and only a user who may administer it in Jira, read as the
-//   user (projectAdminFor: ADMINISTER_PROJECTS on it or the global ADMINISTER, ruling P22), may change it.
+// - saveSettings {locale, and exactly one of independentApproval: boolean, allowDemoRuns: boolean} ->
+//   setIndependentApproval's or setAllowDemoRuns' result (the second since the final fix wave, I1): the
+//   project is the context's, never the payload's, and only a user who may administer it in Jira, read
+//   as the user (projectAdminFor: ADMINISTER_PROJECTS on it or the global ADMINISTER, ruling P22), may
+//   change it. Each writes only its own setting (ruling P24).
 //
 // An error of a use case (the store or Jira cannot be reached) is logged (`resolver_failed`, ruling F18)
 // and passed on, so that the panel's invoke fails; a missing consent passes unlogged, as the platform
@@ -40,7 +42,7 @@ import { getObjectDetail } from "../usecases/objectDetail";
 import { getPanelState } from "../usecases/panel";
 import { startDemoRun, startRun } from "../usecases/startRun";
 import { requestRecord } from "../usecases/record";
-import { getSettingsPage, setIndependentApproval } from "../usecases/settings";
+import { getSettingsPage, setAllowDemoRuns, setIndependentApproval } from "../usecases/settings";
 import { actorFor, contextOf, idOf, issueFromContext, languageOf, projectAdminFor, projectFromContext, type ResolverContext } from "./context";
 import { makeForgeDeps } from "./deps";
 import { runDiag } from "./diag";
@@ -176,8 +178,14 @@ export function resolverHandlers(env: ResolverEnv = forgeResolverEnv()): Record<
 
     saveSettings: guarded("saveSettings", async (p, c) => {
       const projectId = requireProject(c);
-      if (typeof p.independentApproval !== "boolean") return INVALID_INPUT;
-      return setIndependentApproval(env.deps(), await env.projectAdmin(c), projectId, p.independentApproval);
+      const independent = typeof p.independentApproval === "boolean" ? p.independentApproval : null;
+      const demo = typeof p.allowDemoRuns === "boolean" ? p.allowDemoRuns : null;
+      // exactly one setting per call: each toggle saves only its own
+      if ((independent === null) === (demo === null) || ("independentApproval" in p && "allowDemoRuns" in p)) return INVALID_INPUT;
+      const admin = await env.projectAdmin(c);
+      return independent !== null
+        ? setIndependentApproval(env.deps(), admin, projectId, independent)
+        : setAllowDemoRuns(env.deps(), admin, projectId, demo!);
     }),
 
     // Development only (ruling F28): always defined, refuses outside DEVELOPMENT (diag.ts).

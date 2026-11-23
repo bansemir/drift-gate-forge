@@ -4,7 +4,8 @@
 // request limit counts it once) and never be read back. The probe answers this per character class by
 // growing probe rows until the real readers' SELECT fails, then narrowing the boundary:
 // - shape `run`: one row of `runs` whose `audit_header` holds the class's character, appended in steps
-//   of STEP_BYTES and read with getRun's statement (GET_RUN_SQL);
+//   of STEP_BYTES and read with getRunHeader's statement (GET_RUN_HEADER_SQL; up to phase A's 5.13.0,
+//   with getRun's, which then still read the header);
 // - shape `rows`: rows of `object_results` whose `obj_name` holds NAME_CHARS of the character each,
 //   inserted in steps of about STEP_BYTES and read with listObjectRows' statement (LIST_OBJECT_ROWS_SQL).
 // Growth stops at the first read that fails (or at MAX_BYTES); then the boundary is halved down to
@@ -16,7 +17,7 @@
 // work item id that is its own run id and the status `failed`, so that no reader of a real work item
 // or object history can meet it; the rows are deleted at the end and before the next probe.
 import { createHash, randomBytes } from "node:crypto";
-import { deleteByPrefix, GET_RUN_SQL, LIST_OBJECT_ROWS_SQL, type SqlExecutor, type SqlValue } from "../adapters/sqlStore";
+import { deleteByPrefix, GET_RUN_HEADER_SQL, LIST_OBJECT_ROWS_SQL, type SqlExecutor, type SqlValue } from "../adapters/sqlStore";
 
 /** The id prefix of every probe row (runs and object_results). */
 export const READ_PROBE_PREFIX = "rprobe-";
@@ -244,7 +245,7 @@ async function storedSize(sql: SqlExecutor, runId: string, shape: ProbeShape): P
 
 /** The real readers' SELECT; a failure is tried once more, so that a lost request is not taken for the limit. */
 async function readBack(sql: SqlExecutor, runId: string, shape: ProbeShape): Promise<{ ok: boolean; out: Partial<ProbeStep> }> {
-  const statement = shape === "run" ? GET_RUN_SQL : LIST_OBJECT_ROWS_SQL;
+  const statement = shape === "run" ? GET_RUN_HEADER_SQL : LIST_OBJECT_ROWS_SQL;
   let first: unknown;
   try {
     return { ok: true, out: { jsonBytes: utf8(JSON.stringify(await sql.select<unknown>(statement, [runId]))) } };

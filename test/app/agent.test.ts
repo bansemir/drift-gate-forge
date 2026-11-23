@@ -26,6 +26,7 @@ import { startDemoRun } from "../../src/app/usecases/startRun";
 import { defaultWaveConfig, DRIFT_RULES, runAudit } from "../../src/engine";
 import { buildZip, clasFiles, progFiles } from "../engine/helpers/fixtureBuilder";
 import type { Finding, ObjType } from "../../src/engine";
+import { STALE_RUN_MS } from "../../src/app/domain/inputs";
 
 const CCR1: IssueRef = { id: "10001", key: "CCR-1", projectId: "10000" };
 const CCR2: IssueRef = { id: "10002", key: "CCR-2", projectId: "10000" };
@@ -45,15 +46,19 @@ async function demoDone(deps: TestDeps, on: IssueRef = CCR1, step: 1 | 2 = 1): P
   return runId;
 }
 
-/** A done run written directly to the store, with the given objects (no findings) and a finish time. */
+/** The wave verdict of objects with these verdicts, as the engine rolls it up (FAIL over REVIEW over PASS). */
+const worst = (verdicts: readonly ("pass" | "review" | "fail")[]): "pass" | "review" | "fail" =>
+  verdicts.includes("fail") ? "fail" : verdicts.includes("review") ? "review" : "pass";
+
+/** A done run written directly to the store, with the given objects (no findings) and a finish time; its verdict and object count agree with them. */
 async function storedRun(deps: TestDeps, on: IssueRef, id: string, finishedAt: string, objects: { objType: ObjType; objName: string; verdict: "pass" | "review" | "fail" }[], over: Partial<Run> = {}) {
   const run: Run = {
     id, issueId: on.id, issueKey: on.key, projectId: on.projectId, status: "done", isDemo: false, demoStep: null,
     startedBy: "acct-alice", startedAt: finishedAt, claimedAt: finishedAt, finishedAt,
     config: { wave_name: "wave", producer: "unknown", target_release: "pce_2023", policy_profile: "default", language: "en" },
     oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip", sha256Old: "a".repeat(64), sha256New: "b".repeat(64),
-    identicalInputs: false, catalogVersion: "c", engineVersion: "e", waveVerdict: "fail", auditHeader: null,
-    errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, ...over,
+    identicalInputs: false, catalogVersion: "c", engineVersion: "e", waveVerdict: worst(objects.map((o) => o.verdict)), auditHeader: null,
+    objectsTotal: objects.length, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, ...over,
   };
   await deps.store.createRun(run);
   await deps.store.replaceObjectResults(id, objects.map((o, seq) => objectResult(id, seq, o.objType, o.objName, o.verdict)));
@@ -86,7 +91,7 @@ function recording(store: MemoryStore): { store: MemoryStore; calls: string[] } 
   return { store: proxy, calls };
 }
 
-const WRITE_METHODS: readonly (keyof Store)[] = ["createRun", "claimRun", "finishRun", "failStaleRun", "setRunRecord", "replaceObjectResults", "appendDecision", "saveSettings"];
+const WRITE_METHODS: readonly (keyof Store)[] = ["createRun", "claimRun", "finishRun", "failStaleRun", "setRunRecord", "replaceObjectResults", "appendDecision", "updateSettings"];
 
 /** Every string value in a JSON-like value, recursively. */
 function strings(v: unknown): string[] {
@@ -278,7 +283,7 @@ describe("gate-status", () => {
     const r = await startDemoRun(deps, alice, CCR1, 1);
     await deps.store.claimRun((r as { runId: string }).runId, deps.clock.now());
     expect(await agentGateStatus(deps, viewing(), "en")).toMatchObject({ gate: { reason: "run_in_progress" }, run: { status: "running" } });
-    deps.clock.advance(16 * 60 * 1000);
+    deps.clock.advance(STALE_RUN_MS + 60_000);
     expect(await agentGateStatus(deps, viewing(), "en")).toMatchObject({
       gate: { reason: "run_failed" }, run: { status: "failed", error_code: "run_interrupted", error_action: RUN_ERROR_ACTIONS.run_interrupted.en },
     });
@@ -723,7 +728,8 @@ describe("archive-derived names and paths are data in every answer (the Task 12 
     const neu = buildZip({ ...progFiles(FAIL_NAME, "REPORT zq.\nWRITE 'x'.\n"), ...clasFiles("ZCL_PLAIN", "CLASS zcl_plain IMPLEMENTATION.\nENDCLASS.\n") });
     const audit = runAudit(old, neu, defaultWaveConfig());
     const runId = "9".repeat(32);
-    await storedRun(deps, CCR1, runId, "2026-12-01T09:00:00.000Z", []);
+    // the run's figures agree with the rows written below: the engine's objects and the two planted ones (M16)
+    await storedRun(deps, CCR1, runId, "2026-12-01T09:00:00.000Z", [], { objectsTotal: audit.objects.length + 2, waveVerdict: "fail" });
     await deps.store.replaceObjectResults(runId, audit.objects.map((o, seq) => ({ ...objectResult(runId, seq, o.obj_type, o.obj_name, o.verdict, o.findings), audit: o })));
     // a REVIEW object with a planted name and a finding with a planted file path, and a twin of it as a program
     const finding = { ...audit.objects.find((o) => o.obj_type === "PROG")!.findings[0]!, severity: "review" as const, evidence: { old_excerpt: "", new_excerpt: "", file: PLANTED_FILE, line_start: 3, line_end: 3 } };
@@ -785,18 +791,22 @@ describe("archive-derived names and paths are data in every answer (the Task 12 
 });
 
 describe("read-only structurally (the Task 12 review)", () => {
-  test("agentStoreOf holds exactly the five reads, each calling the store", async () => {
+  test("agentStoreOf holds exactly the seven reads, each calling the store", async () => {
     const deps = setup();
     const runId = await demoDone(deps);
     const rec = recording(deps.store);
     const ro = agentStoreOf(rec.store);
-    expect(Object.keys(ro).sort()).toEqual(["getObjectResult", "latestRunForIssue", "listDecisions", "listObjectRows", "objectHistory"]);
+    expect(Object.keys(ro).sort()).toEqual([
+      "getObjectResult", "getRunHeader", "getSettings", "latestRunForIssue", "listDecisions", "listObjectRows", "objectHistory",
+    ]);
     for (const m of WRITE_METHODS) expect((ro as unknown as Record<string, unknown>)[m], m).toBeUndefined();
     expect((await ro.latestRunForIssue(CCR1.id))!.id).toBe(runId);
     expect(await ro.listObjectRows(runId)).toHaveLength(11);
     expect(await ro.listDecisions(runId)).toEqual([]);
     expect((await ro.getObjectResult(runId, "CLAS", "ZCL_PM_AUTH"))!.verdict).toBe("fail");
     expect(await ro.objectHistory("CLAS", "ZCL_PM_AUTH", "", 5)).toHaveLength(1);
-    expect(rec.calls).toEqual(["latestRunForIssue", "listObjectRows", "listDecisions", "getObjectResult", "objectHistory"]);
+    expect((await ro.getSettings(CCR1.projectId)).allowDemoRuns).toBe(true);
+    expect((await ro.getRunHeader(runId))!.wave_verdict).toBe("fail");
+    expect(rec.calls).toEqual(["latestRunForIssue", "listObjectRows", "listDecisions", "getObjectResult", "objectHistory", "getSettings", "getRunHeader"]);
   });
 });

@@ -27,11 +27,14 @@
 //   with a check that reads the run back when the second attempt changes nothing, so that their own
 //   first attempt is not taken for an end by someone else. claimRun, createRun and appendDecision are
 //   never sent twice: their error is passed on.
+// - A run is read without its header (final fix wave, I2): getRun and latestRunForIssue select every
+//   column but `audit_header`, so that one large header can never block a start, a decision, the
+//   validator or a worker; getRunHeader is the one read of it, for the readers that show it.
 import { createHash } from "node:crypto";
 import { sql, type UpdateQueryResponse } from "@forge/sql";
 import type { ObjectAudit, ObjectChange, ObjectVerdict, ObjType } from "../../engine";
 import { objectKey } from "../domain/gate";
-import type { AuditHeader, Decision, DecisionKind, ObjectResult, ObjectRow, Run, RunStatus, Settings } from "../domain/types";
+import type { AuditHeader, Decision, DecisionKind, ObjectResult, ObjectRow, Run, RunStatus, Settings, SettingsPatch } from "../domain/types";
 import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry, Store } from "../ports";
 import { applyMigrationsOnce } from "../forge/migrations";
 
@@ -143,7 +146,7 @@ interface RunRow {
   demo_step: number | string | null; started_by: string; started_at: string; claimed_at: string | null; finished_at: string | null;
   config: string; old_attachment_id: string | null; new_attachment_id: string | null; old_name: string; new_name: string;
   sha256_old: string; sha256_new: string; identical_inputs: number | string; catalog_version: string; engine_version: string;
-  wave_verdict: string | null; audit_header: string | null; error_code: string | null; error_en: string; error_de: string;
+  wave_verdict: string | null; objects_total: number | string | null; error_code: string | null; error_en: string; error_de: string;
   record_attachment_id: string | null; record_page_id: string | null;
 }
 interface ObjectRowRow {
@@ -160,26 +163,35 @@ interface HistoryRow {
   run_id: string; issue_id: string; issue_key: string; finished_at: string | null; is_demo: number | string;
   demo_step: number | string | null; verdict: string;
 }
-interface SettingsRow { project_id: string; independent_approval: number | string; confluence_space_id: string | null }
+interface SettingsRow { project_id: string; independent_approval: number | string; allow_demo_runs: number | string; confluence_space_id: string | null }
 
-const RUN_COLUMNS = [
+/** The columns a run is read with: every column of a Run but `audit_header` (getRunHeader reads it). */
+const RUN_READ_COLUMNS = [
   "run_id", "issue_id", "issue_key", "project_id", "status", "is_demo", "demo_step", "started_by", "started_at", "claimed_at",
   "finished_at", "config", "old_attachment_id", "new_attachment_id", "old_name", "new_name", "sha256_old", "sha256_new",
-  "identical_inputs", "catalog_version", "engine_version", "wave_verdict", "audit_header", "error_code", "error_en", "error_de",
+  "identical_inputs", "catalog_version", "engine_version", "wave_verdict", "objects_total", "error_code", "error_en", "error_de",
   "record_attachment_id", "record_page_id",
 ] as const;
-const RUN_SELECT = `SELECT ${RUN_COLUMNS.join(", ")} FROM runs`;
+/** The columns createRun writes: those read, and the header. */
+const RUN_COLUMNS = [...RUN_READ_COLUMNS, "audit_header"] as const;
+const RUN_SELECT = `SELECT ${RUN_READ_COLUMNS.join(", ")} FROM runs`;
 const ROW_COLUMNS = "run_id, seq, obj_type, obj_name, change_kind, verdict, fails, reviews, infos, not_audited, file_hash_old, file_hash_new";
-/** getRun's statement (exported for the read-back probe, diag readProbe, which reads with exactly it). */
+/** getRun's statement, without the header. */
 export const GET_RUN_SQL = `${RUN_SELECT} WHERE run_id = ?`;
+/** getRunHeader's statement (exported for the read-back probe, diag readProbe, which reads the header with exactly it). */
+export const GET_RUN_HEADER_SQL = "SELECT audit_header FROM runs WHERE run_id = ?";
 /** listObjectRows' statement (exported for the read-back probe, as GET_RUN_SQL). */
 export const LIST_OBJECT_ROWS_SQL = `SELECT ${ROW_COLUMNS} FROM object_results WHERE run_id = ? ORDER BY seq, obj_key`;
 const DECISION_COLUMNS = "decision_id, run_id, obj_type, obj_name, decision, account_id, decided_at, comment, self_approval";
 
-/** ready()'s probe: the column of the last migration (migrations.ts v008_runs_record_job). */
-export const READY_PROBE = "SELECT record_job_id FROM runs LIMIT 1";
+/** ready()'s probe: the column of the last migration (migrations.ts v010_runs_objects_total). */
+export const READY_PROBE = "SELECT objects_total FROM runs LIMIT 1";
 
 const flag = (v: number | string): boolean => Number(v) !== 0;
+/** A project without saved settings: both toggles on, no Confluence space. */
+const DEFAULT_SETTINGS: Settings = { projectId: "", independentApproval: true, allowDemoRuns: true, confluenceSpaceId: null };
+/** The settings page's toggles and their columns (updateSettings writes only the patched ones). */
+const SETTINGS_TOGGLES = [["independentApproval", "independent_approval"], ["allowDemoRuns", "allow_demo_runs"]] as const satisfies readonly (readonly [keyof SettingsPatch, string])[];
 const bit = (b: boolean): number => (b ? 1 : 0);
 const int = (v: number | string): number => Number(v);
 const isActive = (status: RunStatus): boolean => status === "queued" || status === "running";
@@ -199,7 +211,8 @@ function runOf(r: RunRow): Run {
     oldAttachmentId: r.old_attachment_id, newAttachmentId: r.new_attachment_id, oldName: r.old_name, newName: r.new_name,
     sha256Old: r.sha256_old, sha256New: r.sha256_new, identicalInputs: flag(r.identical_inputs),
     catalogVersion: r.catalog_version, engineVersion: r.engine_version,
-    waveVerdict: r.wave_verdict as ObjectVerdict | null, auditHeader: r.audit_header === null ? null : (JSON.parse(r.audit_header) as AuditHeader),
+    waveVerdict: r.wave_verdict as ObjectVerdict | null, auditHeader: null,
+    objectsTotal: r.objects_total === null || r.objects_total === undefined ? null : Number(r.objects_total),
     errorCode: r.error_code, errorEn: r.error_en, errorDe: r.error_de,
     recordAttachmentId: r.record_attachment_id, recordPageId: r.record_page_id,
   };
@@ -375,8 +388,8 @@ export class SqlStore implements Store {
       run.id, run.issueId, run.issueKey, run.projectId, run.status, bit(run.isDemo), run.demoStep, run.startedBy, run.startedAt,
       run.claimedAt, run.finishedAt, JSON.stringify(run.config), run.oldAttachmentId, run.newAttachmentId, run.oldName, run.newName,
       run.sha256Old, run.sha256New, bit(run.identicalInputs), run.catalogVersion, run.engineVersion, run.waveVerdict,
-      run.auditHeader === null ? null : JSON.stringify(run.auditHeader), run.errorCode, run.errorEn, run.errorDe,
-      run.recordAttachmentId, run.recordPageId, isActive(run.status) ? run.issueId : null,
+      run.objectsTotal, run.errorCode, run.errorEn, run.errorDe, run.recordAttachmentId, run.recordPageId,
+      run.auditHeader === null ? null : JSON.stringify(run.auditHeader), isActive(run.status) ? run.issueId : null,
     ];
     const statement = `INSERT INTO runs (${RUN_COLUMNS.join(", ")}, active_issue_id) VALUES (${values.map(() => "?").join(", ")})`;
     try {
@@ -402,6 +415,12 @@ export class SqlStore implements Store {
     return rows[0] ? runOf(rows[0]) : null;
   }
 
+  async getRunHeader(id: string): Promise<AuditHeader | null> {
+    const rows = await this.read<{ audit_header: string | null }>(GET_RUN_HEADER_SQL, [id]);
+    const text = rows[0]?.audit_header ?? null;
+    return text === null ? null : (JSON.parse(text) as AuditHeader);
+  }
+
   async claimRun(id: string, nowIso: string): Promise<boolean> {
     return this.guarded("UPDATE runs SET status = 'running', claimed_at = ? WHERE run_id = ? AND status = 'queued'", [nowIso, id]);
   }
@@ -409,10 +428,10 @@ export class SqlStore implements Store {
   async finishRun(id: string, patch: FinishPatch): Promise<boolean> {
     return this.guarded(
       "UPDATE runs SET status = ?, finished_at = ?, sha256_old = ?, sha256_new = ?, identical_inputs = ?, wave_verdict = ?, audit_header = ?, " +
-        "error_code = ?, error_en = ?, error_de = ?, active_issue_id = NULL WHERE run_id = ? AND status = 'running'",
+        "objects_total = ?, error_code = ?, error_en = ?, error_de = ?, active_issue_id = NULL WHERE run_id = ? AND status = 'running'",
       [
         patch.status, patch.finishedAt, patch.sha256Old, patch.sha256New, bit(patch.identicalInputs), patch.waveVerdict,
-        patch.auditHeader === null ? null : JSON.stringify(patch.auditHeader), patch.errorCode, patch.errorEn, patch.errorDe, id,
+        patch.auditHeader === null ? null : JSON.stringify(patch.auditHeader), patch.objectsTotal, patch.errorCode, patch.errorEn, patch.errorDe, id,
       ],
       async () => {
         const run = await this.getRun(id);
@@ -534,26 +553,35 @@ export class SqlStore implements Store {
       return {
         runId: r.run_id, issueId: r.issue_id, issueKey: r.issue_key, finishedAt: r.finished_at ?? "", isDemo: flag(r.is_demo),
         demoStep: demoStepOf(r.demo_step), verdict: r.verdict as ObjectVerdict,
-        decision: d?.decision ?? null, decidedBy: d?.accountId ?? null, decidedAt: d?.decidedAt ?? null,
+        decision: d?.decision ?? null, decidedBy: d?.accountId ?? null, decidedAt: d?.decidedAt ?? null, selfApproval: d?.selfApproval ?? false,
       };
     });
   }
 
   async getSettings(projectId: string): Promise<Settings> {
     const rows = await this.read<SettingsRow>(
-      "SELECT project_id, independent_approval, confluence_space_id FROM settings WHERE project_id = ?", [projectId],
+      "SELECT project_id, independent_approval, allow_demo_runs, confluence_space_id FROM settings WHERE project_id = ?", [projectId],
     );
     const r = rows[0];
     return r
-      ? { projectId: r.project_id, independentApproval: flag(r.independent_approval), confluenceSpaceId: r.confluence_space_id }
-      : { projectId, independentApproval: true, confluenceSpaceId: null };
+      ? { projectId: r.project_id, independentApproval: flag(r.independent_approval), allowDemoRuns: flag(r.allow_demo_runs), confluenceSpaceId: r.confluence_space_id }
+      : { ...DEFAULT_SETTINGS, projectId };
   }
 
-  async saveSettings(s: Settings): Promise<void> {
+  /**
+   * One upsert (ruling P24): a new row takes the patched values and the defaults for the rest; an
+   * existing row changes only the patched columns, so that a toggle written at the same time as the
+   * other one, or plan 3's Confluence space, is never overwritten. A patch without a value writes nothing.
+   */
+  async updateSettings(projectId: string, patch: SettingsPatch): Promise<void> {
+    const set = SETTINGS_TOGGLES.filter(([key]) => typeof patch[key] === "boolean");
+    if (set.length === 0) return;
+    const values: SqlValue[] = [projectId, ...SETTINGS_TOGGLES.map(([key]) => bit(patch[key] ?? DEFAULT_SETTINGS[key]))];
     await this.write(
-      "INSERT INTO settings (project_id, independent_approval, confluence_space_id) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE " +
-        "independent_approval = VALUES(independent_approval), confluence_space_id = VALUES(confluence_space_id)",
-      [s.projectId, bit(s.independentApproval), s.confluenceSpaceId],
+      `INSERT INTO settings (project_id, ${SETTINGS_TOGGLES.map(([, column]) => column).join(", ")}, confluence_space_id) ` +
+        `VALUES (?, ${SETTINGS_TOGGLES.map(() => "?").join(", ")}, NULL) ON DUPLICATE KEY UPDATE ` +
+        set.map(([, column]) => `${column} = VALUES(${column})`).join(", "),
+      values,
       true,
     );
   }

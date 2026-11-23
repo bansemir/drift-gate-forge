@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { objectKey } from "../../src/app/domain/gate";
-import type { Decision, GateState, ObjectResult, ObjectRow, Run, Settings } from "../../src/app/domain/types";
+import type { Decision, GateState, ObjectResult, ObjectRow, Run, Settings, SettingsPatch } from "../../src/app/domain/types";
 import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry } from "../../src/app/ports";
 import { counterIds, fakeJira, fakeQueue, fixedClock, makeDeps } from "../../src/app/testing/fakes";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
@@ -106,7 +106,37 @@ class RecordJobNotKept extends MemoryStore {
 }
 class SettingsWithoutDefault extends MemoryStore {
   override async getSettings(projectId: string): Promise<Settings> {
-    return this.settings.get(projectId) ?? { projectId, independentApproval: false, confluenceSpaceId: null };
+    return this.settings.get(projectId) ?? { projectId, independentApproval: false, allowDemoRuns: true, confluenceSpaceId: null };
+  }
+}
+class DemoRunsOffByDefault extends MemoryStore {
+  override async getSettings(projectId: string): Promise<Settings> {
+    return this.settings.get(projectId) ?? { projectId, independentApproval: true, allowDemoRuns: false, confluenceSpaceId: null };
+  }
+}
+class SettingsRowOverwritten extends MemoryStore {
+  // the lost update of the Task 13 minor (ruling P24): a toggle writes the whole row, the other toggle back to its default
+  override async updateSettings(projectId: string, patch: SettingsPatch): Promise<void> {
+    this.settings.set(projectId, { projectId, independentApproval: true, allowDemoRuns: true, confluenceSpaceId: null, ...patch });
+  }
+}
+class HeaderOnRead extends MemoryStore {
+  // getRun hands out the header (final fix wave, I2): a large header could block a start again
+  override async getRun(id: string): Promise<Run | null> {
+    const run = this.runs.get(id);
+    return run ? (JSON.parse(JSON.stringify(run)) as Run) : null;
+  }
+}
+class ObjectsTotalLost extends MemoryStore {
+  // finishRun forgets the engine's object count (final fix wave, M16)
+  override async finishRun(id: string, patch: FinishPatch): Promise<boolean> {
+    return super.finishRun(id, { ...patch, objectsTotal: null });
+  }
+}
+class SelfApprovalLost extends MemoryStore {
+  // the history drops a decision's self-approval flag (final fix wave, M3)
+  override async objectHistory(objType: ObjType, objName: string, excludeRunId: string, limit: number): Promise<HistoryEntry[]> {
+    return (await super.objectHistory(objType, objName, excludeRunId, limit)).map((e) => ({ ...e, selfApproval: false }));
   }
 }
 
@@ -123,7 +153,12 @@ const MUTANTS: [defect: string, make: () => MemoryStore, failing: string][] = [
   ["the latest run by insertion", () => new LatestByInsertion(), "latest run is the one started last"],
   ["decisions overwritten by id", () => new OverwrittenDecisions(), "decisions are append-only and ordered"],
   ["decisions in insertion order", () => new DecisionsByInsertion(), "decisions are append-only and ordered"],
-  ["independent approval off by default", () => new SettingsWithoutDefault(), "settings default to independent approval on"],
+  ["independent approval off by default", () => new SettingsWithoutDefault(), "settings default to independent approval and demo runs on"],
+  ["demo runs off by default", () => new DemoRunsOffByDefault(), "settings default to independent approval and demo runs on"],
+  ["a settings write that overwrites the other toggle", () => new SettingsRowOverwritten(), "settings round-trip, each toggle on its own (ruling P24)"],
+  ["a run read with its header", () => new HeaderOnRead(), "getRun and latestRunForIssue never carry the header; getRunHeader reads it"],
+  ["a finish that loses the object count", () => new ObjectsTotalLost(), "getRun and latestRunForIssue never carry the header; getRunHeader reads it"],
+  ["a history without the self-approval flag", () => new SelfApprovalLost(), "history lists done runs of other runs, any issue, newest first, with the latest decision"],
   ["a record job claim that forgets the job id", () => new RecordJobNotKept(), "a record job is claimed once per job id (ruling F23)"],
   ["a record job claim that forgets the job id, through the record job", () => new RecordJobNotKept(), "a redelivered record job attaches once (ruling F23)"],
 ];
@@ -152,9 +187,9 @@ class KeyWatch extends MemoryStore {
     this.names.push(d.objName);
     return super.appendDecision(d);
   }
-  override async saveSettings(s: Settings): Promise<void> {
-    this.keys.push(s.projectId);
-    return super.saveSettings(s);
+  override async updateSettings(projectId: string, patch: SettingsPatch): Promise<void> {
+    this.keys.push(projectId);
+    return super.updateSettings(projectId, patch);
   }
   override async claimRecordJob(id: string, jobId: string): Promise<boolean> {
     this.keys.push(id, jobId);
@@ -205,8 +240,8 @@ describe("fakes", () => {
     await deps.queue.enqueueRecord("r1", "de", "job-1");
     expect(deps.queue.runs).toEqual(["r1"]);
     expect(deps.queue.records).toEqual([{ runId: "r1", lang: "de", jobId: "job-1" }]);
-    await deps.jira.mirrorGate("10001", gate);
-    expect(deps.jira.mirrored).toEqual([{ issueId: "10001", gate }]);
+    await deps.jira.mirrorGate("10001", gate, { isDemo: true, identicalInputs: false });
+    expect(deps.jira.mirrored).toEqual([{ issueId: "10001", gate, marks: { isDemo: true, identicalInputs: false } }]);
   });
 
   test("makeDeps takes any part from the caller", () => {

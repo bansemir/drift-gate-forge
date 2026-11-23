@@ -8,7 +8,7 @@
 // bundle holds none of the engine's code or catalogs. The few numbers the panel needs from the
 // domain are repeated here, and the test asserts that they equal the domain's.
 import type { DecideRefusal } from "../../app/domain/decisions";
-import type { MayStartRefusal, StartRefusal } from "../../app/domain/inputs";
+import type { DemoStartRefusal, StartRefusal } from "../../app/domain/inputs";
 import type { RunErrorCode } from "../../app/domain/messages";
 import type { AttachmentInfo, DecisionKind, GateReason, GateState, GateStatus, RunStatus } from "../../app/domain/types";
 import type { DocLink, ObjectDetail } from "../../app/usecases/objectDetail";
@@ -22,14 +22,15 @@ export const WAVE_NAME_MAX = 120;
 export const COMMENT_MAX = 2000;
 /** How often the panel reads the state again while a run is queued or running. */
 export const POLL_MS = 2000;
-/** The most polls of one run: a run older than 15 minutes shows as failed (domain STALE_RUN_MS), so 16 minutes cover it. */
-export const MAX_POLLS = 480;
+/** The most polls of one run: a run older than 17 minutes shows as failed (domain STALE_RUN_MS, final fix wave M10), so 18 minutes cover it. */
+export const MAX_POLLS = 540;
 
 // ---- Every code the backend can send, by the union that defines it (a Record, so the compiler reports a missing one) ----
 
 /** Every gate reason; the text is `gate.<reason>`. */
 export const GATE_REASONS: Readonly<Record<GateReason, true>> = {
-  no_run: true, run_in_progress: true, run_failed: true, nothing_audited: true, fail_objects: true, review_rejected: true, reviews_open: true, cleared: true,
+  no_run: true, run_in_progress: true, run_failed: true, run_inconsistent: true, demo_disabled: true, nothing_audited: true, fail_objects: true,
+  review_rejected: true, reviews_open: true, cleared: true,
 };
 /** Every gate status; the lozenge's word is `gate.status.<status>`. */
 export const GATE_STATUSES: Readonly<Record<GateStatus, "neutral" | "danger" | "success">> = { none: "neutral", blocked: "danger", cleared: "success" };
@@ -37,13 +38,13 @@ export const GATE_STATUSES: Readonly<Record<GateStatus, "neutral" | "danger" | "
 export const NOTICES: Readonly<Record<Notice, true>> = {
   demo_data: true, identical_inputs: true, setting_up: true, nothing_audited: true, serializer_warnings: true, attachments_unavailable: true,
 };
-/** What a resolver can refuse with: the start rules, the decide rules, the decide use case's own two, and the payload check. */
-export type Refusal = StartRefusal | MayStartRefusal | DecideRefusal | "unknown_run" | "unknown_object" | "invalid_input";
+/** What a resolver can refuse with: the start rules (the demo's own since the final fix wave), the decide rules, the decide use case's own three, and the payload check. */
+export type Refusal = StartRefusal | DemoStartRefusal | DecideRefusal | "unknown_run" | "unknown_object" | "too_many_decisions" | "invalid_input";
 /** Every refusal; the text is `refuse.<reason>`. An unknown reason shows `refuse.other`. */
 export const REFUSALS: Readonly<Record<Refusal, true>> = {
-  not_permitted: true, run_in_progress: true, attachment_not_on_issue: true, not_a_zip: true, too_large: true,
+  not_permitted: true, run_in_progress: true, attachment_not_on_issue: true, not_a_zip: true, too_large: true, demo_disabled: true,
   run_superseded: true, run_not_done: true, not_a_review_object: true, independent_approval_required: true,
-  unknown_run: true, unknown_object: true, invalid_input: true,
+  unknown_run: true, unknown_object: true, too_many_decisions: true, invalid_input: true,
 };
 /** Every code a failed run can carry; the title is `error.<code>`, an unknown code shows `error.unknown`. */
 export const RUN_ERRORS: Readonly<Record<RunErrorCode, true>> = {
@@ -126,11 +127,13 @@ export function runErrorText(run: Pick<PanelRun, "errorEn" | "errorDe">, lang: L
 }
 
 /**
- * The demo actions on offer (ruling F4a): step 1 always; step 2 once the current run is a finished
- * demo run, i.e. step 1 is done (or step 2 itself, which can be run again). The panel knows only the
- * current run, so after a run on attachments step 2 is offered again only after step 1.
+ * The demo actions on offer (ruling F4a): none while the project does not allow demo runs (final fix
+ * wave, I1); else step 1 always, and step 2 once the current run is a finished demo run, i.e. step 1
+ * is done (or step 2 itself, which can be run again). The panel knows only the current run, so after
+ * a run on attachments step 2 is offered again only after step 1.
  */
-export function demoSteps(state: Pick<PanelState, "run">): (1 | 2)[] {
+export function demoSteps(state: Pick<PanelState, "run" | "demoRunsAllowed">): (1 | 2)[] {
+  if (state.demoRunsAllowed !== true) return [];
   const run = state.run;
   return run && run.isDemo && run.status === "done" && (run.demoStep === 1 || run.demoStep === 2) ? [1, 2] : [1];
 }

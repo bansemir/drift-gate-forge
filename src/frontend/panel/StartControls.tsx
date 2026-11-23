@@ -14,7 +14,7 @@ type Option = { label: string; value: string };
 
 interface Props {
   state: Pick<PanelState, "attachments" | "can" | "notices">;
-  /** The demo steps on offer (view.ts demoSteps). */
+  /** The demo steps on offer (view.ts demoSteps); none while the project does not allow demo runs. */
   demo: (1 | 2)[];
   /** Whether the attachment form is shown; a done demo run shows only the demo actions here when false. */
   showForm: boolean;
@@ -86,20 +86,24 @@ export function StartControls({ state, demo, showForm, t, locale, busy, onStart,
           </Inline>
         </Stack>
       )}
-      <Stack space="space.100">
-        {showForm && <Heading size="xsmall">{t("start.demo_heading")}</Heading>}
-        <Text size="small" color="color.text.subtle">{t(demo.includes(2) ? "start.demo_step2_hint" : "start.demo_hint")}</Text>
-        <Inline space="space.100" shouldWrap>
-          {demo.includes(2) && (
-            <LoadingButton appearance="primary" isLoading={busy === "demo2"} isDisabled={disabled} onClick={() => onDemo(2)}>
-              {t("action.demo_step2")}
+      {demo.length === 0 ? (
+        showForm && <Text size="small" color="color.text.subtle">{t("start.demo_disabled")}</Text>
+      ) : (
+        <Stack space="space.100">
+          {showForm && <Heading size="xsmall">{t("start.demo_heading")}</Heading>}
+          <Text size="small" color="color.text.subtle">{t(demo.includes(2) ? "start.demo_step2_hint" : "start.demo_hint")}</Text>
+          <Inline space="space.100" shouldWrap>
+            {demo.includes(2) && (
+              <LoadingButton appearance="primary" isLoading={busy === "demo2"} isDisabled={disabled} onClick={() => onDemo(2)}>
+                {t("action.demo_step2")}
+              </LoadingButton>
+            )}
+            <LoadingButton isLoading={busy === "demo1"} isDisabled={disabled} onClick={() => onDemo(1)}>
+              {t("action.demo")}
             </LoadingButton>
-          )}
-          <LoadingButton isLoading={busy === "demo1"} isDisabled={disabled} onClick={() => onDemo(1)}>
-            {t("action.demo")}
-          </LoadingButton>
-        </Inline>
-      </Stack>
+          </Inline>
+        </Stack>
+      )}
     </Stack>
   );
 }

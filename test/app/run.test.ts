@@ -1,15 +1,19 @@
 import { describe, expect, test } from "vitest";
 import { DEMO_FIXED, DEMO_NEW, DEMO_OLD } from "../../src/app/demo/demoWave";
-import { fitsObjName, MAX_OBJ_NAME } from "../../src/app/domain/inputs";
+import { fitsObjName, MAX_OBJ_NAME, STALE_RUN_MS } from "../../src/app/domain/inputs";
 import { RUN_ERROR_ACTIONS } from "../../src/app/domain/messages";
 import {
-  EXCERPT_KEEP, fitForStorage, fitHeaderForStorage, jsonBytes, MAX_OBJECT_BYTES, OMITTED_EXCERPT, requestBytes, TRUNCATION_SUFFIX,
+  EXCERPT_KEEP, fitForStorage, fitHeaderForStorage, jsonBytes, MAX_OBJECT_BYTES, MAX_STORED_BYTES, OMITTED_EXCERPT, READ_BUDGET_BYTES, READ_ESCAPE_FACTOR,
+  requestBytes, TRUNCATION_SUFFIX,
 } from "../../src/app/domain/storageFit";
 import type { AuditHeader, ObjectResult } from "../../src/app/domain/types";
 import { fakeJira, fakeQueue, makeDeps } from "../../src/app/testing/fakes";
 import type { TestDeps } from "../../src/app/testing/fakes";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
-import { gateForIssue } from "../../src/app/usecases/common";
+import { gateForIssue, readCurrentRun } from "../../src/app/usecases/common";
+import { decide } from "../../src/app/usecases/decide";
+import { getPanelState } from "../../src/app/usecases/panel";
+import { transitionCheck } from "../../src/app/usecases/transition";
 import { executeRun } from "../../src/app/usecases/executeRun";
 import { startDemoRun, startRun } from "../../src/app/usecases/startRun";
 import {
@@ -37,7 +41,7 @@ const atts = [{ id: "1", filename: "old.zip", size: OLD.length, created: "T" }, 
 const input = (config: WaveConfig = defaultWaveConfig()) => ({ oldAttachmentId: "1", newAttachmentId: "2", config });
 const utf8Bytes = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).length;
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
-const FRESH_LIMIT_PASSED = 16 * 60 * 1000;
+const FRESH_LIMIT_PASSED = STALE_RUN_MS + 60_000;
 
 /** Records every download of the deps' Jira. */
 function countDownloads(deps: TestDeps): string[] {
@@ -108,7 +112,7 @@ describe("start", () => {
       id: r.runId, issueId: "10001", issueKey: "SAP-1", projectId: "10000", status: "queued", isDemo: false, demoStep: null,
       startedBy: "alice", startedAt: "2026-12-01T10:00:00.000Z", claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
       oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip", sha256Old: "", sha256New: "", identicalInputs: false,
-      catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null,
+      catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null, objectsTotal: null,
       errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
     });
   });
@@ -116,7 +120,10 @@ describe("start", () => {
     const deps = makeDeps({ jira: fakeJira(atts, { "1": OLD, "2": NEW }) });
     const r = (await startRun(deps, alice, issue, input())) as { runId: string };
     expect(deps.jira.mirrored).toEqual([
-      { issueId: "10001", gate: { status: "blocked", reason: "run_in_progress", runId: r.runId, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 } },
+      {
+        issueId: "10001", gate: { status: "blocked", reason: "run_in_progress", runId: r.runId, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 },
+        marks: { isDemo: false, identicalInputs: false },
+      },
     ]);
   });
   test("a user who may view but not edit is refused by the backend; nothing is stored, enqueued or mirrored", async () => {
@@ -160,7 +167,7 @@ describe("start", () => {
   test("a start over a stale queued run fails that run as not started, then creates the new one (ledger P12)", async () => {
     const deps = makeDeps({ jira: fakeJira(atts, { "1": OLD, "2": NEW }) });
     const first = (await startRun(deps, alice, issue, input())) as { runId: string };
-    deps.clock.advance(15 * 60 * 1000);
+    deps.clock.advance(STALE_RUN_MS);
     expect(await startRun(deps, alice, issue, input())).toEqual({ ok: false, reason: "run_in_progress" });
     expect((await deps.store.getRun(first.runId))!.status).toBe("queued");
     deps.clock.advance(1);
@@ -259,7 +266,7 @@ describe("execute", () => {
     const downloads = countDownloads(deps);
     await deps.store.claimRun(runId, deps.clock.now());
     expect(await executeRun(deps, runId)).toBe("skipped");
-    deps.clock.advance(16 * 60 * 1000);
+    deps.clock.advance(FRESH_LIMIT_PASSED);
     expect(await executeRun(deps, runId)).toBe("failed");
     expect(await deps.store.getRun(runId)).toMatchObject({
       status: "failed", finishedAt: deps.clock.now(), waveVerdict: null, errorCode: "run_interrupted",
@@ -353,8 +360,11 @@ describe("execute", () => {
     const run = (await deps.store.getRun(runId))!;
     const want = runAudit(OLD, NEW, defaultWaveConfig());
     expect(run).toMatchObject({ claimedAt: "2026-12-01T10:00:05.000Z", finishedAt: "2026-12-01T10:00:05.000Z", sha256New: want.footer.input_sha256_new });
-    expect(run.auditHeader).toEqual({ ...headerOf(want), footer: { ...want.footer, timestamp_utc: "2026-12-01T10:00:05.000Z" } });
-    expect(run.auditHeader).not.toHaveProperty("objects");
+    const header = await deps.store.getRunHeader(runId);
+    expect(header).toEqual({ ...headerOf(want), footer: { ...want.footer, timestamp_utc: "2026-12-01T10:00:05.000Z" } });
+    expect(header).not.toHaveProperty("objects");
+    // the engine's object count in its own column (final fix wave, M16), and getRun never carries the header (I2)
+    expect(run).toMatchObject({ objectsTotal: want.stats.objects_total, auditHeader: null });
   });
   test("an archive with a DOCTYPE fails the run with xml_doctype and a text that says what to do (ruling F6)", async () => {
     const files = progFiles("ZDEMO", "REPORT zdemo.\nWRITE 'x'.\n");
@@ -445,7 +455,7 @@ describe("execute", () => {
     const { deps, runId } = await started({ "1": pair.old, "2": pair.new });
     expect(await executeRun(deps, runId)).toBe("failed");
     expect(await deps.store.getRun(runId)).toMatchObject({
-      status: "failed", waveVerdict: null, auditHeader: null, errorCode: "result_too_large",
+      status: "failed", waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: "result_too_large",
       errorEn: `${RUN_ERROR_ACTIONS.result_too_large.en} Object: PROG ZBIG.`, errorDe: `${RUN_ERROR_ACTIONS.result_too_large.de} Objekt: PROG ZBIG.`,
     });
     expect(await deps.store.listObjectRows(runId)).toEqual([]);
@@ -464,7 +474,7 @@ describe("execute", () => {
     expect(await executeRun(deps, runId)).toBe("failed");
     const text = RUN_ERROR_ACTIONS.object_name_too_long;
     expect(await deps.store.getRun(runId)).toMatchObject({
-      status: "failed", waveVerdict: null, auditHeader: null, errorCode: "object_name_too_long",
+      status: "failed", waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: "object_name_too_long",
       errorEn: `${text.en} Object: UNKNOWN src/${"a".repeat(76)}\u2026 (1025 characters, at most 1024).`,
       errorDe: `${text.de} Objekt: UNKNOWN src/${"a".repeat(76)}\u2026 (1025 Zeichen, h\u00f6chstens 1024).`,
     });
@@ -496,7 +506,7 @@ describe("execute", () => {
     const { deps, runId } = await started({ "1": OLD, "2": NEW }, { store: new FailedMeanwhile() });
     expect(await executeRun(deps, runId)).toBe("failed");
     expect(await deps.store.getRun(runId)).toMatchObject({
-      status: "failed", finishedAt: "2026-12-01T10:20:00.000Z", errorCode: "run_interrupted", errorEn: "interrupted", waveVerdict: null, auditHeader: null,
+      status: "failed", finishedAt: "2026-12-01T10:20:00.000Z", errorCode: "run_interrupted", errorEn: "interrupted", waveVerdict: null, auditHeader: null, objectsTotal: null,
     });
     expect(deps.log.entries.map((e) => [e.event, e.fields.runId])).toEqual([["run_ended_meanwhile", runId]]);
     expect(deps.jira.mirrored.at(-1)!.gate).toMatchObject({ reason: "run_failed" });
@@ -538,24 +548,24 @@ describe("execute", () => {
 describe("the gate of a work item as the store has it (usecases/common.ts, Task 7's gateForIssue)", () => {
   test("no run, a run in progress, a stale run that the store still holds as running, a done run", async () => {
     const deps = makeDeps({ jira: fakeJira(atts, { "1": OLD, "2": NEW }) });
-    expect(await gateForIssue(deps, "10001")).toMatchObject({ status: "none", reason: "no_run" });
+    expect(await gateForIssue(deps, { id: "10001" })).toMatchObject({ status: "none", reason: "no_run" });
     const r = (await startRun(deps, alice, issue, input())) as { runId: string };
-    expect(await gateForIssue(deps, "10001")).toMatchObject({ status: "blocked", reason: "run_in_progress", runId: r.runId });
+    expect(await gateForIssue(deps, { id: "10001" })).toMatchObject({ status: "blocked", reason: "run_in_progress", runId: r.runId });
     await deps.store.claimRun(r.runId, deps.clock.now());
     deps.clock.advance(FRESH_LIMIT_PASSED);
     expect((await deps.store.getRun(r.runId))!.status).toBe("running");
-    expect(await gateForIssue(deps, "10001")).toMatchObject({ status: "blocked", reason: "run_failed", runId: r.runId });
+    expect(await gateForIssue(deps, { id: "10001" })).toMatchObject({ status: "blocked", reason: "run_failed", runId: r.runId });
     const again = (await startRun(deps, alice, issue, input())) as { runId: string };
     await executeRun(deps, again.runId);
-    expect(await gateForIssue(deps, "10001")).toMatchObject({ status: "blocked", reason: "fail_objects", runId: again.runId, fails: 1 });
-    expect(await gateForIssue(deps, "10002")).toMatchObject({ status: "none" });
+    expect(await gateForIssue(deps, { id: "10001" })).toMatchObject({ status: "blocked", reason: "fail_objects", runId: again.runId, fails: 1 });
+    expect(await gateForIssue(deps, { id: "10002" })).toMatchObject({ status: "none" });
   });
 });
 
 test("oversized audits are shortened without touching verdict or locations", () => {
   const audit = runAudit(OLD, NEW, defaultWaveConfig()).objects.find((o) => o.obj_name === "ZDEMO")!;
   audit.findings[0]!.evidence.old_excerpt = "x".repeat(MAX_OBJECT_BYTES + 10);
-  const fitted = fitForStorage(audit);
+  const fitted = fitForStorage(audit, MAX_OBJECT_BYTES);
   expect(fitted.truncated).toBe(true);
   expect(new TextEncoder().encode(JSON.stringify(fitted.audit)).length).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
   expect(fitted.audit.verdict).toBe(audit.verdict);
@@ -566,22 +576,24 @@ test("oversized audits are shortened without touching verdict or locations", () 
 describe("storage fit (ruling F8)", () => {
   test("an audit within the limit comes back as it is", () => {
     const audit = zdemoAudit();
-    expect(fitForStorage(audit)).toEqual({ audit, truncated: false, fits: true });
+    expect(fitForStorage(audit, MAX_OBJECT_BYTES)).toEqual({ audit, truncated: false, fits: true });
     expect(MAX_OBJECT_BYTES).toBe(900_000);
+    // the limit a stored value is fitted to: the request's, or less where its read-back would not fit (final fix wave, I2)
+    expect(MAX_STORED_BYTES).toBe(Math.min(MAX_OBJECT_BYTES, Math.floor(READ_BUDGET_BYTES / READ_ESCAPE_FACTOR)));
   });
   test("the limit counts UTF-8 bytes, a cut never splits a character, and an excerpt of the kept length stays whole", () => {
     const audit = zdemoAudit();
     const ae = String.fromCharCode(0xe4);
     audit.findings[0]!.evidence.old_excerpt = ae.repeat(500_000);
     expect(JSON.stringify(audit).length).toBeLessThan(MAX_OBJECT_BYTES);
-    const fitted = fitForStorage(audit);
+    const fitted = fitForStorage(audit, MAX_OBJECT_BYTES);
     expect(fitted).toMatchObject({ truncated: true, fits: true });
     expect(fitted.audit.findings[0]!.evidence.old_excerpt).toBe(ae.repeat(EXCERPT_KEEP) + TRUNCATION_SUFFIX);
 
     const emoji = String.fromCodePoint(0x1f600);
     audit.findings[0]!.evidence.old_excerpt = "a" + emoji.repeat(300_000);
     audit.findings[0]!.evidence.new_excerpt = emoji.repeat(EXCERPT_KEEP);
-    const evidence = fitForStorage(audit).audit.findings[0]!.evidence;
+    const evidence = fitForStorage(audit, MAX_OBJECT_BYTES).audit.findings[0]!.evidence;
     expect(evidence.old_excerpt).toBe("a" + emoji.repeat(EXCERPT_KEEP - 1) + TRUNCATION_SUFFIX);
     expect(Buffer.from(evidence.old_excerpt, "utf8").toString("utf8")).toBe(evidence.old_excerpt);
     expect(evidence.new_excerpt).toBe(emoji.repeat(EXCERPT_KEEP));
@@ -591,7 +603,7 @@ describe("storage fit (ruling F8)", () => {
     const f = audit.findings[0]!;
     audit.findings = Array.from({ length: 600 }, (_, i) => ({ ...f, evidence: { ...f.evidence, old_excerpt: "y".repeat(1_900), new_excerpt: i === 0 ? "" : "z", line_start: i + 1 } }));
     expect(utf8Bytes(audit)).toBeGreaterThan(MAX_OBJECT_BYTES);
-    const fitted = fitForStorage(audit);
+    const fitted = fitForStorage(audit, MAX_OBJECT_BYTES);
     expect(fitted).toMatchObject({ truncated: true, fits: true });
     expect(utf8Bytes(fitted.audit)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
     expect(fitted.audit.findings.every((x) => x.evidence.old_excerpt === OMITTED_EXCERPT)).toBe(true);
@@ -602,7 +614,7 @@ describe("storage fit (ruling F8)", () => {
     const audit = zdemoAudit();
     const f = audit.findings[0]!;
     audit.findings = Array.from({ length: 2_000 }, (_, i) => ({ ...f, evidence: { ...f.evidence, old_excerpt: "x".repeat(100), line_start: i + 1 } }));
-    const fitted = fitForStorage(audit);
+    const fitted = fitForStorage(audit, MAX_OBJECT_BYTES);
     expect(fitted).toMatchObject({ truncated: true, fits: false });
     expect(fitted.audit.verdict).toBe(audit.verdict);
     expect(fitted.audit.findings).toHaveLength(2_000);
@@ -612,12 +624,12 @@ describe("storage fit (ruling F8)", () => {
     const audit = zdemoAudit();
     audit.findings[0]!.evidence.old_excerpt = "y".repeat(MAX_OBJECT_BYTES);
     const before = JSON.stringify(audit);
-    fitForStorage(audit);
+    fitForStorage(audit, MAX_OBJECT_BYTES);
     expect(JSON.stringify(audit)).toBe(before);
   });
   test("a header with many warnings and dropped findings keeps the first entries and a count line in each list", () => {
     const header = headerOf(runAudit(OLD, NEW, defaultWaveConfig()));
-    expect(fitHeaderForStorage(header)).toEqual({ header, truncated: false, fits: true });
+    expect(fitHeaderForStorage(header, MAX_OBJECT_BYTES)).toEqual({ header, truncated: false, fits: true });
     const many = structuredClone(header);
     const n = 20_000;
     many.footer.serializer_warnings_en = Array.from({ length: n }, (_, i) => `File src/zprog_${i}.prog.xml: unexpected serializer version.`);
@@ -625,7 +637,7 @@ describe("storage fit (ruling F8)", () => {
     many.policy_result.dropped = Array.from({ length: n }, (_, i) => ({ rule_id: "DR-SUP-001", tag: "sup:CI_NOORDER", obj_name: `ZCL_OBJECT_${i}` }));
     expect(utf8Bytes(many)).toBeGreaterThan(MAX_OBJECT_BYTES);
     const before = JSON.stringify(many);
-    const fitted = fitHeaderForStorage(many);
+    const fitted = fitHeaderForStorage(many, MAX_OBJECT_BYTES);
     expect(JSON.stringify(many)).toBe(before);
     expect(fitted).toMatchObject({ truncated: true, fits: true });
     expect(utf8Bytes(fitted.header)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
@@ -661,7 +673,7 @@ describe("storage fit (ruling F8)", () => {
       audit.findings[0]!.evidence.old_excerpt = ch.repeat(300_000);
       expect(jsonBytes(audit)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
       expect(requestBytes(audit)).toBeGreaterThan(MAX_OBJECT_BYTES);
-      const fitted = fitForStorage(audit);
+      const fitted = fitForStorage(audit, MAX_OBJECT_BYTES);
       expect(fitted).toMatchObject({ truncated: true, fits: true });
       expect(requestBytes(fitted.audit)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
       expect(fitted.audit.findings[0]!.evidence.old_excerpt).toBe(ch.repeat(EXCERPT_KEEP) + TRUNCATION_SUFFIX);
@@ -680,12 +692,12 @@ describe("storage fit (ruling F8)", () => {
     expect(jsonBytes(audit)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
     expect(requestBytes(audit)).toBeGreaterThan(MAX_OBJECT_BYTES);
     expect(requestBytes(audit) - jsonBytes(audit)).toBe(requestBytes(withExcerpt(0)) - jsonBytes(withExcerpt(0)));
-    const fitted = fitForStorage(audit);
+    const fitted = fitForStorage(audit, MAX_OBJECT_BYTES);
     expect(fitted).toMatchObject({ truncated: true, fits: true });
     expect(requestBytes(fitted.audit)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
     // one character fewer than the request allows is kept whole
     const kept = withExcerpt(Math.floor((MAX_OBJECT_BYTES - requestBytes(withExcerpt(0))) / 2));
-    expect(fitForStorage(kept)).toEqual({ audit: kept, truncated: false, fits: true });
+    expect(fitForStorage(kept, MAX_OBJECT_BYTES)).toEqual({ audit: kept, truncated: false, fits: true });
   });
   test("a header heavy in quotes that fits the old measure is cut by the request measure (ruling P15)", () => {
     const header = headerOf(runAudit(OLD, NEW, defaultWaveConfig()));
@@ -693,7 +705,7 @@ describe("storage fit (ruling F8)", () => {
     quoted.footer.serializer_warnings_en = Array.from({ length: 4_000 }, (_, i) => `File "src/z${i}.prog.xml": "${'"'.repeat(50)}"`);
     expect(jsonBytes(quoted)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
     expect(requestBytes(quoted)).toBeGreaterThan(MAX_OBJECT_BYTES);
-    const fitted = fitHeaderForStorage(quoted);
+    const fitted = fitHeaderForStorage(quoted, MAX_OBJECT_BYTES);
     expect(fitted).toMatchObject({ truncated: true, fits: true });
     expect(requestBytes(fitted.header)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
     expect(fitted.header.footer.serializer_warnings_en).toHaveLength(1_001);
@@ -701,5 +713,103 @@ describe("storage fit (ruling F8)", () => {
   test("a header that cannot fit is reported", () => {
     const header = headerOf(runAudit(OLD, NEW, defaultWaveConfig()));
     expect(fitHeaderForStorage({ ...header, wave_name: "w".repeat(MAX_OBJECT_BYTES) }).fits).toBe(false);
+  });
+});
+
+// ---- the final fix wave --------------------------------------------------------------------------
+
+describe("every finished run stays readable (final fix wave, I2)", () => {
+  /** Archives of one program and `n` files of an unknown type with paths of about 900 characters, the same on both sides but the program. */
+  function wide(n: number, side: "old" | "new"): Uint8Array {
+    const files: Record<string, Uint8Array> = { ...progFiles("ZWIDE", side === "old" ? "REPORT zwide.\nWRITE 'a'.\n" : "REPORT zwide.\nWRITE 'b'.\n") };
+    for (let i = 0; i < n; i += 1) files[`${"p".repeat(890)}${String(i).padStart(5, "0")}.txt`] = enc("x");
+    return buildZip(files);
+  }
+
+  test("a pair whose rows would not read back ends failed with result_too_large, and the work item can start a new run", async () => {
+    // enough unknown-type entries that the row listing exceeds the read budget at the escaping factor in force
+    const n = Math.ceil(READ_BUDGET_BYTES / READ_ESCAPE_FACTOR / 1_000) + 50;
+    const old = wide(n, "old");
+    const neu = wide(n, "new");
+    const many = [{ id: "1", filename: "old.zip", size: old.length, created: "T" }, { id: "2", filename: "new.zip", size: neu.length, created: "T" }];
+    const deps = makeDeps({ jira: fakeJira([...many, { id: "3", filename: "o.zip", size: OLD.length, created: "T" }, { id: "4", filename: "n.zip", size: NEW.length, created: "T" }], { "1": old, "2": neu, "3": OLD, "4": NEW }) });
+    expect(runAudit(old, neu, defaultWaveConfig()).objects.length).toBe(n + 1);
+    const r = (await startRun(deps, alice, issue, input())) as { ok: true; runId: string };
+    expect(await executeRun(deps, r.runId)).toBe("failed");
+    expect(await deps.store.getRun(r.runId)).toMatchObject({
+      status: "failed", errorCode: "result_too_large", errorEn: RUN_ERROR_ACTIONS.result_too_large.en, errorDe: RUN_ERROR_ACTIONS.result_too_large.de,
+      waveVerdict: null, objectsTotal: null,
+    });
+    expect(await deps.store.listObjectRows(r.runId)).toEqual([]);
+    expect(await deps.store.getRunHeader(r.runId)).toBeNull();
+    // the work item stays usable: the panel and the validator read it, and a new run starts and finishes
+    expect(await getPanelState(deps, alice, issue)).toMatchObject({ gate: { reason: "run_failed" }, can: { start: true } });
+    expect(await transitionCheck(deps, issue.id)).toMatchObject({ result: false, reason: "run_failed" });
+    const again = (await startRun(deps, alice, issue, { oldAttachmentId: "3", newAttachmentId: "4", config: defaultWaveConfig() })) as { ok: true; runId: string };
+    expect(again.ok).toBe(true);
+    expect(await executeRun(deps, again.runId)).toBe("done");
+    expect(await gateForIssue(deps, issue)).toMatchObject({ reason: "fail_objects", runId: again.runId });
+  }, 60_000);
+
+  test("a header that cannot be read blocks no start, no decision and not the validator: only the readers that show it read it", async () => {
+    class HeavyHeader extends MemoryStore {
+      headerReads = 0;
+      override async getRunHeader(): Promise<never> {
+        this.headerReads += 1;
+        throw new Error("Forge SQL: the response is larger than 4 MiB");
+      }
+    }
+    const store = new HeavyHeader();
+    const deps = makeDeps({ store, demo: { old: DEMO_OLD, new: DEMO_NEW, fixed: DEMO_FIXED } });
+    const first = (await startDemoRun(deps, alice, issue, 2)) as { runId: string };
+    expect(await executeRun(deps, first.runId)).toBe("done");
+    const bob = { accountId: "bob", canEdit: true, canTransition: true };
+    const review = (await deps.store.listObjectRows(first.runId)).find((o) => o.verdict === "review")!;
+    expect(await decide(deps, bob, issue, { runId: first.runId, objType: review.objType, objName: review.objName, decision: "approved", comment: "" })).toMatchObject({ ok: true });
+    expect(await transitionCheck(deps, issue.id)).toMatchObject({ result: false, reason: "reviews_open" });
+    expect((await readCurrentRun(deps, issue)).gate).toMatchObject({ reason: "reviews_open" });
+    expect(store.headerReads).toBe(0);
+    // the panel shows the header's statistics, so it reads it (and fails like the read)
+    await expect(getPanelState(deps, alice, issue)).rejects.toThrow(/larger than 4 MiB/);
+    expect(store.headerReads).toBe(1);
+    // a new start does not read it either
+    expect(await startDemoRun(deps, alice, issue, 1)).toMatchObject({ ok: true });
+    expect(store.headerReads).toBe(1);
+  });
+
+  test("a finished run stores the engine's object count, which the gate checks its rows against (M16)", async () => {
+    const { deps, runId } = await (async () => {
+      const d = makeDeps({ jira: fakeJira(atts, { "1": OLD, "2": NEW }) });
+      const r = (await startRun(d, alice, issue, input())) as { runId: string };
+      return { deps: d, runId: r.runId };
+    })();
+    await executeRun(deps, runId);
+    expect((await deps.store.getRun(runId))!.objectsTotal).toBe(runAudit(OLD, NEW, defaultWaveConfig()).stats.objects_total);
+  });
+});
+
+describe("demo runs and the project's setting (final fix wave, I1)", () => {
+  test("while demo runs are off, a demo start is refused and nothing is stored, queued or mirrored", async () => {
+    const deps = makeDeps();
+    await deps.store.updateSettings(issue.projectId, { allowDemoRuns: false });
+    for (const step of [1, 2] as const) expect(await startDemoRun(deps, alice, issue, step)).toEqual({ ok: false, reason: "demo_disabled" });
+    // the permission still comes first
+    expect(await startDemoRun(deps, { ...alice, canEdit: false }, issue)).toEqual({ ok: false, reason: "not_permitted" });
+    expect(await deps.store.latestRunForIssue(issue.id)).toBeNull();
+    expect(deps.queue.runs).toEqual([]);
+    expect(deps.jira.mirrored).toEqual([]);
+    // another project is not affected
+    expect(await startDemoRun(deps, alice, { ...issue, id: "10002", projectId: "20000" })).toMatchObject({ ok: true });
+  });
+
+  test("the mirror carries the run's marks: demo data, and identical archives (I1 (b))", async () => {
+    const deps = makeDeps({ jira: fakeJira(atts, { "1": OLD, "2": NEW }) });
+    const demo = (await startDemoRun(deps, alice, issue)) as { runId: string };
+    await executeRun(deps, demo.runId);
+    expect(deps.jira.mirrored.at(-1)).toMatchObject({ marks: { isDemo: true, identicalInputs: false }, gate: { reason: "fail_objects" } });
+    const same = (await startRun(deps, alice, issue, { oldAttachmentId: "1", newAttachmentId: "1", config: defaultWaveConfig() })) as { runId: string };
+    expect(deps.jira.mirrored.at(-1)).toMatchObject({ marks: { isDemo: false, identicalInputs: false }, gate: { reason: "run_in_progress" } });
+    await executeRun(deps, same.runId);
+    expect(deps.jira.mirrored.at(-1)).toMatchObject({ marks: { isDemo: false, identicalInputs: true } });
   });
 });

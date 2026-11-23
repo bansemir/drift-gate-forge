@@ -2,14 +2,14 @@ import { describe, expect, test } from "vitest";
 import { DEMO_FIXED, DEMO_NEW, DEMO_OLD } from "../../src/app/demo/demoWave";
 import { checkRecord, escapeRecordText, RECORD_ENGINE_LINE, recordFilename } from "../../src/app/domain/record";
 import { fitHeaderForStorage } from "../../src/app/domain/storageFit";
-import type { Decision, ObjectResult, Run } from "../../src/app/domain/types";
+import type { Decision, ObjectResult, Run, Settings } from "../../src/app/domain/types";
 import { fakeJira, makeDeps, type TestDeps } from "../../src/app/testing/fakes";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
 import { decide } from "../../src/app/usecases/decide";
 import { executeRun } from "../../src/app/usecases/executeRun";
 import { getPanelState } from "../../src/app/usecases/panel";
 import { buildRecordMarkdown, exportRecord, requestRecord } from "../../src/app/usecases/record";
-import { getSettingsPage, saveSettings, setIndependentApproval } from "../../src/app/usecases/settings";
+import { getSettingsPage, setAllowDemoRuns, setIndependentApproval } from "../../src/app/usecases/settings";
 import { startDemoRun, startRun } from "../../src/app/usecases/startRun";
 import { defaultWaveConfig, renderMarkdown } from "../../src/engine";
 import { recordFileName } from "../../src/frontend/panel/view";
@@ -20,6 +20,8 @@ import { recordFileName } from "../../src/frontend/panel/view";
 // entry renders and is never a rule), the wording rules of handoff section 7, and the settings.
 
 const issue = { id: "10001", key: "SAP-1", projectId: "10000" };
+/** The gate rules of a project that allows demo runs (the default). */
+const ALLOWED = { demoRunsAllowed: true } as const;
 const alice = { accountId: "alice", canEdit: true, canTransition: true };
 
 test("the record contains the engine report, the decisions and the demo marker, in both languages", async () => {
@@ -41,11 +43,12 @@ test("the record contains the engine report, the decisions and the demo marker, 
   expect(deps.jira.attached.at(-1)!.text).toContain("## Entscheidungen");
 });
 
+// The brief's second test, on the setters of the final fix wave (ruling P24: each writes only its own setting; the use case saveSettings is gone).
 test("only a project admin may change settings", async () => {
   const deps = makeDeps();
-  expect(await saveSettings(deps, false, { projectId: "10000", independentApproval: false, confluenceSpaceId: null })).toEqual({ ok: false, reason: "not_permitted" });
+  expect(await setIndependentApproval(deps, false, "10000", false)).toEqual({ ok: false, reason: "not_permitted" });
   expect((await deps.store.getSettings("10000")).independentApproval).toBe(true);
-  expect(await saveSettings(deps, true, { projectId: "10000", independentApproval: false, confluenceSpaceId: null })).toEqual({ ok: true });
+  expect(await setIndependentApproval(deps, true, "10000", false)).toEqual({ ok: true, setting: "independentApproval", on: false });
   expect((await deps.store.getSettings("10000")).independentApproval).toBe(false);
 });
 
@@ -62,7 +65,7 @@ async function demoDone(step: 1 | 2 = 1, deps: TestDeps = makeDeps()): Promise<{
 
 /** The stored run, its object results in seq order and its decisions, as exportRecord reads them. */
 async function stored(deps: TestDeps, runId: string): Promise<{ run: Run; objects: ObjectResult[]; decisions: Decision[] }> {
-  const run = (await deps.store.getRun(runId))!;
+  const run = { ...(await deps.store.getRun(runId))!, auditHeader: await deps.store.getRunHeader(runId) };
   const objects: ObjectResult[] = [];
   for (const r of await deps.store.listObjectRows(runId)) objects.push((await deps.store.getObjectResult(runId, r.objType, r.objName))!);
   return { run, objects, decisions: await deps.store.listDecisions(runId) };
@@ -115,7 +118,7 @@ describe("the record's order and escaping (ruling F9)", () => {
       { id: "d1", runId, objType: target.objType, objName: evil, decision: "approved", accountId: "bob|`x`", decidedAt: "2026-12-01T10:05:00.000Z",
         comment: "```\nfence | pipe\r\n<i>it</i> `tick` \\ end", selfApproval: false },
     ];
-    const record = buildRecordMarkdown(s.run, objects, decisions, "en", "2026-12-01T10:06:00.000Z");
+    const record = buildRecordMarkdown(s.run, objects, decisions, "en", { rules: ALLOWED, writtenAt: "2026-12-01T10:06:00.000Z" });
     const app = appPart(record);
     // the order: the app's Decisions heading, then the line, then the engine report, which ends the record
     const engine = renderMarkdown({ ...s.run.auditHeader!, objects: objects.map((o) => o.audit) }, "en");
@@ -141,7 +144,7 @@ describe("the record's order and escaping (ruling F9)", () => {
     const run = baseRun({ identicalInputs: true, sha256Old: "a".repeat(64), sha256New: "a".repeat(64) });
     const unknown = objectResult(run.id, 0, "UNKNOWN", "src/readme|`x`.txt", { truncated: true });
     const ack: Decision = { id: "d1", runId: run.id, objType: "UNKNOWN", objName: "", decision: "approved", accountId: "bob", decidedAt: "t", comment: "", selfApproval: false };
-    const record = buildRecordMarkdown(run, [unknown], [ack], "en");
+    const record = buildRecordMarkdown(run, [unknown], [ack], "en", { rules: ALLOWED });
     const app = appPart(record);
     expect(app).toContain("**Before and after are identical.**");
     expect(app).toContain("**Nothing was audited.**");
@@ -150,12 +153,12 @@ describe("the record's order and escaping (ruling F9)", () => {
     expect(app).toContain("**CLEARED.**");
 
     const failed = baseRun({ status: "failed", auditHeader: null, errorCode: "result_too_large", errorEn: "Too large. Object: CLAS <Z|X>\nnext", errorDe: "Zu gro\u00df. Objekt: CLAS <Z|X>" });
-    const en = buildRecordMarkdown(failed, [], [], "en");
+    const en = buildRecordMarkdown(failed, [], [], "en", { rules: ALLOWED });
     expect(en).toContain("**The run did not finish (status failed).** It is not accepted. Too large. Object: CLAS &lt;Z\\|X> next");
     expect(en).toContain("No engine report is stored for this run.");
     expect(en).not.toContain(RECORD_ENGINE_LINE.en);
     expect(en).toContain("**BLOCKED.** The run failed; it is not accepted.");
-    expect(buildRecordMarkdown(failed, [], [], "de")).toContain("Zu gro\u00df. Objekt: CLAS &lt;Z\\|X>");
+    expect(buildRecordMarkdown(failed, [], [], "de", { rules: ALLOWED })).toContain("Zu gro\u00df. Objekt: CLAS &lt;Z\\|X>");
   });
 
   test("the cut header's pseudo entry (rule id \u2026) renders as an entry of the policy table and is never looked up as a rule (Task 6 carry)", async () => {
@@ -166,7 +169,7 @@ describe("the record's order and escaping (ruling F9)", () => {
     const fit = fitHeaderForStorage(big);
     expect(fit).toMatchObject({ fits: true, truncated: true });
     expect(fit.header.policy_result.dropped.at(-1)!.rule_id).toBe("\u2026");
-    const record = buildRecordMarkdown({ ...s.run, auditHeader: fit.header }, s.objects, s.decisions, "en");
+    const record = buildRecordMarkdown({ ...s.run, auditHeader: fit.header }, s.objects, s.decisions, "en", { rules: ALLOWED });
     expect(record).toContain("| \u2026 | \u2026 | 3000 more entries were left out for storage / 3000 weitere Eintr\u00e4ge wurden f\u00fcr die Speicherung weggelassen |");
   });
 });
@@ -182,7 +185,7 @@ describe("the record's content", () => {
     await decide(deps, bob, issue, { runId, objType: reviews[0]!.objType, objName: reviews[0]!.objName, decision: "rejected", comment: "on second thought" });
     const s = await stored(deps, runId);
     const panel = await getPanelState(deps, bob, issue);
-    const record = buildRecordMarkdown(s.run, s.objects, s.decisions, "en", deps.clock.now());
+    const record = buildRecordMarkdown(s.run, s.objects, s.decisions, "en", { rules: ALLOWED, writtenAt: deps.clock.now() });
     const app = appPart(record);
     expect(panel.gate).toMatchObject({ status: "blocked", reason: "fail_objects", fails: 6, rejected: 1, openReviews: 1 });
     expect(app).toContain("**BLOCKED.** FAIL objects remain. A FAIL is resolved by a new run with corrected code. 6 FAIL object(s), 1 rejected review(s), 1 open review(s).");
@@ -203,12 +206,12 @@ describe("the record's content", () => {
   test("demo step 2 with both reviews approved is CLEARED; a record without decisions says so", async () => {
     const { deps, runId } = await demoDone(2);
     const empty = await stored(deps, runId);
-    expect(appPart(buildRecordMarkdown(empty.run, empty.objects, empty.decisions, "en"))).toContain("No decisions were recorded in this run.");
+    expect(appPart(buildRecordMarkdown(empty.run, empty.objects, empty.decisions, "en", { rules: ALLOWED }))).toContain("No decisions were recorded in this run.");
     for (const o of (await getPanelState(deps, bob, issue)).objects.filter((x) => x.verdict === "review")) {
       expect(await decide(deps, bob, issue, { runId, objType: o.objType, objName: o.objName, decision: "approved", comment: "" })).toMatchObject({ ok: true });
     }
     const s = await stored(deps, runId);
-    const app = appPart(buildRecordMarkdown(s.run, s.objects, s.decisions, "de"), "de");
+    const app = appPart(buildRecordMarkdown(s.run, s.objects, s.decisions, "de", { rules: ALLOWED }), "de");
     expect(app).toContain("**FREIGEGEBEN.** Alle Objekte haben bestanden oder wurden freigegeben.");
     expect(app).toContain("Demodaten");
     expect(app).toContain("(Demo-Schritt 2)");
@@ -217,8 +220,8 @@ describe("the record's content", () => {
   test("the wording rules (handoff section 7) in both languages", async () => {
     const { deps, runId } = await demoDone();
     const s = await stored(deps, runId);
-    const en = appPart(buildRecordMarkdown(s.run, s.objects, s.decisions, "en"));
-    const de = appPart(buildRecordMarkdown(s.run, s.objects, s.decisions, "de"), "de");
+    const en = appPart(buildRecordMarkdown(s.run, s.objects, s.decisions, "en", { rules: ALLOWED }));
+    const de = appPart(buildRecordMarkdown(s.run, s.objects, s.decisions, "de", { rules: ALLOWED }), "de");
     expect(en).toContain("deterministic heuristic audit with REVIEW escalation");
     expect(en).toContain("The gate records the run, the decisions and the people who made them, and the hashes of both archives.");
     expect(en).toContain("It does not prove that the archives are the true before and after states");
@@ -340,18 +343,31 @@ describe("exportRecord (ruling F23)", () => {
 // ---- the settings ----------------------------------------------------------------------------------
 
 describe("the project settings", () => {
-  test("the toggle: only a project admin, nothing read before the refusal, the Confluence space kept", async () => {
-    const deps = makeDeps();
-    await deps.store.saveSettings({ projectId: "10000", independentApproval: true, confluenceSpaceId: "SPACE" });
+  test("the toggles: only a project admin, nothing read or written before the refusal, each writes its own setting and keeps the Confluence space", async () => {
+    /** A store whose settings row can be seeded with a Confluence space (plan 3 writes it; nothing here does). */
+    class Seeded extends MemoryStore {
+      seed(s: Settings): void {
+        this.settings.set(s.projectId, s);
+      }
+    }
+    const store = new Seeded();
+    store.seed({ projectId: "10000", independentApproval: true, allowDemoRuns: true, confluenceSpaceId: "SPACE" });
+    const deps = makeDeps({ store });
     let reads = 0;
-    const getSettings = deps.store.getSettings.bind(deps.store);
-    deps.store.getSettings = async (p) => ((reads += 1), getSettings(p));
+    let writes = 0;
+    const getSettings = store.getSettings.bind(store);
+    const updateSettings = store.updateSettings.bind(store);
+    store.getSettings = async (p) => ((reads += 1), getSettings(p));
+    store.updateSettings = async (p, patch) => ((writes += 1), updateSettings(p, patch));
     expect(await setIndependentApproval(deps, false, "10000", false)).toEqual({ ok: false, reason: "not_permitted" });
-    expect(reads).toBe(0);
-    expect(await setIndependentApproval(deps, true, "10000", false)).toEqual({ ok: true, independentApproval: false });
-    expect(await getSettings("10000")).toEqual({ projectId: "10000", independentApproval: false, confluenceSpaceId: "SPACE" });
-    expect(await getSettingsPage(deps, false, "10000")).toEqual({ ready: true, independentApproval: false, canChange: false });
-    expect(await getSettingsPage(deps, true, "10001")).toEqual({ ready: true, independentApproval: true, canChange: true });
+    expect(await setAllowDemoRuns(deps, false, "10000", false)).toEqual({ ok: false, reason: "not_permitted" });
+    expect([reads, writes]).toEqual([0, 0]);
+    expect(await setIndependentApproval(deps, true, "10000", false)).toEqual({ ok: true, setting: "independentApproval", on: false });
+    expect(await getSettings("10000")).toEqual({ projectId: "10000", independentApproval: false, allowDemoRuns: true, confluenceSpaceId: "SPACE" });
+    expect(await setAllowDemoRuns(deps, true, "10000", false)).toEqual({ ok: true, setting: "allowDemoRuns", on: false });
+    expect(await getSettings("10000")).toEqual({ projectId: "10000", independentApproval: false, allowDemoRuns: false, confluenceSpaceId: "SPACE" });
+    expect(await getSettingsPage(deps, false, "10000")).toEqual({ ready: true, independentApproval: false, allowDemoRuns: false, canChange: false });
+    expect(await getSettingsPage(deps, true, "10001")).toEqual({ ready: true, independentApproval: true, allowDemoRuns: true, canChange: true });
   });
 
   test("independent approval off lets the person who started a run decide, marked as self-approval in the panel and the record; on, refused", async () => {
@@ -395,7 +411,7 @@ function baseRun(over: Partial<Run> = {}): Run {
       policy_result: { profile_name: "default", dropped: [] },
       footer: { app_version: "e", rule_catalog_version: "c", input_sha256_old: "a".repeat(64), input_sha256_new: "a".repeat(64), timestamp_utc: "t", serializer_warnings_en: [], serializer_warnings_de: [] },
     },
-    errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, ...over,
+    objectsTotal: 1, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, ...over,
   };
 }
 

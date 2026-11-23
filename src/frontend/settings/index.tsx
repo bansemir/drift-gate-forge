@@ -1,5 +1,6 @@
-// The Drift Gate project settings page (plan 2, Task 13; spec 5.3 item 4, 5.9): one toggle, independent
-// approval, on by default. It renders what the getSettings resolver answers and decides nothing itself:
+// The Drift Gate project settings page (plan 2, Task 13; spec 5.3 item 4, 5.9): two toggles, independent
+// approval and (final fix wave, I1) "Allow demo runs", both on by default; each saves only its own
+// setting (ruling P24). It renders what the getSettings resolver answers and decides nothing itself:
 // whether the reader may change the setting is the backend's `canChange` (ADMINISTER_PROJECTS on the
 // project or the global ADMINISTER, read as the user; ruling P22), and saveSettings checks it again. The project is the Forge context's,
 // never the page's. The texts are translation keys in locales/.
@@ -7,14 +8,19 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import ForgeReconciler, {
   Heading, I18nProvider, Inline, Label, SectionMessage, SectionMessageAction, Spinner, Stack, Text, Toggle, useTranslation,
 } from "@forge/react";
-import type { SettingsPageState } from "../../app/usecases/settings";
+import type { SettingKey, SettingsPageState } from "../../app/usecases/settings";
 import { makeCall, type Refused } from "../panel/api";
 
 type Load = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; state: SettingsPageState };
 type Message = { appearance: "success" | "warning" | "error"; text: string };
-type SaveAnswer = { ok: true; independentApproval: boolean } | Refused;
+type SaveAnswer = { ok: true; setting: SettingKey; on: boolean } | Refused;
 
 const TOGGLE_ID = "drift-gate-independent-approval";
+const DEMO_TOGGLE_ID = "drift-gate-allow-demo-runs";
+
+/** The message after a saved toggle: which setting, and on or off. */
+const savedKey = (setting: SettingKey, on: boolean): string =>
+  setting === "allowDemoRuns" ? (on ? "settings.demo_saved_on" : "settings.demo_saved_off") : on ? "settings.saved_on" : "settings.saved_off";
 
 const App = () => {
   const i18n = useTranslation();
@@ -37,12 +43,12 @@ const App = () => {
     if (i18n.ready) void refresh();
   }, [i18n.ready, refresh]);
 
-  const save = (on: boolean) => {
+  const save = (setting: SettingKey, on: boolean) => {
     setSaving(true);
-    call<SaveAnswer>("saveSettings", { independentApproval: on })
+    call<SaveAnswer>("saveSettings", { [setting]: on })
       .then(
         (a) => {
-          if (a.ok) setMessage({ appearance: "success", text: t(a.independentApproval ? "settings.saved_on" : "settings.saved_off") });
+          if (a.ok) setMessage({ appearance: "success", text: t(savedKey(a.setting, a.on)) });
           else setMessage({ appearance: "warning", text: t(a.reason === "not_permitted" ? "settings.not_admin" : "settings.save_failed") });
           return refresh();
         },
@@ -92,15 +98,28 @@ const App = () => {
         <Inline space="space.100" alignBlock="center">
           <Toggle
             id={TOGGLE_ID} isChecked={state.independentApproval} isDisabled={!state.canChange || saving}
-            onChange={(e) => save(e.target.checked === true)}
+            onChange={(e) => save("independentApproval", e.target.checked === true)}
           />
           <Label labelFor={TOGGLE_ID}>{t("settings.independent_label")}</Label>
         </Inline>
         <Text>{t(state.independentApproval ? "settings.independent_on" : "settings.independent_off")}</Text>
         <Text size="small" color="color.text.subtle">{t("settings.independent_default")} {t("settings.independent_demo")}</Text>
         <Text size="small" color="color.text.subtle">{t("settings.effect")}</Text>
-        {!state.canChange && <Text size="small" weight="medium">{t("settings.not_admin")}</Text>}
       </Stack>
+
+      <Stack space="space.100">
+        <Inline space="space.100" alignBlock="center">
+          <Toggle
+            id={DEMO_TOGGLE_ID} isChecked={state.allowDemoRuns} isDisabled={!state.canChange || saving}
+            onChange={(e) => save("allowDemoRuns", e.target.checked === true)}
+          />
+          <Label labelFor={DEMO_TOGGLE_ID}>{t("settings.demo_label")}</Label>
+        </Inline>
+        <Text>{t(state.allowDemoRuns ? "settings.demo_on" : "settings.demo_off")}</Text>
+        <Text size="small" color="color.text.subtle">{t("settings.demo_default")}</Text>
+      </Stack>
+
+      {!state.canChange && <Text size="small" weight="medium">{t("settings.not_admin")}</Text>}
 
       <Stack space="space.050">
         <Text size="small" color="color.text.subtle">{t("panel.honesty")}</Text>

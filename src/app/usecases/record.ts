@@ -40,8 +40,10 @@ export async function requestRecord(deps: Deps, actor: Actor, issue: IssueRef, r
 export type RecordResult = "attached" | "skipped" | "failed";
 
 /**
- * The record job (the consumer's `record` event). Reads the run (through effectiveRun), its object
- * rows and then every object result one by one, and its decisions; builds the record in `lang`;
+ * The record job (the consumer's `record` event). Reads the run (through effectiveRun) and its header,
+ * its object rows and then every object result one by one, its decisions, and for a demo run the run's
+ * project's settings (the gate's rules, final fix wave I1: the consumer knows no other project);
+ * builds the record in `lang`;
  * claims `jobId` for the run (Store.claimRecordJob, ruling F23: a redelivered event finds its own job
  * id and attaches nothing); attaches the record to the run's work item as recordFilename(run id), as
  * the app; and stores the new attachment's id as the run's record. Without `jobId` the job is a new
@@ -58,7 +60,7 @@ export async function exportRecord(deps: Deps, runId: string, lang: Language, jo
     deps.log.error("record_unknown_run", { runId });
     return "skipped";
   }
-  const run = effectiveRun(stored, deps.clock.now());
+  const run = { ...effectiveRun(stored, deps.clock.now()), auditHeader: await deps.store.getRunHeader(stored.id) };
   const rows = await deps.store.listObjectRows(run.id);
   const objects: ObjectResult[] = [];
   for (const r of rows) {
@@ -68,7 +70,8 @@ export async function exportRecord(deps: Deps, runId: string, lang: Language, jo
     objects.push(o);
   }
   const decisions = await deps.store.listDecisions(run.id);
-  const text = buildRecordMarkdown(run, objects, decisions, lang, deps.clock.now());
+  const demoRunsAllowed = !run.isDemo || (await deps.store.getSettings(run.projectId)).allowDemoRuns === true;
+  const text = buildRecordMarkdown(run, objects, decisions, lang, { rules: { demoRunsAllowed }, writtenAt: deps.clock.now() });
   if (!(await deps.store.claimRecordJob(run.id, jobId))) return "skipped";
   let attachmentId: string;
   try {

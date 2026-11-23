@@ -1,7 +1,8 @@
 // The gate (spec 5.3 item 5, with the rules of handoff 8.2 that the engine leaves to the app): cleared
-// when the issue's latest run is done, audited something, has no FAIL object and every REVIEW object's
-// latest decision is "approved"; none before any run; blocked otherwise. The app's store is the truth;
-// the issue property aiGate only mirrors this state.
+// when the issue's latest run is done, its stored rows agree with its own figures, it is no demo run
+// while the project does not allow demo runs, it audited something, it has no FAIL object and every
+// REVIEW object's latest decision is "approved"; none before any run; blocked otherwise. The app's
+// store is the truth; the issue property aiGate only mirrors this state.
 import type { ObjType } from "../../engine";
 import { runIsStale } from "./inputs";
 import { RUN_ERROR_ACTIONS } from "./messages";
@@ -44,12 +45,34 @@ export function latestDecisions(decisions: readonly Decision[]): Map<string, Dec
 }
 
 /**
- * The gate state of the issue whose latest run is `run`, from that run's object rows and decisions. The
- * reason is the first that applies, in the order of GateReason. Only decisions made in `run` count. A
- * run status, verdict or decision outside the types blocks the gate (fail closed). Apply effectiveRun
+ * What the gate needs to know besides the run, its rows and its decisions. `demoRunsAllowed`: the
+ * project's setting "Allow demo runs" (final fix wave, I1, ruling P23); while it is off, a demo run
+ * never clears the gate. The readers pass it in (usecases/common.ts readCurrentRun), so that there is
+ * one gate computation.
+ */
+export interface GateRules { demoRunsAllowed: boolean }
+
+/**
+ * Whether a done run's stored rows agree with the run's own figures (final fix wave, M16: the gate
+ * must not trust a partial read): as many rows as the engine counted (`objectsTotal`, which a run
+ * stored without it does not have), at least one FAIL row when the wave verdict is FAIL (a row whose
+ * verdict is outside the type counts as FAIL, as below), and no verdict other than PASS without any
+ * row (the engine's verdict of an empty wave is PASS).
+ */
+export function rowsAgreeWithRun(run: Pick<Run, "objectsTotal" | "waveVerdict">, objects: readonly Pick<ObjectRow, "verdict">[]): boolean {
+  if (run.objectsTotal === null || objects.length !== run.objectsTotal) return false;
+  if (run.waveVerdict === "fail" && !objects.some((o) => o.verdict !== "pass" && o.verdict !== "review")) return false;
+  return objects.length > 0 || run.waveVerdict === "pass";
+}
+
+/**
+ * The gate state of the issue whose latest run is `run`, from that run's object rows and decisions,
+ * under `rules`. The reason is the first that applies, in the order of GateReason; the counts are
+ * those of the rows in every blocked state of a done run. Only decisions made in `run` count. A run
+ * status, verdict or decision outside the types blocks the gate (fail closed). Apply effectiveRun
  * first, so that a run that never reported back counts as failed.
  */
-export function computeGate(run: Run | null, objects: readonly ObjectRow[], decisions: readonly Decision[]): GateState {
+export function computeGate(run: Run | null, objects: readonly ObjectRow[], decisions: readonly Decision[], rules: GateRules): GateState {
   if (!run) return { status: "none", reason: "no_run", runId: null, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 };
   const state = (reason: GateReason, fails = 0, rejected = 0, openReviews = 0): GateState => ({
     status: reason === "cleared" ? "cleared" : "blocked", reason, runId: run.id, waveVerdict: run.waveVerdict, fails, rejected, openReviews,
@@ -72,6 +95,8 @@ export function computeGate(run: Run | null, objects: readonly ObjectRow[], deci
     if (d?.decision === "rejected") rejected += 1;
     else openReviews += 1;
   }
+  if (!rowsAgreeWithRun(run, objects)) return state("run_inconsistent", fails, rejected, openReviews);
+  if (run.isDemo && rules.demoRunsAllowed !== true) return state("demo_disabled", fails, rejected, openReviews);
   if (!auditedSomething(objects) && latest.get(WAVE_ACK_KEY)?.decision !== "approved") {
     return state("nothing_audited", fails, rejected, openReviews);
   }

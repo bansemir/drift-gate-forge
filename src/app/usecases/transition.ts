@@ -26,15 +26,18 @@ function logSafely(deps: Deps, event: string, fields: Record<string, string>): v
 
 /**
  * The answer for the work item `issueId` (null when the caller could not name one): allowed only for a
- * cleared gate. `issueKey` is for the log only.
+ * cleared gate. `issueKey` is for the log only. `projectId` is the work item's project now, when the
+ * caller knows it (the validator reads it with the key): its "Allow demo runs" decides for a demo run
+ * (final fix wave, I1), so that moving a work item out of a project does not take a demo run's
+ * clearance into one that switched demo runs off; without it, the run's project decides.
  */
-export async function transitionCheck(deps: Deps, issueId: string | null, issueKey = ""): Promise<TransitionCheck> {
+export async function transitionCheck(deps: Deps, issueId: string | null, issueKey = "", projectId: string | null = null): Promise<TransitionCheck> {
   if (issueId === null || issueId === "") {
     logSafely(deps, "transition_check_no_issue", { issueKey });
     return { result: false, errorMessage: VALIDATOR_NO_ISSUE_MESSAGE, reason: "no_issue" };
   }
   try {
-    const gate = await gateForIssue(deps, issueId);
+    const gate = await gateForIssue(deps, { id: issueId, projectId });
     const message = validatorMessage(gate);
     return message === null ? { result: true, reason: gate.reason } : { result: false, errorMessage: message, reason: gate.reason };
   } catch (err) {

@@ -5,13 +5,15 @@
 // fields are protected so that a test can derive a deliberately broken store from this one.
 import type { ObjType } from "../../engine";
 import { objectKey } from "../domain/gate";
-import type { Decision, ObjectResult, ObjectRow, Run, RunStatus, Settings } from "../domain/types";
+import type { AuditHeader, Decision, ObjectResult, ObjectRow, Run, RunStatus, Settings, SettingsPatch } from "../domain/types";
 import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry, Store } from "../ports";
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const isActive = (status: RunStatus): boolean => status === "queued" || status === "running";
 const byString = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const byTimeThenId = (a: Decision, b: Decision): number => byString(a.decidedAt, b.decidedAt) || byString(a.id, b.id);
+/** A run as getRun gives it: a copy without its header, which only getRunHeader reads (final fix wave, I2). */
+const withoutHeader = (run: Run): Run => ({ ...copy(run), auditHeader: null });
 
 function rowOf(r: ObjectResult): ObjectRow {
   return {
@@ -46,7 +48,12 @@ export class MemoryStore implements Store {
 
   async getRun(id: string): Promise<Run | null> {
     const run = this.runs.get(id);
-    return run ? copy(run) : null;
+    return run ? withoutHeader(run) : null;
+  }
+
+  async getRunHeader(id: string): Promise<AuditHeader | null> {
+    const header = this.runs.get(id)?.auditHeader ?? null;
+    return header === null ? null : copy(header);
   }
 
   async latestRunForIssue(issueId: string): Promise<Run | null> {
@@ -55,7 +62,7 @@ export class MemoryStore implements Store {
       if (r.issueId !== issueId) continue;
       if (!latest || (byString(r.startedAt, latest.startedAt) || byString(r.id, latest.id)) > 0) latest = r;
     }
-    return latest ? copy(latest) : null;
+    return latest ? withoutHeader(latest) : null;
   }
 
   async claimRun(id: string, nowIso: string): Promise<boolean> {
@@ -77,6 +84,7 @@ export class MemoryStore implements Store {
     run.identicalInputs = p.identicalInputs;
     run.waveVerdict = p.waveVerdict;
     run.auditHeader = p.auditHeader;
+    run.objectsTotal = p.objectsTotal;
     run.errorCode = p.errorCode;
     run.errorEn = p.errorEn;
     run.errorDe = p.errorDe;
@@ -149,6 +157,7 @@ export class MemoryStore implements Store {
       entries.push({
         runId: run.id, issueId: run.issueId, issueKey: run.issueKey, finishedAt: run.finishedAt ?? "", isDemo: run.isDemo, demoStep: run.demoStep,
         verdict: obj.verdict, decision: latest?.decision ?? null, decidedBy: latest?.accountId ?? null, decidedAt: latest?.decidedAt ?? null,
+        selfApproval: latest?.selfApproval ?? false,
       });
     }
     entries.sort((a, b) => byString(b.finishedAt, a.finishedAt) || byString(b.runId, a.runId));
@@ -156,11 +165,20 @@ export class MemoryStore implements Store {
   }
 
   async getSettings(projectId: string): Promise<Settings> {
-    const s = this.settings.get(projectId);
-    return s ? copy(s) : { projectId, independentApproval: true, confluenceSpaceId: null };
+    return this.settingsOf(projectId);
   }
 
-  async saveSettings(s: Settings): Promise<void> {
-    this.settings.set(s.projectId, copy(s));
+  /** The project's settings as stored, or the defaults (a copy). */
+  protected settingsOf(projectId: string): Settings {
+    const s = this.settings.get(projectId);
+    return s ? copy(s) : { projectId, independentApproval: true, allowDemoRuns: true, confluenceSpaceId: null };
+  }
+
+  /** Changes only the patched settings (the Forge SQL store's one upsert, ruling P24). */
+  async updateSettings(projectId: string, patch: SettingsPatch): Promise<void> {
+    const s = this.settingsOf(projectId);
+    if (typeof patch.independentApproval === "boolean") s.independentApproval = patch.independentApproval;
+    if (typeof patch.allowDemoRuns === "boolean") s.allowDemoRuns = patch.allowDemoRuns;
+    if (typeof patch.independentApproval === "boolean" || typeof patch.allowDemoRuns === "boolean") this.settings.set(projectId, s);
   }
 }

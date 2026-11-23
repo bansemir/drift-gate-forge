@@ -113,7 +113,7 @@ export async function runCostJob(deps: Deps, runId: string, shapeId: string, env
   const totalMs = ms(t1);
   const storeMs = Math.round(acc.ms);
   const end = await deps.store.getRun(runId);
-  const stats = end?.auditHeader?.stats;
+  const stats = (await deps.store.getRunHeader(runId))?.stats;
   log("cost_executed", {
     runId, shape: shapeId, result, totalMs, storeMs, storeCalls: acc.calls, engineAndRestMs: totalMs - storeMs,
     status: end?.status ?? "", waveVerdict: end?.waveVerdict ?? "", errorCode: end?.errorCode ?? "",

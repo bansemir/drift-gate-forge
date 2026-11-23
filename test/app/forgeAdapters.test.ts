@@ -27,7 +27,7 @@ function queuedRun(deps: Deps, over: Partial<Run> = {}): Run {
     id: "cost-0001", issueId: "cost-0001", issueKey: "COST-1", projectId: "cost-project", status: "queued", isDemo: true, demoStep: 1,
     startedBy: "acct-dev", startedAt: deps.clock.now(), claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
     oldAttachmentId: null, newAttachmentId: null, oldName: "o.zip", newName: "n.zip", sha256Old: "", sha256New: "", identicalInputs: false,
-    catalogVersion: "c", engineVersion: "e", waveVerdict: null, auditHeader: null, errorCode: null, errorEn: "", errorDe: "",
+    catalogVersion: "c", engineVersion: "e", waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "",
     recordAttachmentId: null, recordPageId: null, ...over,
   };
 }

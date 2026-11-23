@@ -174,6 +174,14 @@ export const GATE_REASON_TEXTS: Readonly<Record<GateReason, AgentText>> = {
     en: "The last acceptance run failed, so nothing is accepted. A new run has to be started in the Drift Gate panel.",
     de: "Der letzte Abnahmelauf ist fehlgeschlagen, daher ist nichts abgenommen. Im Drift-Gate-Panel muss ein neuer Lauf gestartet werden.",
   },
+  run_inconsistent: {
+    en: "The stored result of the last run is incomplete, so nothing is accepted. A new run has to be started in the Drift Gate panel.",
+    de: "Das gespeicherte Ergebnis des letzten Laufs ist unvollst\u00e4ndig, daher ist nichts abgenommen. Im Drift-Gate-Panel muss ein neuer Lauf gestartet werden.",
+  },
+  demo_disabled: {
+    en: "The last run is a demo run on bundled sample archives, and demo runs are switched off for this project, so it cannot clear the gate. A run on the work item's own archives has to be started in the Drift Gate panel.",
+    de: "Der letzte Lauf ist ein Demolauf auf mitgelieferten Beispielarchiven, und Demol\u00e4ufe sind f\u00fcr dieses Projekt ausgeschaltet, daher kann er das Gate nicht freigeben. Im Drift-Gate-Panel muss ein Lauf mit den eigenen Archiven des Vorgangs gestartet werden.",
+  },
   nothing_audited: {
     en: "The run audited no object. A person has to check the archives, or acknowledge the run in the Drift Gate panel.",
     de: "Der Lauf hat kein Objekt gepr\u00fcft. Eine Person muss die Archive pr\u00fcfen oder den Lauf im Drift-Gate-Panel best\u00e4tigen.",

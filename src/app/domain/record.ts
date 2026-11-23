@@ -15,6 +15,7 @@
 import { renderMarkdown } from "../../engine";
 import type { Language, WaveAudit } from "../../engine";
 import { auditedSomething, computeGate, latestDecisions, objectKey, WAVE_ACK_OBJ_NAME, WAVE_ACK_OBJ_TYPE } from "./gate";
+import type { GateRules } from "./gate";
 import type { Actor, Decision, GateReason, GateStatus, ObjectResult, Run } from "./types";
 
 /** Why a record is refused: the same codes, and texts, as the decide rules'. */
@@ -93,6 +94,8 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
       no_run: "No acceptance run.",
       run_in_progress: "The run is still in progress.",
       run_failed: "The run failed; it is not accepted.",
+      run_inconsistent: "The stored result of the run is incomplete; it is not accepted. Start a new run.",
+      demo_disabled: "The run is a demo run, and demo runs are switched off for this project. Start a run on your own archives.",
       nothing_audited: "The run audited no object and has not been acknowledged.",
       fail_objects: "FAIL objects remain. A FAIL is resolved by a new run with corrected code.",
       review_rejected: "A REVIEW object was rejected.",
@@ -141,6 +144,8 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
       no_run: "Kein Abnahmelauf.",
       run_in_progress: "Der Lauf l\u00e4uft noch.",
       run_failed: "Der Lauf ist fehlgeschlagen; er gilt nicht als abgenommen.",
+      run_inconsistent: "Das gespeicherte Ergebnis des Laufs ist unvollst\u00e4ndig; er gilt nicht als abgenommen. Starte einen neuen Lauf.",
+      demo_disabled: "Der Lauf ist ein Demolauf, und Demol\u00e4ufe sind f\u00fcr dieses Projekt ausgeschaltet. Starte einen Lauf mit deinen eigenen Archiven.",
       nothing_audited: "Der Lauf hat kein Objekt gepr\u00fcft und ist nicht best\u00e4tigt.",
       fail_objects: "Es gibt FAIL-Objekte. Ein FAIL wird durch einen neuen Lauf mit korrigiertem Code aufgel\u00f6st.",
       review_rejected: "Ein REVIEW-Objekt wurde abgelehnt.",
@@ -177,17 +182,26 @@ const value = (text: string): string => (text === "" ? DASH : escapeRecordText(t
 const row = (cells: readonly string[]): string => `| ${cells.join(" | ")} |`;
 
 /**
+ * What the record needs besides the run's data: the gate's rules (the project's "Allow demo runs",
+ * final fix wave I1: the record's gate status is the one gate computation's), and the time it is
+ * written, when given.
+ */
+export interface RecordOptions { rules: GateRules; writtenAt?: string }
+
+/**
  * The record of `run` (spec 5.7; ruling F9's order) in `lang` (`de` German, anything else English):
  * the title and the honesty boundary; the demo marker, the identical-inputs, nothing-audited and
  * shortened-for-storage notices that apply (and, for a run that is not done, its status and stored
- * error text); the run; the gate status computed from `objects` and `decisions` (computeGate: apply
- * effectiveRun to `run` first); the decisions table (every decision of the run in the given order,
+ * error text); the run; the gate status computed from `objects` and `decisions` under `options.rules`
+ * (computeGate: apply effectiveRun to `run` first); the decisions table (every decision of the run in the given order,
  * the store's: object, decision, person, time, comment, and a note for a self-approval or a decision
  * that a later one replaced); the input hashes; the trademark line; then RECORD_ENGINE_LINE and the
  * engine's renderMarkdown over the run's header and `objects` (in `seq` order), or a line that no
- * report is stored. `writtenAt`, when given, is the time the record was written.
+ * report is stored. `options.writtenAt`, when given, is the time the record was written. `run` carries
+ * its header (Store.getRunHeader; getRun answers it as null).
  */
-export function buildRecordMarkdown(run: Run, objects: readonly ObjectResult[], decisions: readonly Decision[], lang: Language, writtenAt?: string): string {
+export function buildRecordMarkdown(run: Run, objects: readonly ObjectResult[], decisions: readonly Decision[], lang: Language, options: RecordOptions): string {
+  const writtenAt = options.writtenAt;
   const language: Language = lang === "de" ? "de" : "en";
   const x = TEXTS[language];
   const ordered = [...objects].sort((a, b) => a.seq - b.seq);
@@ -221,7 +235,7 @@ export function buildRecordMarkdown(run: Run, objects: readonly ObjectResult[], 
   parts.push(x.runHeading, runLines.join("\n"));
 
   // the gate status
-  const gate = computeGate(run, ordered, own);
+  const gate = computeGate(run, ordered, own, options.rules);
   parts.push(
     x.gateHeading,
     `**${x.status[gate.status]}.** ${x.reasons[gate.reason]} ${fill(x.counts, { fails: gate.fails, rejected: gate.rejected, open: gate.openReviews })}`,

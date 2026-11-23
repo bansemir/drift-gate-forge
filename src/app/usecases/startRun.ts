@@ -6,14 +6,14 @@
 // coordinator's ruling on F13). No Forge import (test/app/layering.test.ts).
 import { CATALOG_VERSION, defaultWaveConfig, ENGINE_VERSION } from "../../engine";
 import type { WaveConfig } from "../../engine";
-import { checkMayStart, checkStart } from "../domain/inputs";
-import type { MayStartRefusal, StartRefusal } from "../domain/inputs";
+import { checkDemoStart, checkStart } from "../domain/inputs";
+import type { DemoStartRefusal, StartRefusal } from "../domain/inputs";
 import type { Actor, IssueRef, Run } from "../domain/types";
 import type { Deps } from "../ports";
 import { errorFields, failIfStale, failPatch, mirrorIssueGate } from "./common";
 
 export type StartResult = { ok: true; runId: string } | { ok: false; reason: StartRefusal };
-export type DemoStartResult = { ok: true; runId: string } | { ok: false; reason: MayStartRefusal };
+export type DemoStartResult = { ok: true; runId: string } | { ok: false; reason: DemoStartRefusal };
 
 /** The names a demo run shows for its archives: the bundled DEMO_OLD, DEMO_NEW and DEMO_FIXED. */
 export const DEMO_NAMES = { old: "drift-gate-demo-old.zip", new: "drift-gate-demo-new.zip", fixed: "drift-gate-demo-fixed.zip" } as const;
@@ -57,13 +57,15 @@ export async function startRun(
  * Starts a run of the bundled demo (ruling F4a): step 1 audits DEMO_OLD against DEMO_NEW, the
  * recorded demo; step 2 audits DEMO_OLD against DEMO_FIXED, the "corrected code" wave. The run is
  * marked as the demo and uses defaultWaveConfig() exactly (ruling F7: the golden record's config).
- * The same permission and in-progress rules as startRun apply; no attachment is read.
+ * The same permission and in-progress rules as startRun apply, then the work item's project's setting
+ * "Allow demo runs" (final fix wave, I1: refused as `demo_disabled` while it is off); no attachment is
+ * read.
  */
 export async function startDemoRun(deps: Deps, actor: Actor, issue: IssueRef, step: 1 | 2 = 1): Promise<DemoStartResult> {
   if (step !== 1 && step !== 2) throw new TypeError(`startDemoRun: there is no demo step ${String(step)}`);
   const now = deps.clock.now();
-  const latest = await deps.store.latestRunForIssue(issue.id);
-  const check = checkMayStart(actor, latest, now);
+  const [latest, settings] = await Promise.all([deps.store.latestRunForIssue(issue.id), deps.store.getSettings(issue.projectId)]);
+  const check = checkDemoStart(actor, latest, now, settings);
   if (!check.ok) return check;
   return createQueued(deps, issue, latest, now, {
     startedBy: actor.accountId, isDemo: true, demoStep: step, config: defaultWaveConfig(),
@@ -88,7 +90,7 @@ async function createQueued(
     id: deps.ids.next(), issueId: issue.id, issueKey: issue.key, projectId: issue.projectId, status: "queued",
     ...fields,
     startedAt: now, claimedAt: null, finishedAt: null, sha256Old: "", sha256New: "", identicalInputs: false,
-    catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null,
+    catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null, objectsTotal: null,
     errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
   };
   const created = await deps.store.createRun(run);

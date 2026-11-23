@@ -15,7 +15,8 @@
 // checks each distinct work item of its result, at most ten, through the panel's own filter
 // (history.ts visibleHistory) and drops the others.
 //
-// Read-only by construction: the ports these use cases get are the store's five reads, the access
+// Read-only by construction: the ports these use cases get are the store's seven reads (since the
+// final fix wave the settings and the header too, which readCurrentRun's gate may read), the access
 // check, the log and the clock; no store write, no Jira gateway, no queue (AgentDeps). No action
 // decides, approves or changes anything; that is a human action in the panel only.
 //
@@ -33,7 +34,7 @@ import {
   UNUSUAL_NAME,
 } from "../domain/agentViews";
 import type { AgentObject, AgentRefusal, AgentRule } from "../domain/agentViews";
-import { computeGate, latestDecisions, objectKey } from "../domain/gate";
+import { latestDecisions, objectKey } from "../domain/gate";
 import { MAX_OBJ_NAME } from "../domain/inputs";
 import { RUN_ERROR_ACTIONS } from "../domain/messages";
 import type { RunErrorCode } from "../domain/messages";
@@ -43,13 +44,15 @@ import { errorFields, readCurrentRun } from "./common";
 import { browseAsUser, HISTORY_LIMIT, visibleHistory } from "./history";
 
 /** The store's reads the actions use; no write is reachable through this type. */
-export type AgentStore = Pick<Store, "latestRunForIssue" | "listObjectRows" | "listDecisions" | "getObjectResult" | "objectHistory">;
+export type AgentStore = Pick<
+  Store, "latestRunForIssue" | "listObjectRows" | "listDecisions" | "getObjectResult" | "objectHistory" | "getSettings" | "getRunHeader"
+>;
 /** The ports of the actions: the store's reads, the access check as the user, the log and the clock. */
 export interface AgentDeps { store: AgentStore; access: IssueAccess; log: Logger; clock: Clock }
 
 /**
- * A store limited to the five reads at run time too (the Task 12 review: read-only structurally, not
- * only by type): an object that holds exactly these five functions, each calling the store.
+ * A store limited to the seven reads at run time too (the Task 12 review: read-only structurally, not
+ * only by type): an object that holds exactly these functions, each calling the store.
  */
 export function agentStoreOf(store: AgentStore): AgentStore {
   return {
@@ -58,6 +61,8 @@ export function agentStoreOf(store: AgentStore): AgentStore {
     listDecisions: (runId) => store.listDecisions(runId),
     getObjectResult: (runId, objType, objName) => store.getObjectResult(runId, objType, objName),
     objectHistory: (objType, objName, excludeRunId, limit) => store.objectHistory(objType, objName, excludeRunId, limit),
+    getSettings: (projectId) => store.getSettings(projectId),
+    getRunHeader: (runId) => store.getRunHeader(runId),
   };
 }
 
@@ -215,8 +220,7 @@ export async function agentGateStatus(deps: AgentDeps, q: AgentIssueQuery, lang:
   const checked = await checkedIssue(deps, q, lang);
   if (!checked.ok) return checked.answer;
   return guarded(deps, "gate-status", { issueKey: checked.key }, lang, async () => {
-    const { run, rows, decisions } = await readCurrentRun(deps, checked.issue.id);
-    const gate = computeGate(run, rows, decisions);
+    const { run, rows, decisions, gate } = await readCurrentRun(deps, checked.issue);
     const all = attention(rows, latestDecisions(decisions.filter((d) => d.runId === run?.id)), lang);
     return {
       ok: true as const, issue_key: checked.key, gate: gateView(gate, lang), run: run ? runView(run, rows, lang) : null,
@@ -251,8 +255,8 @@ export async function agentObjectFindings(
   const checked = await checkedIssue(deps, q, lang);
   if (!checked.ok) return checked.answer;
   return guarded(deps, "object-findings", { issueKey: checked.key }, lang, async (): Promise<ObjectFindingsAnswer> => {
-    const { run, rows, decisions } = await readCurrentRun(deps, checked.issue.id);
-    if (!run || run.status !== "done") return noFinishedRun(checked.key, computeGate(run, rows, decisions), lang);
+    const { run, rows, decisions, gate } = await readCurrentRun(deps, checked.issue);
+    if (!run || run.status !== "done") return noFinishedRun(checked.key, gate, lang);
     const ofType = rows.filter((r) => type === null || r.objType === type);
     let matches = ofType.filter((r) => r.objName === name);
     if (matches.length === 0) matches = ofType.filter((r) => r.objName.toUpperCase() === name.toUpperCase());
@@ -281,8 +285,7 @@ export async function agentOpenReviews(deps: AgentDeps, q: AgentIssueQuery, lang
   const checked = await checkedIssue(deps, q, lang);
   if (!checked.ok) return checked.answer;
   return guarded(deps, "open-reviews", { issueKey: checked.key }, lang, async (): Promise<OpenReviewsAnswer> => {
-    const { run, rows, decisions } = await readCurrentRun(deps, checked.issue.id);
-    const gate = computeGate(run, rows, decisions);
+    const { run, rows, decisions, gate } = await readCurrentRun(deps, checked.issue);
     if (!run || run.status !== "done") return noFinishedRun(checked.key, gate, lang);
     const all = attention(rows, latestDecisions(decisions.filter((d) => d.runId === run.id)), lang)
       .filter((o) => o.verdict === "review")

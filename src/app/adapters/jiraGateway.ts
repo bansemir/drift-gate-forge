@@ -20,7 +20,7 @@
 import api, { NeedsAuthenticationError, route } from "@forge/api";
 import type { APIResponse, RequestInit, Route } from "@forge/api";
 import type { AttachmentInfo, GateState, IssueRef } from "../domain/types";
-import type { Clock, IssueAccess, JiraGateway, Logger } from "../ports";
+import type { Clock, IssueAccess, JiraGateway, Logger, MirrorMarks } from "../ports";
 import { consoleLog, systemClock } from "./system";
 
 /** A product request of `@forge/api`: `api.asApp().requestJira` or `api.asUser().requestJira`. */
@@ -29,10 +29,14 @@ export type JiraRequest = (path: Route, init?: RequestInit) => Promise<APIRespon
 /** The issue property the gate is mirrored to (spec 5.3; the store is the truth). */
 export const MIRROR_PROPERTY = "aiGate";
 
-/** The value of the issue property `aiGate`: the gate's fields and when they were written. */
+/**
+ * The value of the issue property `aiGate`: the gate's fields, the current run's marks (final fix
+ * wave, I1 (b): `isDemo`, the bundled demo; `identicalInputs`, a done run on two identical archives)
+ * and when they were written. manifest.yml's `jira:entityProperty` module indexes it for JQL (M6).
+ */
 export interface MirrorValue {
   status: GateState["status"]; reason: GateState["reason"]; runId: string | null; waveVerdict: GateState["waveVerdict"];
-  fails: number; rejected: number; openReviews: number; updatedAt: string;
+  fails: number; rejected: number; openReviews: number; isDemo: boolean; identicalInputs: boolean; updatedAt: string;
 }
 
 /**
@@ -129,11 +133,12 @@ export class ForgeJiraGateway implements JiraGateway {
     return new Uint8Array(await res.arrayBuffer());
   }
 
-  /** `PUT /rest/api/3/issue/{id}/properties/aiGate` with the gate and the clock's time; throws on any status but 200 and 201. */
-  async mirrorGate(issueId: string, gate: GateState): Promise<void> {
+  /** `PUT /rest/api/3/issue/{id}/properties/aiGate` with the gate, the run's marks and the clock's time; throws on any status but 200 and 201. */
+  async mirrorGate(issueId: string, gate: GateState, marks: MirrorMarks): Promise<void> {
     const value: MirrorValue = {
       status: gate.status, reason: gate.reason, runId: gate.runId, waveVerdict: gate.waveVerdict,
-      fails: gate.fails, rejected: gate.rejected, openReviews: gate.openReviews, updatedAt: this.clock.now(),
+      fails: gate.fails, rejected: gate.rejected, openReviews: gate.openReviews,
+      isDemo: marks.isDemo === true, identicalInputs: marks.identicalInputs === true, updatedAt: this.clock.now(),
     };
     await this.putMirror(issueId, value);
   }
@@ -155,22 +160,25 @@ export class ForgeJiraGateway implements JiraGateway {
   }
 
   /**
-   * The id of the work item with the key `issueKey` (`GET /rest/api/3/issue/{key}?fields=summary`, as
-   * the app). Not part of the port: the workflow validator's payload carries the key only, and the
-   * store is keyed by the id. Throws on any status but 200 and on an answer without a string id.
+   * The id and the project of the work item with the key `issueKey` (`GET
+   * /rest/api/3/issue/{key}?fields=project`, as the app; the project since the final fix wave, I1, so
+   * that the validator applies the work item's own project's "Allow demo runs"). Not part of the port:
+   * the workflow validator's payload carries the key only, and the store is keyed by the id. Throws on
+   * any status but 200 and on an answer without a string id; a missing project id is null (the run's
+   * project then decides).
    */
-  async issueIdForKey(issueKey: string): Promise<string> {
-    const res = await this.request(route`/rest/api/3/issue/${issueKey}?fields=summary`, { headers: { Accept: "application/json" } });
+  async issueForKey(issueKey: string): Promise<{ id: string; projectId: string | null }> {
+    const res = await this.request(route`/rest/api/3/issue/${issueKey}?fields=project`, { headers: { Accept: "application/json" } });
     if (res.status !== 200) throw await failure(`work item ${issueKey}`, res);
     const body: unknown = await res.json();
     if (!isObject(body) || typeof body.id !== "string" || body.id === "") throw new Error(`Jira work item ${issueKey}: the answer names no id`);
-    return body.id;
+    const project = isObject(body.fields) && isObject(body.fields.project) ? body.fields.project : {};
+    return { id: body.id, projectId: typeof project.id === "string" && project.id !== "" ? project.id : null };
   }
 
   /**
    * The mirror's value as Jira holds it, or null when the work item has no such property (404).
-   * Not part of the port: the dev-only `diag` reads it back on the site (Task 9); the agent's mirror
-   * check of ruling F11 may use it later (Task 12).
+   * Not part of the port: the dev-only `diag` reads it back on the site (Task 9).
    */
   async readMirror(issueId: string): Promise<unknown> {
     const res = await this.request(route`/rest/api/3/issue/${issueId}/properties/${MIRROR_PROPERTY}`, { headers: { Accept: "application/json" } });

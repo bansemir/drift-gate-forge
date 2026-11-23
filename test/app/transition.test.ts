@@ -10,11 +10,13 @@ import { executeRun } from "../../src/app/usecases/executeRun";
 import { getPanelState } from "../../src/app/usecases/panel";
 import { startDemoRun } from "../../src/app/usecases/startRun";
 import { transitionCheck } from "../../src/app/usecases/transition";
+import { STALE_RUN_MS } from "../../src/app/domain/inputs";
 
 const issue = { id: "10001", key: "CCR-1", projectId: "10000" };
 const alice = { accountId: "alice", canEdit: true, canTransition: true };
 const bob = { accountId: "bob", canEdit: true, canTransition: true };
-const MINUTES_16 = 16 * 60 * 1000;
+/** Past the stale limit (domain STALE_RUN_MS) by a minute. */
+const PAST_STALE = STALE_RUN_MS + 60_000;
 
 async function demoDone(step: 1 | 2): Promise<{ deps: TestDeps; runId: string }> {
   const deps = makeDeps();
@@ -44,20 +46,20 @@ describe("transitionCheck", () => {
     const failed = "Drift Gate: the last acceptance run failed. Start a new run.";
     const queued = makeDeps();
     await startDemoRun(queued, alice, issue);
-    queued.clock.advance(MINUTES_16);
+    queued.clock.advance(PAST_STALE);
     expect(await transitionCheck(queued, issue.id)).toEqual(blockedWith(failed, "run_failed"));
 
     const running = makeDeps();
     const r = (await startDemoRun(running, alice, issue)) as { runId: string };
     await running.store.claimRun(r.runId, running.clock.now());
-    running.clock.advance(MINUTES_16);
+    running.clock.advance(PAST_STALE);
     expect(await transitionCheck(running, issue.id)).toEqual(blockedWith(failed, "run_failed"));
 
     const done = makeDeps();
     const d = (await startDemoRun(done, alice, issue)) as { runId: string };
     await done.store.claimRun(d.runId, done.clock.now());
     await done.store.finishRun(d.runId, {
-      status: "failed", finishedAt: done.clock.now(), sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null,
+      status: "failed", finishedAt: done.clock.now(), sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null, objectsTotal: null,
       errorCode: "invalid_zip", errorEn: "x", errorDe: "x",
     });
     expect(await transitionCheck(done, issue.id)).toEqual(blockedWith(failed, "run_failed"));
@@ -68,7 +70,7 @@ describe("transitionCheck", () => {
     const r = (await startDemoRun(deps, alice, issue)) as { runId: string };
     await deps.store.claimRun(r.runId, deps.clock.now());
     await deps.store.finishRun(r.runId, {
-      status: "done", finishedAt: deps.clock.now(), sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "pass", auditHeader: null,
+      status: "done", finishedAt: deps.clock.now(), sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "pass", auditHeader: null, objectsTotal: 0,
       errorCode: null, errorEn: "", errorDe: "",
     });
     const check = await transitionCheck(deps, issue.id);
@@ -104,7 +106,10 @@ describe("transitionCheck", () => {
 
   test("the answer follows the store, never the mirror: a mirror written as cleared changes nothing", async () => {
     const { deps } = await demoDone(1);
-    deps.jira.mirrored.push({ issueId: issue.id, gate: { status: "cleared", reason: "cleared", runId: null, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 } });
+    deps.jira.mirrored.push({
+      issueId: issue.id, gate: { status: "cleared", reason: "cleared", runId: null, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 },
+      marks: { isDemo: false, identicalInputs: false },
+    });
     expect(await transitionCheck(deps, issue.id)).toMatchObject({ result: false, reason: "fail_objects" });
   });
 
@@ -158,9 +163,9 @@ describe("runValidator (the arguments only)", () => {
     return {
       lines, resolved,
       deps: () => deps,
-      resolveIssueId: async (key) => {
+      resolveIssue: async (key) => {
         resolved.push(key);
-        return key === issue.key ? issue.id : "20000";
+        return key === issue.key ? { id: issue.id, projectId: issue.projectId } : { id: "20000", projectId: null };
       },
       nowMs: () => (t += 7),
       log: (line) => void lines.push(line),
@@ -208,7 +213,7 @@ describe("runValidator (the arguments only)", () => {
   test("a key that cannot be resolved blocks with the no-issue message and logs the cause", async () => {
     const deps = makeDeps();
     const e = env(deps, {
-      resolveIssueId: async () => {
+      resolveIssue: async () => {
         throw new Error("Jira work item CCR-1: HTTP 503");
       },
     });

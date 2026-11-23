@@ -190,7 +190,7 @@ async function mirrorCheck(env: DiagEnv, context: DiagContext) {
   if (!issue) return { ok: false, error: "the context names no work item" };
   // read as the app: only for a user who may edit the work item
   if (!(await env.actor(context)).canEdit) return NOT_PERMITTED;
-  const [mirror, store] = await Promise.all([env.gateway("buffer").readMirror(issue.id), gateForIssue(env.deps(), issue.id)]);
+  const [mirror, store] = await Promise.all([env.gateway("buffer").readMirror(issue.id), gateForIssue(env.deps(), issue)]);
   return { ok: true, issueKey: issue.key, property: "aiGate", mirror, store };
 }
 
@@ -211,7 +211,9 @@ async function forgeMirrorCheck(env: DiagEnv, context: DiagContext) {
   const gateway = env.gateway("buffer");
   await gateway.writeMirrorValue(issue.id, FORGED_MIRROR_VALUE);
   const deps = env.deps();
-  const [mirror, store, validator] = await Promise.all([gateway.readMirror(issue.id), gateForIssue(deps, issue.id), transitionCheck(deps, issue.id, issue.key)]);
+  const [mirror, store, validator] = await Promise.all([
+    gateway.readMirror(issue.id), gateForIssue(deps, issue), transitionCheck(deps, issue.id, issue.key, issue.projectId),
+  ]);
   return { ok: true, issueKey: issue.key, property: "aiGate", written: FORGED_MIRROR_VALUE, mirror, store, validator };
 }
 
@@ -233,14 +235,14 @@ async function readRun(env: DiagEnv, runId: unknown) {
   const { store } = env.deps();
   const run = await store.getRun(id);
   if (!run) return { ok: true, found: false, runId: id };
-  const rows = await store.listObjectRows(id);
+  const [rows, header] = await Promise.all([store.listObjectRows(id), store.getRunHeader(id)]);
   const verdicts = { fail: 0, review: 0, pass: 0 };
   for (const r of rows) verdicts[r.verdict] += 1;
   return {
     ok: true, found: true, runId: run.id, issueKey: run.issueKey, status: run.status, isDemo: run.isDemo, demoStep: run.demoStep,
     waveVerdict: run.waveVerdict, startedAt: run.startedAt, claimedAt: run.claimedAt, finishedAt: run.finishedAt,
     queuedSeconds: elapsed(run.startedAt, run.claimedAt), runSeconds: elapsed(run.claimedAt, run.finishedAt),
-    errorCode: run.errorCode, errorEn: run.errorEn, stats: run.auditHeader?.stats ?? null, objects: rows.length, verdicts,
+    errorCode: run.errorCode, errorEn: run.errorEn, stats: header?.stats ?? null, objectsTotal: run.objectsTotal, objects: rows.length, verdicts,
   };
 }
 
@@ -254,7 +256,7 @@ async function costCheck(env: DiagEnv, context: DiagContext, shape: unknown) {
     id: runId, issueId: runId, issueKey: "COST-1", projectId: `${COST_PREFIX}project`, status: "queued", isDemo: true, demoStep: 1,
     startedBy: str(context.accountId) ?? "diag", startedAt: now, claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
     oldAttachmentId: null, newAttachmentId: null, oldName: `${id}-old.zip`, newName: `${id}-new.zip`, sha256Old: "", sha256New: "",
-    identicalInputs: false, catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null,
+    identicalInputs: false, catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null, objectsTotal: null,
     errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
   };
   const created = await deps.store.createRun(run);

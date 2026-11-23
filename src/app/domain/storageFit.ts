@@ -4,8 +4,14 @@
 // (requestBytes, ruling P15 of plan 2, Task 8). These functions never change what they are given; they
 // return shortened copies. Verdicts, findings and their locations are never changed, only code
 // excerpts and the header's long lists. Pure; no Forge import (test/app/layering.test.ts).
+//
+// Since the final fix wave (I2) what is stored must also be readable again: a Forge SQL answer is
+// limited to 4 MiB and the panel's answer through invoke to 5 MB, and a finished run whose rows or
+// header could not be read back would make its work item unusable. So every stored value and every
+// listing a reader gets back is budgeted at write time, as its JSON times READ_ESCAPE_FACTOR, the
+// one figure of how much larger Forge SQL's answer may be than the JSON text (the read-back probe).
 import type { ObjectAudit } from "../../engine";
-import type { AuditHeader } from "./types";
+import type { AuditHeader, Decision, ObjectResult, ObjectRow } from "./types";
 
 /**
  * The most bytes one stored object audit, or a run's stored header, may take in its statement's
@@ -14,6 +20,25 @@ import type { AuditHeader } from "./types";
  * characters at most about 6 KiB as JSON, and the error texts of a finish a few KiB.
  */
 export const MAX_OBJECT_BYTES = 900_000;
+/**
+ * How many bytes of Forge SQL's answer one byte of a stored value's JSON text (as JSON.stringify
+ * writes it, UTF-8) may take: ONE factor for every read budget (final fix wave, I2). The read-back
+ * probe (src/app/forge/readProbe.ts) measures it on the site; until its figures are in, the worst
+ * case: 6, a `<` written as `\u003c`.
+ */
+export const READ_ESCAPE_FACTOR = 6;
+/** The most bytes one answer of Forge SQL that the app reads may take, as estimated here: 3 MiB, a quarter below the 4 MiB limit for the estimate's error. */
+export const READ_BUDGET_BYTES = 3 * 1024 * 1024;
+/** The most bytes the panel's answer (getPanel, through invoke, which is limited to 5 MB) may take, as estimated here. */
+export const PANEL_BUDGET_BYTES = 4_000_000;
+/**
+ * The most bytes one stored object audit or run header may take in its statement's request: the
+ * request's MAX_OBJECT_BYTES, or less when its answer (about the request's size, times
+ * READ_ESCAPE_FACTOR) would not fit READ_BUDGET_BYTES.
+ */
+export const MAX_STORED_BYTES = Math.min(MAX_OBJECT_BYTES, Math.floor(READ_BUDGET_BYTES / READ_ESCAPE_FACTOR));
+/** What one object of the panel's answer adds to its row: its latest decision, the person (an account id of up to 128 characters) and the time. */
+const PANEL_DECISION_BYTES = 256;
 /** An excerpt with more characters (code points) than this is shortened to its first EXCERPT_KEEP first. */
 export const EXCERPT_KEEP = 2_000;
 /** What follows a shortened excerpt. */
@@ -82,18 +107,19 @@ function mapExcerpts(audit: ObjectAudit, f: (excerpt: string) => string): { audi
 }
 
 /**
- * The audit as it can be stored. Within the limit it comes back as it is. Otherwise every excerpt
+ * The audit as it can be stored within `limit` (MAX_STORED_BYTES; the tests of the request measure pass
+ * MAX_OBJECT_BYTES). Within the limit it comes back as it is. Otherwise every excerpt
  * (`evidence.old_excerpt`, `evidence.new_excerpt`) longer than EXCERPT_KEEP characters is shortened to
  * them plus TRUNCATION_SUFFIX; if that is not enough, every non-empty excerpt becomes OMITTED_EXCERPT
  * (an empty one stays empty: nothing was left out). If even that does not fit, `fits` is false: the
  * caller must not store it (the run fails with `result_too_large`).
  */
-export function fitForStorage(audit: ObjectAudit): ObjectFit {
-  if (requestBytes(audit) <= MAX_OBJECT_BYTES) return { audit, truncated: false, fits: true };
+export function fitForStorage(audit: ObjectAudit, limit: number = MAX_STORED_BYTES): ObjectFit {
+  if (requestBytes(audit) <= limit) return { audit, truncated: false, fits: true };
   const shortened = mapExcerpts(audit, shorten);
-  if (shortened.changed && requestBytes(shortened.audit) <= MAX_OBJECT_BYTES) return { audit: shortened.audit, truncated: true, fits: true };
+  if (shortened.changed && requestBytes(shortened.audit) <= limit) return { audit: shortened.audit, truncated: true, fits: true };
   const omitted = mapExcerpts(audit, omit);
-  return { audit: omitted.audit, truncated: omitted.changed, fits: requestBytes(omitted.audit) <= MAX_OBJECT_BYTES };
+  return { audit: omitted.audit, truncated: omitted.changed, fits: requestBytes(omitted.audit) <= limit };
 }
 
 const plural = (n: number, one: string, many: string): string => (n === 1 ? one : many);
@@ -135,7 +161,7 @@ function cutLists(header: AuditHeader, keep: number): AuditHeader {
 }
 
 /**
- * The run's header as it can be stored. Within the limit it comes back as it is. Otherwise its two long
+ * The run's header as it can be stored within `limit` (MAX_STORED_BYTES, as fitForStorage's). Within the limit it comes back as it is. Otherwise its two long
  * lists, the serializer warnings (both languages) and `policy_result.dropped`, keep their first 1,000
  * entries, then 100, 10 or none, the first of these that fits, and each cut list ends with one count
  * line that says how many entries were left out (in the dropped list an entry whose rule id and tag
@@ -145,14 +171,58 @@ function cutLists(header: AuditHeader, keep: number): AuditHeader {
  * change. `fits` is false when even empty lists do not fit (not possible with a wave name from
  * buildWaveConfig).
  */
-export function fitHeaderForStorage(header: AuditHeader): HeaderFit {
-  if (requestBytes(header) <= MAX_OBJECT_BYTES) return { header, truncated: false, fits: true };
+export function fitHeaderForStorage(header: AuditHeader, limit: number = MAX_STORED_BYTES): HeaderFit {
+  if (requestBytes(header) <= limit) return { header, truncated: false, fits: true };
   let cut = header;
   for (const keep of HEADER_KEEP) {
     cut = cutLists(header, keep);
-    if (requestBytes(cut) <= MAX_OBJECT_BYTES) return { header: cut, truncated: true, fits: true };
+    if (requestBytes(cut) <= limit) return { header: cut, truncated: true, fits: true };
   }
   const f = header.footer;
   const hadEntries = header.policy_result.dropped.length + f.serializer_warnings_en.length + f.serializer_warnings_de.length > 0;
   return { header: cut, truncated: hadEntries, fits: false };
+}
+
+// ---- read-back budgets (final fix wave, I2) ----------------------------------------------------------
+
+/** The estimated answer of a listing of `items` from Forge SQL: their JSON times READ_ESCAPE_FACTOR. */
+export function listingReadBytes(items: readonly unknown[]): number {
+  return jsonBytes(items) * READ_ESCAPE_FACTOR;
+}
+
+/**
+ * The estimated size of the panel's answer for a done run with `rows` and `header` (no Forge SQL
+ * escaping: the answer is the app's own JSON): every row with its latest decision at its largest, and
+ * the header's serializer warnings, which the panel shows.
+ */
+export function panelReadBytes(rows: readonly ObjectRow[], header: AuditHeader): number {
+  const f = header.footer;
+  return jsonBytes(rows) + rows.length * PANEL_DECISION_BYTES + jsonBytes([f.serializer_warnings_en, f.serializer_warnings_de, header.stats]);
+}
+
+/** The row a listing gives of a stored result: every field but `audit` and `truncated`. */
+export function rowOfResult(r: ObjectResult): ObjectRow {
+  return {
+    runId: r.runId, seq: r.seq, objType: r.objType, objName: r.objName, change: r.change, verdict: r.verdict,
+    fails: r.fails, reviews: r.reviews, infos: r.infos, notAudited: r.notAudited, fileHashOld: r.fileHashOld, fileHashNew: r.fileHashNew,
+  };
+}
+
+/**
+ * Whether the stored result of a run can be read back by every reader (final fix wave, I2): the row
+ * listing (Store.listObjectRows, which the gate, the panel, the validator, the agent and the record
+ * read) within READ_BUDGET_BYTES, and the panel's answer within PANEL_BUDGET_BYTES. A run whose result
+ * does not fit fails with `result_too_large`, so that a finished run never locks its work item.
+ */
+export function resultFitsReadBack(rows: readonly ObjectRow[], header: AuditHeader): boolean {
+  return listingReadBytes(rows) <= READ_BUDGET_BYTES && panelReadBytes(rows, header) <= PANEL_BUDGET_BYTES;
+}
+
+/**
+ * Whether a run's decisions with one more, `next`, can still be read back in one listing
+ * (Store.listDecisions) within READ_BUDGET_BYTES (final fix wave, M15): decide refuses the decision
+ * that would not fit, so that a run can never hold more decisions than its readers can read.
+ */
+export function decisionsFitReadBack(decisions: readonly Decision[], next: Decision): boolean {
+  return listingReadBytes([...decisions, next]) <= READ_BUDGET_BYTES;
 }

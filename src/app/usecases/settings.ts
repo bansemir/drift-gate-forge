@@ -1,53 +1,57 @@
-// The project's settings (plan 2, Task 13; spec 5.3 item 4, 5.9): independent approval, on by default.
-// Only a person who may administer the project in Jira may change it: a project admin or a Jira admin
+// The project's settings (plan 2, Task 13; spec 5.3 item 4, 5.9): independent approval, on by default,
+// and since the final fix wave "Allow demo runs" (I1: the user's decision of 2026-11-23, on by default,
+// so that a judge can start at once; a project admin switches it off for a real project). Only a
+// person who may administer the project in Jira may change them: a project admin or a Jira admin
 // (ruling P22). The resolver reads the project from the Forge context (never from the payload) and
-// whether the user may administer that project from Jira as the user (ruling F10);
-// a display condition would be no protection (digest section 4). The Confluence space of spec 5.7 is
-// plan 3's; saving the toggle keeps whatever is stored for it. No Forge import
-// (test/app/layering.test.ts).
+// whether the user may administer that project from Jira as the user (ruling F10); a display
+// condition would be no protection (digest section 4). Each setter writes only its own setting
+// (ruling P24: Store.updateSettings), so that the two toggles, and plan 3's Confluence space, never
+// overwrite each other. No Forge import (test/app/layering.test.ts).
 import type { Settings } from "../domain/types";
 import type { Deps } from "../ports";
 
-export type SaveSettingsResult = { ok: true } | { ok: false; reason: "not_permitted" };
-
-/** The project's settings; a project without saved settings has independent approval on. */
+/** The project's settings; a project without saved settings has both toggles on. */
 export async function getSettings(deps: Deps, projectId: string): Promise<Settings> {
   return deps.store.getSettings(projectId);
 }
 
-/** Saves `s` over the project's settings when the user administers the project; refused, and nothing written, otherwise. */
-export async function saveSettings(deps: Deps, isProjectAdmin: boolean, s: Settings): Promise<SaveSettingsResult> {
-  if (!isProjectAdmin) return { ok: false, reason: "not_permitted" };
-  await deps.store.saveSettings({ projectId: s.projectId, independentApproval: s.independentApproval, confluenceSpaceId: s.confluenceSpaceId });
-  return { ok: true };
-}
-
 /**
  * What the settings page shows: `ready` false while the store's schema is not there (nothing else is
- * read then, and nothing can be changed); the project's independent approval; and whether the user
- * may change it.
+ * read then, and nothing can be changed); the project's two toggles; and whether the user may change
+ * them.
  */
-export interface SettingsPageState { ready: boolean; independentApproval: boolean; canChange: boolean }
+export interface SettingsPageState { ready: boolean; independentApproval: boolean; allowDemoRuns: boolean; canChange: boolean }
 
 export async function getSettingsPage(deps: Deps, isProjectAdmin: boolean, projectId: string): Promise<SettingsPageState> {
-  if (!(await deps.store.ready())) return { ready: false, independentApproval: true, canChange: false };
+  if (!(await deps.store.ready())) return { ready: false, independentApproval: true, allowDemoRuns: true, canChange: false };
   const s = await getSettings(deps, projectId);
-  return { ready: true, independentApproval: s.independentApproval, canChange: isProjectAdmin };
+  return { ready: true, independentApproval: s.independentApproval, allowDemoRuns: s.allowDemoRuns, canChange: isProjectAdmin };
+}
+
+/** A setting the settings page's toggles change. */
+export type SettingKey = "independentApproval" | "allowDemoRuns";
+export type SetSettingResult = { ok: true; setting: SettingKey; on: boolean } | { ok: false; reason: "not_permitted" };
+
+/** Writes one setting of the project when the user administers it; refused, and nothing written, otherwise. */
+async function setSetting(deps: Deps, isProjectAdmin: boolean, projectId: string, setting: SettingKey, on: boolean): Promise<SetSettingResult> {
+  if (!isProjectAdmin) return { ok: false, reason: "not_permitted" };
+  await deps.store.updateSettings(projectId, setting === "independentApproval" ? { independentApproval: on } : { allowDemoRuns: on });
+  return { ok: true, setting, on };
 }
 
 /**
- * The settings page's toggle: independent approval of the project set to `on` by a project admin. The
- * refusal comes before anything is read; the other settings are kept as stored. Changing it changes
+ * Independent approval of the project set to `on` by a person who administers it. Changing it changes
  * no gate: it decides who may decide from now on, and decisions already made stand as recorded.
  */
-export async function setIndependentApproval(
-  deps: Deps,
-  isProjectAdmin: boolean,
-  projectId: string,
-  on: boolean,
-): Promise<{ ok: true; independentApproval: boolean } | { ok: false; reason: "not_permitted" }> {
-  if (!isProjectAdmin) return { ok: false, reason: "not_permitted" };
-  const current = await getSettings(deps, projectId);
-  const saved = await saveSettings(deps, true, { ...current, projectId, independentApproval: on });
-  return saved.ok ? { ok: true, independentApproval: on } : saved;
+export function setIndependentApproval(deps: Deps, isProjectAdmin: boolean, projectId: string, on: boolean): Promise<SetSettingResult> {
+  return setSetting(deps, isProjectAdmin, projectId, "independentApproval", on);
+}
+
+/**
+ * "Allow demo runs" of the project set to `on` by a person who administers it (final fix wave, I1).
+ * While it is off, a demo run cannot be started, and an existing demo run never clears the gate
+ * (ruling P23); switching it on again lets such a run's gate count as before.
+ */
+export function setAllowDemoRuns(deps: Deps, isProjectAdmin: boolean, projectId: string, on: boolean): Promise<SetSettingResult> {
+  return setSetting(deps, isProjectAdmin, projectId, "allowDemoRuns", on);
 }
