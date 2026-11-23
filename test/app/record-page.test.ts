@@ -9,7 +9,7 @@ import { fitHeaderForStorage } from "../../src/app/domain/storageFit";
 import type { Decision, ObjectResult, Run } from "../../src/app/domain/types";
 import { decide } from "../../src/app/usecases/decide";
 import { getPanelState } from "../../src/app/usecases/panel";
-import { defaultWaveConfig, DOC_REFERENCES, runAudit } from "../../src/engine";
+import { defaultWaveConfig, DOC_REFERENCES, REPORT_TEXTS, runAudit } from "../../src/engine";
 import type { Language, ObjectAudit, WaveAudit } from "../../src/engine";
 import { buildZip, progFiles } from "../engine/helpers/fixtureBuilder";
 import { demoRun, recordScenarios, storedRun, unknownObject } from "../helpers/recordScenarios";
@@ -165,6 +165,15 @@ function xmlReadable(s: string): string {
     .replace(/\r\n?/g, "\n");
 }
 
+/** The engine's report text `key` in `lang`, from its catalog. */
+function engineText(key: string, lang: Language): string {
+  const e = REPORT_TEXTS.get(key);
+  if (!e) throw new Error(`no report text ${key}`);
+  return lang === "de" ? e.text_de : e.text_en;
+}
+/** The engine's prose that the page shows when the run has a report (ruling P3-1). */
+const ENGINE_PROSE = ["vor_abnahme", "vor_abnahme_sap_roadmap", "vor_abnahme_onapsis", "disclaimer_heuristic", "disclaimer_art4"] as const;
+
 function excerpts(o: readonly ObjectResult[]): string[] {
   return o.flatMap((x) => x.audit.findings.flatMap((f) => [f.evidence.old_excerpt, f.evidence.new_excerpt].filter((e) => e !== "")));
 }
@@ -197,6 +206,12 @@ describe("one record model under the Markdown record and the page (F1)", () => {
       expect(text, s.name).toContain(model.texts.intro);
       expect(text, s.name).toContain(model.texts.trademark);
       expect(markdown, s.name).toContain(model.texts.trademark);
+      // the engine's prose is on the page exactly when the Markdown record has it (a run with a report); the scope line never
+      for (const key of ENGINE_PROSE) expect(text.includes(engineText(key, s.lang)), `${s.name}: ${key}`).toBe(markdown.includes(engineText(key, s.lang)));
+      for (const lang of ["en", "de"] as const) {
+        expect(text, s.name).not.toContain(engineText("report_intro", lang));
+        expect(markdown, s.name).not.toContain(engineText("report_intro", lang));
+      }
     }
   });
 
@@ -288,7 +303,7 @@ describe("the page's content", () => {
     expect(recordTitle(run)).toBe(page.title);
     expect(page.level).toBe("full");
     const headings = [...page.body.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]);
-    expect(headings).toEqual(["Summary", "Decisions", "Objects", "Findings", "Format drift notes", "Not audited", "Policy result", "Method and limits", "Record data"]);
+    expect(headings).toEqual(["Summary", "Decisions", "Objects", "Findings", "Format drift notes", "Not audited", "Policy result", engineText("vor_abnahme", "en"), "Method and limits", "Record data"]);
     expect(page.body).toContain('<ac:link><ri:user ri:account-id="acc-bob"/></ac:link>');
     expect(page.body).toContain('<ac:link><ri:user ri:account-id="acc-alice"/></ac:link>');
     expect(page.body).toContain("see &lt;ticket&gt; &amp; &quot;note&quot;");
@@ -356,7 +371,7 @@ describe("the page's content", () => {
   test("German headings, the demo marker and the self-approval note", () => {
     const page = pageOf({ ...run, isDemo: true, demoStep: 1 }, objects, [{ ...decision, decision: "approved", selfApproval: true }], "de");
     const headings = [...page.body.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]);
-    expect(headings).toEqual(["Zusammenfassung", "Entscheidungen", "Objekte", "Befunde", "Format-Drift-Hinweise", "Nicht gepr\u00fcft", "Policy-Ergebnis", "Methode und Grenzen", "Protokolldaten"]);
+    expect(headings).toEqual(["Zusammenfassung", "Entscheidungen", "Objekte", "Befunde", "Format-Drift-Hinweise", "Nicht gepr\u00fcft", "Policy-Ergebnis", engineText("vor_abnahme", "de"), "Methode und Grenzen", "Protokolldaten"]);
     const p = parse(page.body);
     expect(p.text).toContain("Demodaten:");
     expect(p.text).toContain("Selbstfreigabe");
@@ -364,6 +379,37 @@ describe("the page's content", () => {
     // an approval does not clear a FAIL object: the gate is blocked, the decision's own word is green
     expect(p.macros[0]).toEqual({ name: "status", params: { colour: "Red", title: "GESPERRT" } });
     expect(p.macros).toContainEqual({ name: "status", params: { colour: "Green", title: "FREIGEGEBEN" } });
+  });
+
+  test("the engine's 'Verify before acceptance' and methodology, in the page's language, from the engine's texts by key; never the scope line (P3-1)", () => {
+    for (const lang of ["en", "de"] as const) {
+      const other = lang === "en" ? "de" : "en";
+      const x = buildRecordModel(run, objects, [decision], lang, ALLOWED).texts;
+      const body = pageOf(run, objects, [decision], lang).body;
+      const at = (heading: string): number => body.indexOf(`<h2>${xmlEscape(heading)}</h2>`);
+      const verify = engineText("vor_abnahme", lang);
+      // "Verify before acceptance" is its own section, after the policy result and before the method, as in the engine's report
+      expect(at(x.page.policy)).toBeGreaterThan(0);
+      expect(at(verify)).toBeGreaterThan(at(x.page.policy));
+      expect(at(x.page.method)).toBeGreaterThan(at(verify));
+      const verifyText = parse(body.slice(at(verify), at(x.page.method))).text;
+      for (const key of ["vor_abnahme_sap_roadmap", "vor_abnahme_onapsis"]) {
+        expect(verifyText, lang).toContain(engineText(key, lang));
+        expect(verifyText, lang).not.toContain(engineText(key, other));
+      }
+      // the method: the app's honesty boundary, the heuristic disclaimer, the Art. 4 sentence, the trademark line, in this order
+      const method = parse(body.slice(at(x.page.method), at(x.page.data))).text;
+      const order = [x.intro, engineText("disclaimer_heuristic", lang), engineText("disclaimer_art4", lang), x.trademark].map((t) => method.indexOf(t));
+      expect(order.every((i) => i >= 0), lang).toBe(true);
+      expect([...order].sort((a, b) => a - b)).toEqual(order);
+      for (const key of ["disclaimer_heuristic", "disclaimer_art4"]) expect(method, lang).not.toContain(engineText(key, other));
+      // never the engine's scope line, in either language
+      const all = parse(body).text;
+      for (const l of ["en", "de"] as const) expect(all, lang).not.toContain(engineText("report_intro", l));
+    }
+    // a run without an engine report shows none of the engine's prose, as the Markdown record
+    const failed = parse(pageOf({ ...run, status: "failed", auditHeader: null }, [], [], "de").body).text;
+    for (const key of ENGINE_PROSE) expect(failed).not.toContain(engineText(key, "de"));
   });
 
   test("the wording rules (handoff section 7) in both languages", async () => {

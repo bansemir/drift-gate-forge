@@ -2287,3 +2287,21 @@ Brief: `.superpowers/sdd/2026-11-21-drift-gate-cut-b/task-2-brief.md`, with the 
 **Verification.** `npm test` 6,976 passed in 45 files under Node 26.13.1 and under Node 24.22.3 (6,958 at `bba8806`, +18 `record-page.test.ts`; no output noise); `npm run typecheck` and `npm run lint` exit 0; the byte check prints nothing, over the tracked and the new files; the engine is untouched. Mutation checks (each reverted): cdata without the split, xmlEscape without `"`, no forbidden-code-point replacement, the budget by `body.length`, the gate ignoring `options.rules`, and no bidi strip in the page each turn tests red.
 
 **For Task 3.** Show a panel notice for `level` other than `full` and a distinct `recordNotice` for `ok: false`; keep the version message within `PAGE_REQUEST_RESERVE`; on the site check that the mentions render (account ids, and whether Confluence notifies the mentioned people on create), that a code body holding `]]>` (two CDATA sections) renders as one block, and whether `language=abap` is accepted.
+
+### Fix: the engine's methodology and "Verify before acceptance" on the page (ruling P3-1)
+
+The coordinator's ruling P3-1 on concern 4 (spec §5.7 lists "methodology with the honesty boundary"; the user chose full content) reverses deviation 6 above.
+- `src/engine/index.ts` re-exports `REPORT_TEXTS` from `./rules/catalogs`: a pure re-export. It adds no logic and changes no behaviour; the reference parity is untouched. `test/engine/api.test.ts` pins the public surface with it (now fourteen names), and the README's engine API table lists it in one row ("the fourteen names below").
+- The page renders, only when the run has an engine report (as the Markdown record does), the engine's texts by key, in the page's language, never a copy (`engineText` in `recordPage.ts`):
+  - after the policy result, the section `vor_abnahme` ("Verify before acceptance" / "Vor Abnahme prüfen") with `vor_abnahme_sap_roadmap` and `vor_abnahme_onapsis`, the engine report's order;
+  - in "Method and limits", after the app's honesty boundary: `disclaimer_heuristic` and `disclaimer_art4`, then the trademark line. The heading stays the app's.
+- "The run's language" is read as the page's language, which the Markdown record also uses for the engine report (`renderMarkdown(report, lang)`), so that one page never mixes languages.
+- Tests: a new test in EN and DE checks the section's place, both items, the method's order (intro, disclaimer, Art. 4 sentence, trademark), no text of the other language, no `report_intro` in either language, and no engine prose on a run without a report. The F1 parity test now checks, for all 23 scenarios, that each engine text is on the page exactly when the Markdown record has it, and that neither holds a scope line. Both heading lists gained the section. RED against the committed page code: 4 failed, 15 passed (19); GREEN after.
+- The Markdown record is byte-identical: digest pin green, and the full dump of the 23 scenarios compares equal with `cmp` against the one taken at `bba8806`.
+- Verification: `npm test` 6,977 passed in 45 files under Node 26.13.1 and 24.22.3; typecheck and lint exit 0; the byte check is clean; `git diff src/engine` is that one export line.
+
+**Open for Task 3's site step (rulings of the coordinator, 2026-11-23).**
+1. P3-2: the decision's person and the run's starter stay user mentions for now. Task 3 checks on the site whether Confluence notifies the mentioned people when the page is created or updated, and whether `ri:account-id` renders. The fallback is plain account ids, a one-line change in `mention`.
+2. Code language: try `language=abap` on the real page first, then `text`; keep the parameter out if neither renders.
+3. An excerpt holding `]]>` (two CDATA sections in one `ac:plain-text-body`): check that Confluence shows one intact block.
+4. F4's site check: CCR-5's 1,000-object run written as a page, to see the budget (4.5 MB request bytes) against the real limit and any proxy overhead.

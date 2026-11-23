@@ -8,7 +8,11 @@
 // the executive summary, the wave statistics, the verdict overview, the findings of every object that
 // has findings with their evidence and documentation anchors, the format-drift notes, the not-audited
 // objects, the policy result, the serializer warnings and the audit time), and never the engine's
-// report_intro (the user's decision of 2026-11-23: no scope line). The cut header's pseudo entry of
+// report_intro (the user's decision of 2026-11-23: no scope line). Where the page says what the engine's
+// report says in prose, the methodology (the heuristic disclaimer and the EU AI Act Art. 4 sentence)
+// and "Verify before acceptance", it takes the engine's own texts by key from REPORT_TEXTS (ruling
+// P3-1), never a copy, and only when the run has an engine report, as the Markdown record does.
+// The cut header's pseudo entry of
 // `policy_result.dropped` (rule id "\u2026", storageFit.ts) is rendered as an entry like any other and is
 // never looked up as a rule.
 //
@@ -28,7 +32,7 @@
 // excerpts, then with the findings as rule, severity and location only; when even that does not fit,
 // there is no page, and buildRecordPage says so. The Markdown record attached to the work item always
 // holds everything; the shortened page says where to find it.
-import { DOC_REFERENCES } from "../../engine";
+import { DOC_REFERENCES, REPORT_TEXTS } from "../../engine";
 import type { Finding, Language, ObjectAudit, WaveAudit } from "../../engine";
 import { agentChange } from "./agentViews";
 import { buildRecordModel, fillTemplate, withoutBidiControls } from "./record";
@@ -168,6 +172,17 @@ function noticeXml(n: Pick<RecordNotice, "lead" | "text"> & Partial<RecordNotice
 
 const objectName = (o: Pick<ObjectAudit, "obj_type" | "obj_name">): string => `${o.obj_type} ${o.obj_name}`;
 
+/**
+ * The engine's report text `key` in `lang` (REPORT_TEXTS, the texts renderMarkdown uses; ruling P3-1:
+ * the page names the key, it never copies the text). A key the catalog does not hold is a programming
+ * error and throws, as renderMarkdown's lookup does.
+ */
+function engineText(key: string, lang: Language): string {
+  const entry = REPORT_TEXTS.get(key);
+  if (entry === undefined) throw new Error(`The engine's report texts hold no ${key}`);
+  return lang === "de" ? entry.text_de : entry.text_en;
+}
+
 // ---- the sections ------------------------------------------------------------------------------------
 
 /** The page's body for `model` at `level`, in the order of the plan's brief with ruling F2's sections. */
@@ -202,11 +217,15 @@ function renderPage(m: RecordModel, level: RecordPageLevel): string {
     out.push(h2(p.formatDrift), formatDriftOf(m.report, m.lang, x));
     out.push(h2(p.notAudited), notAuditedOf(m.report, m.lang, x));
     out.push(h2(p.policy), policyOf(m.report, x));
+    // the engine report's "Verify before acceptance", in its place after the policy result
+    out.push(h2(engineText("vor_abnahme", m.lang)), list(["vor_abnahme_sap_roadmap", "vor_abnahme_onapsis"].map((k) => xmlEscape(engineText(k, m.lang)))));
   } else {
     out.push(para(x.noReport));
   }
 
-  out.push(h2(p.method), para(x.intro), para(x.trademark));
+  // the app's honesty boundary, then the engine report's methodology (the heuristic disclaimer and the Art. 4 sentence), then the trademark line
+  const methodology = m.report === null ? [] : ["disclaimer_heuristic", "disclaimer_art4"].map((k) => para(engineText(k, m.lang)));
+  out.push(h2(p.method), para(x.intro), ...methodology, para(x.trademark));
 
   const lines = m.runLines.map((line) => line.map(partXml).join(""));
   if (m.report !== null) lines.push(`${xmlEscape(p.auditTime)}: ${valueXml(m.report.footer.timestamp_utc)}`);

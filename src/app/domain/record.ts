@@ -30,7 +30,8 @@
 // toolkit numbering. withoutScopeLine removes exactly that prefix, by position, and keeps the title;
 // a test pins that renderMarkdown starts with it in both languages, so a catalog change fails the test
 // instead of leaving the line in or cutting archive text. The Confluence page never uses the report's
-// text at all: it renders the audit's fields itself.
+// Markdown: it renders the audit's fields itself and takes the engine's methodology and "Verify before
+// acceptance" texts from REPORT_TEXTS by key (ruling P3-1), never the report_intro.
 import { renderMarkdown } from "../../engine";
 import type { Finding, FindingSeverity, Language, ObjectVerdict, Producer, WaveAudit } from "../../engine";
 import type { AgentChange } from "./agentViews";

@@ -17,7 +17,7 @@ const NEW = "REPORT zdemo.\nSELECT * FROM ztab INTO TABLE @DATA(lt) WHERE a = 1.
 test("the public surface is exactly the documented one", () => {
   expect(Object.keys(engine).sort()).toEqual([
     "CATALOG_VERSION", "DEFAULT_LIMITS", "DOC_REFERENCES", "DRIFT_RULES", "ENGINE_VERSION",
-    "EngineInputError", "RULES_BY_ID", "checkObjectPair", "defaultWaveConfig",
+    "EngineInputError", "REPORT_TEXTS", "RULES_BY_ID", "checkObjectPair", "defaultWaveConfig",
     "objectFileHashes", "renderMarkdown", "runAudit", "validateArchive",
   ]);
 });
