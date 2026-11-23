@@ -2211,3 +2211,17 @@ The user approved the scope set (the plan's six) and the compatibility block; th
 - The upgrade trigger ran: `{"event":"migrations_applied","applied":[]}` at 20:00:29Z (nothing new to apply). `DRIFT_GATE_DEV_CHECKS` is still `on` for development.
 
 Next: the coordinator re-consents in the browser and checks the not-connected state on the site.
+
+### Site check before connecting (the coordinator, 2026-11-23 about 21:30 CET, dev 6.0.0)
+
+- No new consent prompt after the major upgrade: the GEC-1 panel loaded at once. The settings page (CCR) loads with both toggles.
+- The record section shows the new `record.hint` and the line "Confluence is not connected to this app. The record is attached to the work item as a Markdown file."
+- `diag contexts`, the resolver's view: `connected: false`. `getAppContext().installation`: ari `ari:cloud:ecosystem::installation/399f8f70-9908-48a0-bdaa-cc9769960592`, one context. Its string form is `ari:cloud:jira:9c15d004-ff65-479e-8ad1-673c8351f298:workspace/bbd70bd8-ea4d-4f3e-8191-ca547beb347c`, `resourceOwner` `"jira"` (lower case), `cloudId` `9c15d004-...`, own keys `cloudId`, `workspaceId`, `resourceOwner`, `toString`. The resolver context's `installation` names the same ari.
+- The consumer's view, the log line `contexts_probe` at 20:29:30Z: the same single Jira context, `connected: false`. So a queue consumer reads `getAppContext().installation.contexts` like a resolver (F24 item 2, C38), at least before connecting.
+- `diag confluenceProbe` without a space: the read as the app answered **HTTP 403 Forbidden `{"code":403,"message":"The app is not installed on this instance"}`**, as a plain response (no `ProxyRequestError`). This is the not-connected answer of `requestConfluence` from a Jira module (F24 item 5).
+
+### Phase 3: Confluence connected (2026-11-23, about 20:30Z)
+
+The user approved connecting Confluence on the demo site for the development environment. Under Node 24.22.3, `npx forge install -p Confluence -s one-atlas-ctzy.atlassian.net -e development --confirm-scopes --non-interactive` (the command the phase 2 upgrade printed, plus the two flags) printed "This app will be installed into Confluence", the six scopes, and "Install in Confluence complete!". `npx forge install list`: the same installation `399f8f70-...`, development, version 6, Up-to-date, now "Connected to" one-atlas-ctzy.atlassian.net: Jira (required) and one-atlas-ctzy.atlassian.net: Confluence. The install trigger ran the migrations (`migrations_applied: []`, 20:31:25Z). One installation id for both products, as the digest says.
+
+Next: the coordinator runs `diag contexts` and `diag confluenceProbe` with a space on the site; phase 4 records the after state.
