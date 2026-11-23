@@ -256,5 +256,18 @@ export function decideArea(detail: Pick<ObjectDetail, "object" | "decide">): { k
   return { kind: "refusal", key: refusalKey(detail.decide.reason) };
 }
 
+/**
+ * The text of an input event of a Textfield or TextArea: `event.target.value` when it is a string,
+ * else "". The panel's text fields are uncontrolled (`defaultValue`, never `value`): UI Kit renders
+ * through the bridge, so a controlled field whose value makes a round trip through the app's state
+ * on every keystroke loses keystrokes when the reader types fast (SITE step 4 of plan 2, Task 10).
+ * Each change event carries the field's whole text, so the last one read is the field's text.
+ */
+export function inputValue(event: unknown): string {
+  const target: unknown = typeof event === "object" && event !== null ? (event as { target?: unknown }).target : undefined;
+  const value: unknown = typeof target === "object" && target !== null ? (target as { value?: unknown }).value : undefined;
+  return typeof value === "string" ? value : "";
+}
+
 /** The work item link of a history entry: Jira's own browse path on the site. */
 export const browsePath = (issueKey: string): string => `/browse/${encodeURIComponent(issueKey)}`;

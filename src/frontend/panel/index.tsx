@@ -21,7 +21,7 @@ import { DecisionLine, ObjectModal } from "./ObjectModal";
 import { StartControls } from "./StartControls";
 import {
   COMMENT_MAX, decisionState, DECISION_STATES, demoSteps, findingCounts, gateLine, isActive, MAX_POLLS, noticeKey, objectSubline, phaseOf,
-  POLL_MS, refusalKey, rowKey, runErrorText, runLines, shownNotices, summaryLines, type T, verdictAppearance, verdictKey, errorKey,
+  POLL_MS, inputValue, refusalKey, rowKey, runErrorText, runLines, shownNotices, summaryLines, type T, verdictAppearance, verdictKey, errorKey,
 } from "./view";
 
 type Load = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; panel: Panel };
@@ -317,8 +317,8 @@ function WaveAck({ panel, run, t, locale, lang, busy, onAcknowledge }: WaveAckPr
         <Stack space="space.100">
           <Label labelFor="drift-gate-ack-comment">{t("label.comment")}</Label>
           <TextArea
-            id="drift-gate-ack-comment" value={comment} maxLength={COMMENT_MAX} minimumRows={2} resize="smart" isDisabled={busy}
-            onChange={(e) => setComment(String(e.target.value ?? ""))}
+            id="drift-gate-ack-comment" defaultValue="" maxLength={COMMENT_MAX} minimumRows={2} resize="smart" isDisabled={busy}
+            onChange={(e) => setComment(inputValue(e))}
           />
           <Inline>
             <LoadingButton appearance="primary" isLoading={busy} isDisabled={busy} onClick={() => onAcknowledge(run.id, comment)}>

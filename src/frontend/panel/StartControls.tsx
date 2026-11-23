@@ -1,12 +1,14 @@
 // The start controls (plan 2, Task 10; spec 5.3 item 1): two selects over the work item's .zip
 // attachments labelled before and after, the wave name, the declared producer, the start button,
 // and the demo actions (ruling F4a). Everything is disabled with the not_permitted text when the
-// reader may not start; the backend checks the same rules again.
+// reader may not start; the backend checks the same rules again. The wave name field is
+// uncontrolled (view.ts inputValue: a controlled field loses keystrokes through UI Kit's bridge),
+// and every state update is functional, so that events in quick succession never undo each other.
 import React, { useState } from "react";
 import { HelperMessage, Inline, Label, LoadingButton, Select, Stack, Text, Textfield, Heading } from "@forge/react";
 import type { PanelState } from "../../app/usecases/panel";
 import type { Producer } from "../../engine";
-import { attachmentLabel, PRODUCERS, producerKey, startPayload, type StartSelection, type T, WAVE_NAME_MAX } from "./view";
+import { attachmentLabel, inputValue, PRODUCERS, producerKey, startPayload, type StartSelection, type T, WAVE_NAME_MAX } from "./view";
 
 type Option = { label: string; value: string };
 
@@ -45,7 +47,7 @@ export function StartControls({ state, demo, showForm, t, locale, busy, onStart,
             <Select
               id="drift-gate-before" options={options} value={chosen(sel.before)} placeholder={t("label.choose_attachment")}
               isDisabled={disabled || options.length === 0}
-              onChange={(o: Option | null) => setSel({ ...sel, before: o?.value ?? null })}
+              onChange={(o: Option | null) => setSel((s) => ({ ...s, before: o?.value ?? null }))}
             />
           </Stack>
           <Stack space="space.050">
@@ -53,15 +55,18 @@ export function StartControls({ state, demo, showForm, t, locale, busy, onStart,
             <Select
               id="drift-gate-after" options={options} value={chosen(sel.after)} placeholder={t("label.choose_attachment")}
               isDisabled={disabled || options.length === 0}
-              onChange={(o: Option | null) => setSel({ ...sel, after: o?.value ?? null })}
+              onChange={(o: Option | null) => setSel((s) => ({ ...s, after: o?.value ?? null }))}
             />
           </Stack>
           {sel.before !== null && sel.before === sel.after && <Text size="small" color="color.text.subtle">{t("start.same_attachment")}</Text>}
           <Stack space="space.050">
             <Label labelFor="drift-gate-wave">{t("label.wave_name")}</Label>
             <Textfield
-              id="drift-gate-wave" value={sel.waveName} maxLength={WAVE_NAME_MAX} placeholder={t("label.wave_name_placeholder")} isDisabled={disabled}
-              onChange={(e) => setSel({ ...sel, waveName: String(e.target.value ?? "") })}
+              id="drift-gate-wave" defaultValue="" maxLength={WAVE_NAME_MAX} placeholder={t("label.wave_name_placeholder")} isDisabled={disabled}
+              onChange={(e) => {
+                const waveName = inputValue(e);
+                setSel((s) => ({ ...s, waveName }));
+              }}
             />
             <HelperMessage>{t("label.wave_name_help")}</HelperMessage>
           </Stack>
@@ -69,7 +74,7 @@ export function StartControls({ state, demo, showForm, t, locale, busy, onStart,
             <Label labelFor="drift-gate-producer">{t("label.producer")}</Label>
             <Select
               id="drift-gate-producer" options={producers} value={producers.find((p) => p.value === sel.producer) ?? null} isDisabled={disabled}
-              onChange={(o: Option | null) => setSel({ ...sel, producer: (o?.value ?? "unknown") as Producer })}
+              onChange={(o: Option | null) => setSel((s) => ({ ...s, producer: (o?.value ?? "unknown") as Producer }))}
             />
             <HelperMessage>{t("label.producer_help")}</HelperMessage>
           </Stack>

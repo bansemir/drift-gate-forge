@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { DEMO_NEW, DEMO_OLD } from "../../src/app/demo/demoWave";
 import type { GateState } from "../../src/app/domain/types";
@@ -11,10 +12,11 @@ import { startDemoRun, startRun } from "../../src/app/usecases/startRun";
 import { defaultWaveConfig } from "../../src/engine";
 import type { Finding } from "../../src/engine";
 import {
-  attachmentLabel, browsePath, decideArea, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive, locationText,
+  attachmentLabel, browsePath, decideArea, inputValue, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive, locationText,
   objectSubline, phaseOf, refusalKey, runErrorText, runLines, shownNotices, startPayload, summaryLines, verdictAppearance, verdictKey,
   verdictTally,
 } from "../../src/frontend/panel/view";
+import { listFiles } from "../helpers/files";
 
 // The panel's state-to-view mapping (plan 2, Task 10; src/frontend/panel/view.ts) over the states
 // that getPanelState gives for the demo and for runs on attachments, with the English texts.
@@ -250,5 +252,70 @@ describe("the object detail", () => {
   test("history links go to the work item's browse path", () => {
     expect(browsePath("CCR-1")).toBe("/browse/CCR-1");
     expect(browsePath("A B/../x")).toBe("/browse/A%20B%2F..%2Fx");
+  });
+});
+
+describe("text fields (SITE step 4 of plan 2, Task 10: a controlled field lost keystrokes)", () => {
+  const sources = listFiles(join("src", "frontend")).filter((f) => f.endsWith(".tsx")).map((f) => [f, readFileSync(f, "utf8")] as const);
+  /** Every opening tag of `name` in the source, up to its first `>` that is not inside braces. */
+  const tags = (src: string, name: string): string[] => {
+    const out: string[] = [];
+    for (let i = src.indexOf(`<${name}`); i >= 0; i = src.indexOf(`<${name}`, i + 1)) {
+      if (/[A-Za-z]/.test(src[i + name.length + 1] ?? "")) continue;
+      let depth = 0;
+      let j = i;
+      for (; j < src.length; j++) {
+        if (src[j] === "{") depth++;
+        else if (src[j] === "}") depth--;
+        else if (src[j] === ">" && depth === 0) break;
+      }
+      out.push(src.slice(i, j + 1));
+    }
+    return out;
+  };
+
+  test("every Textfield and TextArea is uncontrolled: a defaultValue and an onChange, never a value", () => {
+    let found = 0;
+    for (const [file, src] of sources) {
+      for (const name of ["Textfield", "TextArea"]) {
+        for (const tag of tags(src, name)) {
+          found += 1;
+          expect(tag, file).not.toMatch(/\svalue=/);
+          expect(tag, file).toMatch(/\sdefaultValue=/);
+          expect(tag, file).toMatch(/\sonChange=\{\(e\) =>/);
+        }
+      }
+    }
+    // the wave name, the decision comment and the acknowledgement comment
+    expect(found).toBe(3);
+  });
+
+  test("the start form's state is updated functionally, so quick events never undo each other", () => {
+    const src = readFileSync(join("src", "frontend", "panel", "StartControls.tsx"), "utf8");
+    expect(src).not.toMatch(/setSel\(\{/);
+    expect((src.match(/setSel\(\(s\) =>/g) ?? []).length).toBe(4);
+  });
+
+  test("inputValue reads the event's text and nothing else", () => {
+    expect(inputValue({ target: { value: "SITE pair" } })).toBe("SITE pair");
+    expect(inputValue({ target: { value: "" } })).toBe("");
+    expect(inputValue({ target: { value: 3 } })).toBe("");
+    expect(inputValue({ target: null })).toBe("");
+    expect(inputValue({})).toBe("");
+    expect(inputValue(null)).toBe("");
+    expect(inputValue("text")).toBe("");
+  });
+
+  test("events in quick succession leave the field's last text, whatever the other fields did meanwhile", () => {
+    // the start form's update, as StartControls applies it: functional, from each event's whole text
+    type Sel = { before: string | null; waveName: string };
+    const apply = (s: Sel, u: (s: Sel) => Sel) => u(s);
+    let sel: Sel = { before: null, waveName: "" };
+    const typed = ["S", "SI", "SIT", "SITE", "SITE ", "SITE p", "SITE pa", "SITE pai", "SITE pair"];
+    const updates: ((s: Sel) => Sel)[] = typed.map((v) => (s) => ({ ...s, waveName: inputValue({ target: { value: v } }) }));
+    // a select event in the middle of the typing
+    updates.splice(4, 0, (s) => ({ ...s, before: "1" }));
+    for (const u of updates) sel = apply(sel, u);
+    expect(sel).toEqual({ before: "1", waveName: "SITE pair" });
   });
 });

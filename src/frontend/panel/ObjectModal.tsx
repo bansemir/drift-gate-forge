@@ -14,7 +14,7 @@ import type { Finding } from "../../engine";
 import { fmt, formatTime, type Lang, pick } from "../shared/i18n";
 import type { Call, DecideAnswer, ObjectAnswer } from "./api";
 import {
-  browsePath, COMMENT_MAX, decideArea, DECISION_STATES, findingDocs, locationText, matchKey, objectSubline, refusalKey, severityAppearance,
+  browsePath, COMMENT_MAX, decideArea, inputValue, DECISION_STATES, findingDocs, locationText, matchKey, objectSubline, refusalKey, severityAppearance,
   severityKey, type T, verdictAppearance, verdictKey,
 } from "./view";
 
@@ -101,7 +101,7 @@ export function ObjectModal({ run, object, call, t, locale, lang, onClose, onDec
             {load.kind === "ready" && (
               <>
                 <DecisionBox
-                  detail={load.detail} t={t} locale={locale} comment={comment} setComment={setComment} busy={busy} problem={problem} decide={decide}
+                  detail={load.detail} t={t} locale={locale} setComment={setComment} busy={busy} problem={problem} decide={decide}
                 />
                 <Tabs id="drift-gate-object-tabs">
                   <TabList>
@@ -150,14 +150,13 @@ interface DecisionBoxProps {
   detail: ObjectDetail;
   t: T;
   locale: string;
-  comment: string;
   setComment: (c: string) => void;
   busy: DecisionKind | null;
   problem: string | null;
   decide: (d: DecisionKind) => void;
 }
 
-function DecisionBox({ detail, t, locale, comment, setComment, busy, problem, decide }: DecisionBoxProps) {
+function DecisionBox({ detail, t, locale, setComment, busy, problem, decide }: DecisionBoxProps) {
   const area = decideArea(detail);
   return (
     <Box xcss={card}>
@@ -180,8 +179,8 @@ function DecisionBox({ detail, t, locale, comment, setComment, busy, problem, de
             <Text size="small" color="color.text.subtle">{t("detail.decide_hint")}</Text>
             <Label labelFor="drift-gate-comment">{t("label.comment")}</Label>
             <TextArea
-              id="drift-gate-comment" value={comment} maxLength={COMMENT_MAX} minimumRows={2} resize="smart" isDisabled={busy !== null}
-              onChange={(e) => setComment(String(e.target.value ?? ""))}
+              id="drift-gate-comment" defaultValue="" maxLength={COMMENT_MAX} minimumRows={2} resize="smart" isDisabled={busy !== null}
+              onChange={(e) => setComment(inputValue(e))}
             />
             <Inline space="space.100">
               <LoadingButton appearance="primary" isLoading={busy === "approved"} isDisabled={busy !== null} onClick={() => decide("approved")}>
