@@ -14,6 +14,7 @@ import { ForgeJiraGateway, type UploadVariant } from "../../src/app/adapters/jir
 import { denyAllAccess, denyAllSearch, makeForgeDeps } from "../../src/app/forge/deps";
 import { OBJECT_COST_SHAPES } from "../../src/app/forge/costShapes";
 import { DEV_QUEUE, enqueueObjectCost } from "../../src/app/adapters/jobQueue";
+import { SWEEP_SIZES } from "../../src/app/forge/objectCost";
 import { MAX_SOURCE_CHARS } from "../../src/app/usecases/objectCheck";
 import { isNoUser, NO_USER } from "../../src/app/ports";
 import { isConfluenceNotConnected } from "../../src/app/domain/products";
@@ -210,7 +211,7 @@ describe("diag (ruling F28)", () => {
     forged: { issueId: string; value: unknown }[]; deleted: string[]; costs: string[]; uploads: { variant: UploadVariant; issueId: string; filename: string; text: string }[];
     /** The spaces asked for by the Confluence probe's read (null: the first space), and the consumer probes enqueued (plan 3, Task 1). */
     spaceReads: (string | null)[]; contextProbes: number[];
-    /** The object cost events enqueued, as `shape:chars` (plan 3, Task 6). */
+    /** The object cost events enqueued, as `shape:chars` and, for a sweep, `shape:chars>next,...` (plan 3, Task 6). */
     objectCosts: string[];
   };
   /** The user of the context may edit and transition; the gateway records uploads and answers a mirror. */
@@ -224,7 +225,7 @@ describe("diag (ruling F28)", () => {
     const objectCosts: string[] = [];
     return {
       forged, deleted, costs, uploads, spaceReads, contextProbes, objectCosts,
-      enqueueObjectCost: async (shape, chars) => void objectCosts.push(`${shape}:${chars}`),
+      enqueueObjectCost: async (shape, chars, next) => void objectCosts.push(next.length === 0 ? `${shape}:${chars}` : `${shape}:${chars}>${next.join(",")}`),
       // plan 3, Task 1: the deps' Confluence (a FakeConfluence, not connected unless a test says so) with the space DGR = 98306
       confluence: () => ({
         connected: () => deps.confluence.connected(),
@@ -272,7 +273,7 @@ describe("diag (ruling F28)", () => {
     const off = { ok: false, error: "diag is available in the development environment only, with DRIFT_GATE_DEV_CHECKS=on" };
     const checks = [
       "storeContract", "queue", "run", "cost", "sizeProbe", "readProbe", "varcharProbe", "migrations", "cleanup", "actor", "mirror", "attach", "forgeMirror", "projectAdmin",
-      "contexts", "confluenceProbe", "pageRenderProbe", "objectCost",
+      "contexts", "confluenceProbe", "pageRenderProbe", "objectCost", "objectCostSweep",
     ];
     for (const environmentType of ["PRODUCTION", "STAGING", "development", undefined]) {
       for (const check of checks) expect(await runDiag({ check, shape: "demo", runId: "r" }, { ...DEV, environmentType }, e)).toEqual(off);
@@ -308,10 +309,30 @@ describe("diag (ruling F28)", () => {
     expect(e.objectCosts).toHaveLength(before);
   });
 
-  test("an object cost event's body names the kind, the shape and the size (plan 3, Task 6)", async () => {
+  test("objectCostSweep starts one chain per slow shape at the first size, the rest as its next sizes (phase 2a)", async () => {
+    const e = env(makeDeps());
+    const chain = SWEEP_SIZES.slice(1).join(",");
+    expect(await runDiag({ check: "objectCostSweep" }, DEV, e)).toMatchObject({ ok: true, shapes: ["execsql", "renamed"], sizes: SWEEP_SIZES });
+    expect(e.objectCosts).toEqual([`execsql:${SWEEP_SIZES[0]}>${chain}`, `renamed:${SWEEP_SIZES[0]}>${chain}`]);
+    expect(await runDiag({ check: "objectCostSweep", sizes: [25_000, 50_000, 100_000] }, DEV, e)).toMatchObject({ ok: true, sizes: [25_000, 50_000, 100_000] });
+    expect(e.objectCosts.slice(-2)).toEqual(["execsql:25000>50000,100000", "renamed:25000>50000,100000"]);
+    expect(await runDiag({ check: "objectCostSweep", sizes: [30_000] }, DEV, e)).toMatchObject({ ok: true });
+    expect(e.objectCosts.slice(-2)).toEqual(["execsql:30000", "renamed:30000"]);
+    const before = e.objectCosts.length;
+    for (const sizes of [[], [50_000, 25_000], [500], "25000", 25_000]) {
+      expect(await runDiag({ check: "objectCostSweep", sizes }, DEV, e), JSON.stringify(sizes)).toMatchObject({ ok: false });
+    }
+    expect(e.objectCosts).toHaveLength(before);
+  });
+
+  test("an object cost event's body names the kind, the shape, the size and the sizes after it (plan 3, Task 6)", async () => {
     const pushed: unknown[] = [];
-    await enqueueObjectCost("execsql", 5_000, { push: async (x) => void pushed.push(x) });
-    expect(pushed).toEqual([{ body: { kind: "objectCost", shape: "execsql", chars: 5_000 } }]);
+    await enqueueObjectCost("execsql", 5_000, [], { push: async (x) => void pushed.push(x) });
+    await enqueueObjectCost("renamed", 5_000, [6_000, 7_000], { push: async (x) => void pushed.push(x) });
+    expect(pushed).toEqual([
+      { body: { kind: "objectCost", shape: "execsql", chars: 5_000, next: [] } },
+      { body: { kind: "objectCost", shape: "renamed", chars: 5_000, next: [6_000, 7_000] } },
+    ]);
     expect(DEV_QUEUE).toBe("drift-gate-dev-checks");
   });
 

@@ -4,7 +4,8 @@
 // read-back probe, step by step, and the VARCHAR(255) probe; since plan 3, Task 1 the installation's
 // contexts and the Confluence probe, with a field for the space; since plan 3, Task 3 the page render
 // probe in its variants and the page size probe, with a field for the request bytes; since plan 3, Task 6
-// the single-object check's cost check, with a field for the characters per source). `dev` is true only in the DEVELOPMENT
+// the single-object check's cost check, with a field for the characters per source, and in its phase 2a
+// the sweep of the two slow shapes, which reads the same field as a list of sizes). `dev` is true only in the DEVELOPMENT
 // environment (ruling F28) AND with the Forge environment variable DRIFT_GATE_DEV_CHECKS set to "on"
 // for it (final fix wave, M14; src/app/forge/devChecks.ts); absent or any other value, the controls
 // are hidden on development too. Each control calls getPanel or the dev-only `diag` resolver, which
@@ -14,7 +15,7 @@ import React, { useRef, useState } from "react";
 import { Button, CodeBlock, Inline, Label, Spinner, Stack, Text, Textfield } from "@forge/react";
 import { fmt } from "../shared/i18n";
 import { type Call, errorText } from "./api";
-import { inputValue, readOnPress, type T } from "./view";
+import { inputValue, readOnPress, sizeList, type T } from "./view";
 
 /** What one step of the read-back probe answers (src/app/forge/readProbe.ts), as far as the loop reads it. */
 type ProbeAnswer = { ok?: boolean; steps?: number; cls?: string; shape?: string; complete?: boolean; largestOk?: unknown; smallestFail?: unknown; factorVsJson?: unknown; factorVsStored?: unknown };
@@ -154,7 +155,7 @@ export function DevControls({ call, t }: { call: Call; t: T }) {
             </Inline>
             <Label labelFor="drift-gate-dev-chars">{t("panel.dev.objectCostChars")}</Label>
             <Textfield
-              id="drift-gate-dev-chars" defaultValue="" maxLength={7} isDisabled={busy}
+              id="drift-gate-dev-chars" defaultValue="" maxLength={120} isDisabled={busy}
               onChange={(e) => {
                 chars.current = inputValue(e);
               }}
@@ -165,6 +166,13 @@ export function DevControls({ call, t }: { call: Call; t: T }) {
                 onClick={readOnPress(chars, (c) => run(t("panel.dev.objectCost"), "diag", { check: "objectCost", ...(c.trim() === "" ? {} : { chars: Number(c.trim()) }) }))}
               >
                 {t("panel.dev.objectCost")}
+              </Button>
+              <Button
+                spacing="compact" isDisabled={busy}
+                onClick={readOnPress(chars, (c) =>
+                  run(t("panel.dev.objectCostSweep"), "diag", { check: "objectCostSweep", ...(c.trim() === "" ? {} : { sizes: sizeList(c) }) }))}
+              >
+                {t("panel.dev.objectCostSweep")}
               </Button>
             </Inline>
           </Stack>

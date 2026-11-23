@@ -12,7 +12,7 @@ import { startDemoRun, startRun } from "../../src/app/usecases/startRun";
 import { defaultWaveConfig } from "../../src/engine";
 import type { Finding } from "../../src/engine";
 import {
-  attachmentLabel, attachmentPath, browsePath, decideArea, inputValue, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive,
+  attachmentLabel, attachmentPath, browsePath, decideArea, inputValue, sizeList, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive,
   independentApprovalLine, locationText, notCompared, objectSubline, phaseOf, RECORD_MAX_POLLS, recordRefusalKey, recordWaitStep, refusalKey, runErrorText,
   readOnPress, recordConfluenceKey, runLines, shownNotices, startOnPress, startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally, waveAckArea,
   RECORD_NOTICES, recordNoticeKey, recordPageLink,
@@ -326,6 +326,12 @@ describe("text fields (SITE step 4 of plan 2, Task 10: a controlled field lost k
     const src = readFileSync(join("src", "frontend", "panel", "StartControls.tsx"), "utf8");
     expect(src).not.toMatch(/setSel\(\{/);
     expect((src.match(/setSel\(\(s\) =>/g) ?? []).length).toBe(4);
+  });
+
+  test("sizeList reads a developer field's sizes, separated by commas, semicolons or blanks (plan 3, Task 6)", () => {
+    expect(sizeList("25000, 50000;100000  150000")).toEqual([25_000, 50_000, 100_000, 150_000]);
+    expect(sizeList(" 30000 ")).toEqual([30_000]);
+    expect(sizeList("x")).toEqual([Number.NaN]);
   });
 
   test("inputValue reads the event's text and nothing else", () => {

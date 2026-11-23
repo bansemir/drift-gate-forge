@@ -336,6 +336,9 @@ export function decideArea(detail: Pick<ObjectDetail, "object" | "decide">): { k
   return { kind: "refusal", key: refusalKey(detail.decide.reason) };
 }
 
+/** A list of sizes typed into a developer field, separated by commas, semicolons or blanks (the sweep of plan 3, Task 6; `diag` checks each). */
+export const sizeList = (text: string): number[] => text.split(/[\s,;]+/).filter((x) => x !== "").map(Number);
+
 /**
  * The text of an input event of a Textfield or TextArea: `event.target.value` when it is a string,
  * else "". The panel's text fields are uncontrolled (`defaultValue`, never `value`): UI Kit renders

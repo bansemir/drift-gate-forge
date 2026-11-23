@@ -55,13 +55,19 @@ export class ForgeJobQueue implements JobQueue {
  */
 export const DEV_QUEUE = "drift-gate-dev-checks";
 
-/** The body of a dev-check event: one shape of the single-object check's cost check at `chars` characters per source. */
-export type DevCheckBody = { kind: "objectCost"; shape: string; chars: number };
+/**
+ * The body of a dev-check event: one shape of the single-object check's cost check at `chars`
+ * characters per source, and in a sweep chain the sizes still to measure after it (`next`, ascending;
+ * phase 2a of Task 6).
+ */
+export type DevCheckBody = { kind: "objectCost"; shape: string; chars: number; next: number[] };
 
 /** What the dev queue needs of a Forge queue (its push), so that a test can stand in for it. */
 export interface DevQueuePush { push(event: { body: DevCheckBody }): Promise<unknown> }
 
-/** Enqueues one object cost event (`diag` objectCost). */
-export async function enqueueObjectCost(shape: string, chars: number, queue: DevQueuePush = new Queue<DevCheckBody>({ key: DEV_QUEUE })): Promise<void> {
-  await queue.push({ body: { kind: "objectCost", shape, chars } });
+/** Enqueues one object cost event (`diag` objectCost and objectCostSweep, and the sweep's next size). */
+export async function enqueueObjectCost(
+  shape: string, chars: number, next: number[], queue: DevQueuePush = new Queue<DevCheckBody>({ key: DEV_QUEUE }),
+): Promise<void> {
+  await queue.push({ body: { kind: "objectCost", shape, chars, next } });
 }

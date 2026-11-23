@@ -47,7 +47,9 @@
 // - since plan 3, Task 6: `objectCost` (ruling F17: one event per shape of the single-object check's
 //   cost shapes, or only `shape`, at `chars` characters per source, MAX_SOURCE_CHARS by default, into
 //   the dev queue, whose consumer has an action's size; objectCost.ts. The figures are in the log
-//   lines `object_cost_start` and `object_cost`. It writes nothing and reads nothing).
+//   lines `object_cost_start` and `object_cost`. It writes nothing and reads nothing), and since its
+//   phase 2a `objectCostSweep` (one chain of ascending sizes per shape that did not finish at 200,000
+//   characters on the site, SWEEP_SIZES or the payload's `sizes`; objectCost.ts says why chains).
 import { randomBytes } from "node:crypto";
 import { CATALOG_VERSION, defaultWaveConfig, ENGINE_VERSION } from "../../engine";
 import { deleteByPrefix, forgeSql, objKey, SqlStore, type SqlExecutor } from "../adapters/sqlStore";
@@ -64,7 +66,7 @@ import { actorFor, idOf, issueFromContext, projectAdminFor, projectFromContext, 
 import { COST_PREFIX, COST_SHAPE_IDS, OBJECT_COST_SHAPES } from "./costShapes";
 import { makeForgeDeps } from "./deps";
 import { devChecksOn } from "./devChecks";
-import { costChars, MIN_COST_CHARS } from "./objectCost";
+import { costChars, costSizes, MIN_COST_CHARS, SWEEP_SHAPES, SWEEP_SIZES } from "./objectCost";
 import { MAX_SOURCE_CHARS } from "../usecases/objectCheck";
 import { migrations } from "./migrations";
 import { forgeProbeEnv, READ_PROBE_PREFIX, readProbe, type ProbeEnv } from "./readProbe";
@@ -115,8 +117,8 @@ export interface DiagEnv {
   installation: () => unknown;
   /** Enqueues the consumer's contexts probe (ForgeJobQueue.enqueueContextsProbe on Forge). */
   enqueueContextsProbe: () => Promise<void>;
-  /** Enqueues one shape of the single-object check's cost check into the dev queue (plan 3, Task 6). */
-  enqueueObjectCost: (shape: string, chars: number) => Promise<void>;
+  /** Enqueues one shape of the single-object check's cost check into the dev queue, with the sizes after it in a sweep (plan 3, Task 6). */
+  enqueueObjectCost: (shape: string, chars: number, next: number[]) => Promise<void>;
 }
 
 const forgeDiagEnv = (): DiagEnv => ({
@@ -135,7 +137,7 @@ const forgeDiagEnv = (): DiagEnv => ({
   confluence: () => new ForgeConfluenceGateway(),
   installation: readInstallation,
   enqueueContextsProbe: () => new ForgeJobQueue().enqueueContextsProbe(),
-  enqueueObjectCost: (shape, chars) => enqueueObjectCost(shape, chars),
+  enqueueObjectCost: (shape, chars, next) => enqueueObjectCost(shape, chars, next),
 });
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
@@ -193,6 +195,8 @@ export async function runDiag(payload: unknown, context: DiagContext | undefined
         return await pageRenderProbe(env, context, p);
       case "objectCost":
         return await objectCostCheck(env, p.shape, p.chars);
+      case "objectCostSweep":
+        return await objectCostSweep(env, p.sizes);
       default:
         return { ok: false, error: `unknown check ${JSON.stringify(p.check ?? null)}` };
     }
@@ -212,10 +216,27 @@ async function objectCostCheck(env: DiagEnv, shape: unknown, charsInput: unknown
   const ids = OBJECT_COST_SHAPES.map((s) => s.id);
   if (shape !== undefined && (typeof shape !== "string" || !ids.includes(shape))) return { ok: false, error: `unknown shape ${JSON.stringify(shape)}; known: ${ids.join(", ")}` };
   const enqueued = shape === undefined ? ids : [shape];
-  for (const id of enqueued) await env.enqueueObjectCost(id, chars);
+  for (const id of enqueued) await env.enqueueObjectCost(id, chars, []);
   return {
     ok: true, enqueued, chars,
     read: "the log lines object_cost_start and object_cost of the function dev-check (npx forge logs -e development); a start line without its end line is a shape the platform stopped",
+  };
+}
+
+/**
+ * The sweep of the two slow shapes (plan 3, Task 6, phase 2a): one chain per shape of SWEEP_SHAPES, its
+ * first event at the first size, the others as its `next`. `sizes` is SWEEP_SIZES unless the payload
+ * names 1 to 20 ascending sizes within the check's bounds.
+ */
+async function objectCostSweep(env: DiagEnv, sizesInput: unknown) {
+  const sizes = sizesInput === undefined ? [...SWEEP_SIZES] : costSizes(sizesInput);
+  if (sizes === null || sizes.length === 0) {
+    return { ok: false, error: `sizes must be 1 to 20 ascending whole numbers from ${MIN_COST_CHARS} to ${MAX_SOURCE_CHARS}` };
+  }
+  for (const shape of SWEEP_SHAPES) await env.enqueueObjectCost(shape, sizes[0]!, sizes.slice(1));
+  return {
+    ok: true, shapes: SWEEP_SHAPES, sizes,
+    read: "per shape, the object_cost lines of the function dev-check (npx forge logs -e development); a chain stops at the first size that did not finish, the size after its last object_cost line",
   };
 }
 
