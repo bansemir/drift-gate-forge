@@ -98,6 +98,12 @@ class DecisionsByInsertion extends MemoryStore {
     return [...this.decisions.values()].filter((d) => d.runId === runId).map((d) => structuredClone(d));
   }
 }
+class RecordJobNotKept extends MemoryStore {
+  // a claim that forgets the job id: every delivery of a record job looks new (ruling F23)
+  override async claimRecordJob(id: string): Promise<boolean> {
+    return this.runs.has(id);
+  }
+}
 class SettingsWithoutDefault extends MemoryStore {
   override async getSettings(projectId: string): Promise<Settings> {
     return this.settings.get(projectId) ?? { projectId, independentApproval: false, confluenceSpaceId: null };
@@ -118,6 +124,8 @@ const MUTANTS: [defect: string, make: () => MemoryStore, failing: string][] = [
   ["decisions overwritten by id", () => new OverwrittenDecisions(), "decisions are append-only and ordered"],
   ["decisions in insertion order", () => new DecisionsByInsertion(), "decisions are append-only and ordered"],
   ["independent approval off by default", () => new SettingsWithoutDefault(), "settings default to independent approval on"],
+  ["a record job claim that forgets the job id", () => new RecordJobNotKept(), "a record job is claimed once per job id (ruling F23)"],
+  ["a record job claim that forgets the job id, through the record job", () => new RecordJobNotKept(), "a redelivered record job attaches once (ruling F23)"],
 ];
 
 test.each(MUTANTS)("the contract catches %s", async (_defect, make, failing) => {
@@ -147,6 +155,10 @@ class KeyWatch extends MemoryStore {
   override async saveSettings(s: Settings): Promise<void> {
     this.keys.push(s.projectId);
     return super.saveSettings(s);
+  }
+  override async claimRecordJob(id: string, jobId: string): Promise<boolean> {
+    this.keys.push(id, jobId);
+    return super.claimRecordJob(id, jobId);
   }
 }
 
@@ -190,9 +202,9 @@ describe("fakes", () => {
     deps.clock.advance(16 * 60 * 1000);
     expect(deps.clock.now()).toBe("2026-12-01T10:16:00.000Z");
     await deps.queue.enqueueRun("r1");
-    await deps.queue.enqueueRecord("r1", "de");
+    await deps.queue.enqueueRecord("r1", "de", "job-1");
     expect(deps.queue.runs).toEqual(["r1"]);
-    expect(deps.queue.records).toEqual([{ runId: "r1", lang: "de" }]);
+    expect(deps.queue.records).toEqual([{ runId: "r1", lang: "de", jobId: "job-1" }]);
     await deps.jira.mirrorGate("10001", gate);
     expect(deps.jira.mirrored).toEqual([{ issueId: "10001", gate }]);
   });

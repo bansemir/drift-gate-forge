@@ -27,6 +27,8 @@ export class MemoryStore implements Store {
   /** By decision id, in the order of appending. */
   protected readonly decisions = new Map<string, Decision>();
   protected readonly settings = new Map<string, Settings>();
+  /** Per run id, the record job id it holds (the column record_job_id; not part of Run). */
+  protected readonly recordJobs = new Map<string, string>();
 
   async ready(): Promise<boolean> {
     return true;
@@ -97,6 +99,12 @@ export class MemoryStore implements Store {
     if (!run) return;
     if (patch.recordAttachmentId !== undefined) run.recordAttachmentId = patch.recordAttachmentId;
     if (patch.recordPageId !== undefined) run.recordPageId = patch.recordPageId;
+  }
+
+  async claimRecordJob(id: string, jobId: string): Promise<boolean> {
+    if (!this.runs.has(id) || this.recordJobs.get(id) === jobId) return false;
+    this.recordJobs.set(id, jobId);
+    return true;
   }
 
   async replaceObjectResults(runId: string, results: ObjectResult[]): Promise<void> {

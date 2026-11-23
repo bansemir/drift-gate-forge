@@ -15,7 +15,9 @@
 import type { ObjectAudit, ObjectVerdict, ObjType, WaveConfig } from "../../engine";
 import { MAX_OBJECT_BYTES, requestBytes } from "../domain/storageFit";
 import type { AuditHeader, Decision, ObjectResult, ObjectRow, Run, Settings } from "../domain/types";
-import type { FailPatch, FinishPatch, HistoryEntry, Store } from "../ports";
+import type { Deps, FailPatch, FinishPatch, HistoryEntry, Store } from "../ports";
+import { exportRecord } from "../usecases/record";
+import { counterIds, fakeAccess, fakeJira, fakeLog, fakeQueue, fixedClock, type FakeJira } from "./fakes";
 
 export interface ContractResult { name: string; ok: boolean; error?: string }
 
@@ -187,6 +189,18 @@ async function claim(c: Ctx, run: Run, nowIso: string): Promise<void> {
 }
 
 const REFUSED = { ok: false, reason: "run_in_progress" };
+
+/**
+ * The ports of the record job over the store under test, with a Jira that keeps what is attached (the
+ * record check of ruling F23: the job runs against the real store on the site, its upload does not).
+ */
+function recordDeps(s: Store): Deps & { jira: FakeJira } {
+  const none = new Uint8Array(0);
+  return {
+    store: s, jira: fakeJira(), queue: fakeQueue(), clock: fixedClock(at(5)), ids: counterIds(), demo: { old: none, new: none, fixed: none },
+    log: fakeLog(), access: fakeAccess(),
+  };
+}
 
 // ---- the checks ----------------------------------------------------------------------------------
 
@@ -378,6 +392,38 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     await c.s.setRunRecord(run.id, { recordPageId: "65538" });
     await c.s.setRunRecord(run.id, { recordAttachmentId: "10301" });
     eq(await c.s.getRun(run.id), { ...run, recordAttachmentId: "10301", recordPageId: "65538" }, "the run after both record ids were set");
+  }],
+
+  ["a record job is claimed once per job id (ruling F23)", async (c) => {
+    const run = done(c, c.id(), at(2));
+    await create(c, run);
+    const first = c.id();
+    ok(await c.s.claimRecordJob(run.id, first), "the first record job was not claimed");
+    ok(!(await c.s.claimRecordJob(run.id, first)), "the same record job was claimed twice");
+    const second = c.id();
+    ok(await c.s.claimRecordJob(run.id, second), "a new record job was not claimed");
+    ok(!(await c.s.claimRecordJob(run.id, second)), "the new record job was claimed twice");
+    ok(!(await c.s.claimRecordJob(c.id(), c.id())), "a record job of a run that does not exist was claimed");
+    // the job id is no field of the run
+    eq(await c.s.getRun(run.id), run, "the run after its record jobs were claimed");
+  }],
+
+  ["a redelivered record job attaches once (ruling F23)", async (c) => {
+    const run = done(c, c.id(), at(2), { auditHeader: header() });
+    await create(c, run);
+    const name = c.obj("ZCL_RECORD");
+    await c.s.replaceObjectResults(run.id, [result(run.id, 0, "CLAS", name)]);
+    await c.s.appendDecision(decision(c, run.id, "CLAS", name, { comment: TRICKY, decidedAt: at(3) }));
+    const deps = recordDeps(c.s);
+    const jobId = c.id();
+    eq(await exportRecord(deps, run.id, "en", jobId), "attached", "the first delivery of the record job");
+    eq(await exportRecord(deps, run.id, "en", jobId), "skipped", "the redelivery of the same record job");
+    eq(deps.jira.attached.length, 1, "the files attached after the redelivery");
+    eq((await c.s.getRun(run.id))?.recordAttachmentId, deps.jira.attached[0]!.id, "the run's record attachment");
+    ok(deps.jira.attached[0]!.text.includes(name), "the record does not name the object");
+    eq(await exportRecord(deps, run.id, "de", c.id()), "attached", "a new record job");
+    eq(deps.jira.attached.length, 2, "the files attached after a new record job");
+    eq((await c.s.getRun(run.id))?.recordAttachmentId, deps.jira.attached[1]!.id, "the run's record attachment after the new job");
   }],
 
   ["replaceObjectResults twice leaves one set", async (c) => {

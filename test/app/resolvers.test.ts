@@ -6,7 +6,7 @@
 import { NeedsAuthenticationError } from "@forge/api";
 import { describe, expect, test } from "vitest";
 import type { PermissionReadResult } from "../../src/app/adapters/jiraGateway";
-import { actorFor, contextOf, issueFromContext, languageOf, type ResolverContext } from "../../src/app/forge/context";
+import { actorFor, contextOf, issueFromContext, languageOf, projectAdminFor, projectFromContext, type ResolverContext } from "../../src/app/forge/context";
 import { handler, INVALID_INPUT, MAX_COMMENT_INPUT, MAX_OBJ_NAME, resolverHandlers, type ResolverEnv } from "../../src/app/forge/resolvers";
 import { buildWaveConfig } from "../../src/app/domain/inputs";
 import type { AttachmentInfo } from "../../src/app/domain/types";
@@ -26,8 +26,17 @@ function ctx(accountId: string | undefined = ALICE, over: Partial<ResolverContex
   };
 }
 
-/** Alice and Bob may edit and transition; the viewer may do neither; every read is recorded by issue id. */
-function setup(deps: TestDeps = makeDeps(), perms: Record<string, PermissionReadResult> = {}) {
+/** The project settings page's context on project 10000 for `accountId`: a project, no work item (plan 2, Task 13). */
+function settingsCtx(accountId: string = ALICE, over: Partial<ResolverContext> = {}): ResolverContext {
+  return { accountId, accountType: "licensed", environmentType: "DEVELOPMENT", extension: { project: { id: "10000" } }, ...over };
+}
+
+/**
+ * Alice and Bob may edit and transition; the viewer may do neither; every read is recorded by issue
+ * id. Alice administers every project, nobody else does; every project permission read is recorded as
+ * `admin:<account>@<project>` (plan 2, Task 13).
+ */
+function setup(deps: TestDeps = makeDeps(), perms: Record<string, PermissionReadResult> = {}, admins: readonly string[] = [ALICE]) {
   const reads: string[] = [];
   const log: FakeLog = fakeLog();
   const table: Record<string, PermissionReadResult> = {
@@ -44,6 +53,11 @@ function setup(deps: TestDeps = makeDeps(), perms: Record<string, PermissionRead
         reads.push(`${String(context.accountId)}@${issueId}`);
         return table[String(context.accountId)] ?? { canEdit: false, canTransition: false, error: null };
       }, log),
+    projectAdmin: (context) =>
+      projectAdminFor(context, async (projectId) => {
+        reads.push(`admin:${String(context.accountId)}@${projectId}`);
+        return { administerProjects: admins.includes(String(context.accountId)), error: null };
+      }, log),
     diag: async (payload, context) => {
       diagCalls.push({ payload, context });
       return { ok: true, diag: true };
@@ -58,12 +72,15 @@ const ZIPS: AttachmentInfo[] = [
   { id: "20002", filename: "after.zip", size: 9600, created: "2026-11-23T01:01:00.000Z" },
 ];
 
-type Panel = { ready: boolean; dev: boolean; gate: { status: string; reason: string }; run: { id: string; status: string; isDemo: boolean } | null; can: { start: boolean; decide: boolean } };
+type Panel = {
+  ready: boolean; dev: boolean; gate: { status: string; reason: string }; run: { id: string; status: string; isDemo: boolean } | null;
+  can: { start: boolean; decide: boolean; record: boolean };
+};
 type Ok = { ok: true; runId: string };
 
 describe("the resolver keys", () => {
-  test("exactly the panel's resolvers and diag: the spike is gone, and exportRecord waits for Task 13 (ruling F10)", () => {
-    expect(Object.keys(setup().h).sort()).toEqual(["decide", "diag", "getObject", "getPanel", "startDemo", "startRun"]);
+  test("exactly the panel's and the settings page's resolvers and diag (exportRecord since Task 13, ruling F10)", () => {
+    expect(Object.keys(setup().h).sort()).toEqual(["decide", "diag", "exportRecord", "getObject", "getPanel", "getSettings", "saveSettings", "startDemo", "startRun"]);
     expect(typeof handler).toBe("function");
   });
 });
@@ -119,7 +136,7 @@ describe("getPanel", () => {
       expect.objectContaining({ event: "resolver_failed", fields: expect.objectContaining({ resolver: "getPanel", issueKey: "CCR-1", errorMessage: "Forge SQL is not reachable" }) }),
     ]);
     const consent = new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key");
-    const env2: ResolverEnv = { deps: () => makeDeps(), actor: async () => { throw consent; }, diag: async () => null, log: fakeLog() };
+    const env2: ResolverEnv = { deps: () => makeDeps(), actor: async () => { throw consent; }, projectAdmin: async () => { throw consent; }, diag: async () => null, log: fakeLog() };
     await expect(resolverHandlers(env2).getPanel!({ payload: {}, context: ctx() })).rejects.toBe(consent);
     expect((env2.log as FakeLog).entries).toEqual([]);
   });
@@ -133,7 +150,7 @@ describe("a user who may view but not edit (Task 9 step 4; Review Focus 5)", () 
     await executeRun(deps, started.runId);
     const review = (await deps.store.listObjectRows(started.runId)).find((r) => r.verdict === "review")!;
     const viewer = ctx(VIEWER);
-    expect(((await h.getPanel!({ payload: {}, context: viewer })) as Panel).can).toEqual({ start: false, decide: false });
+    expect(((await h.getPanel!({ payload: {}, context: viewer })) as Panel).can).toEqual({ start: false, decide: false, record: false });
     expect(await h.startDemo!({ payload: { step: 1 }, context: viewer })).toEqual({ ok: false, reason: "not_permitted" });
     expect(await h.startRun!({ payload: { oldAttachmentId: "20001", newAttachmentId: "20002", waveName: "w", producer: "unknown" }, context: viewer }))
       .toEqual({ ok: false, reason: "not_permitted" });
@@ -270,6 +287,87 @@ describe("payload validation", () => {
     const other = ctx(BOB, { extension: { issue: { id: "10002", key: "CCR-2" }, project: { id: "10000" } } });
     expect(await h.decide!({ payload: { ...base, decision: "rejected", comment: "" }, context: other })).toEqual({ ok: false, reason: "unknown_run" });
     expect(await deps.store.listDecisions(started.runId)).toHaveLength(1);
+  });
+});
+
+describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
+  test("exportRecord enqueues the record of the context's work item's run in the reader's language, after the backend's checks", async () => {
+    const deps = makeDeps();
+    const { h } = setup(deps);
+    const started = (await h.startDemo!({ payload: { step: 1 }, context: ctx(ALICE) })) as Ok;
+    // not done yet
+    expect(await h.exportRecord!({ payload: { runId: started.runId, locale: "de-DE" }, context: ctx(BOB) })).toEqual({ ok: false, reason: "run_not_done" });
+    await executeRun(deps, started.runId);
+    expect(await h.exportRecord!({ payload: { runId: started.runId, locale: "de-DE", issueId: "99999" }, context: ctx(BOB) })).toEqual({ ok: true });
+    expect(deps.queue.records).toEqual([{ runId: started.runId, lang: "de", jobId: expect.stringMatching(/^[0-9a-f]{32}$/) }]);
+    // a viewer, a run of another work item, and a payload that does not validate
+    expect(await h.exportRecord!({ payload: { runId: started.runId }, context: ctx(VIEWER) })).toEqual({ ok: false, reason: "not_permitted" });
+    const elsewhere = ctx(BOB, { extension: { issue: { id: "10002", key: "CCR-2" }, project: { id: "10000" } } });
+    expect(await h.exportRecord!({ payload: { runId: started.runId }, context: elsewhere })).toEqual({ ok: false, reason: "unknown_run" });
+    for (const runId of [undefined, "", 7, "x".repeat(300)]) {
+      expect(await h.exportRecord!({ payload: { runId }, context: ctx(BOB) }), String(runId)).toEqual(INVALID_INPUT);
+    }
+    expect(deps.queue.records).toHaveLength(1);
+    // the panel offers the record to whoever may edit
+    expect(((await h.getPanel!({ payload: {}, context: ctx(BOB) })) as Panel).can.record).toBe(true);
+    await expect(h.exportRecord!({ payload: { runId: started.runId }, context: settingsCtx(BOB) })).rejects.toThrow(/names no work item/);
+  });
+
+  test("getSettings answers the context's project's setting, and whether the user administers that project", async () => {
+    const deps = makeDeps();
+    await deps.store.saveSettings({ projectId: "99999", independentApproval: false, confluenceSpaceId: null });
+    const { h, reads } = setup(deps);
+    expect(await h.getSettings!({ payload: { projectId: "99999" }, context: settingsCtx(ALICE) })).toEqual({ ready: true, independentApproval: true, canChange: true });
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(BOB) })).toEqual({ ready: true, independentApproval: true, canChange: false });
+    expect(reads).toEqual(["admin:acct-alice@10000", "admin:acct-bob@10000"]);
+  });
+
+  test("saveSettings: only a project admin, only the context's project, only a boolean", async () => {
+    const deps = makeDeps();
+    const { h, reads } = setup(deps);
+    expect(await h.saveSettings!({ payload: { independentApproval: false }, context: settingsCtx(BOB) })).toEqual({ ok: false, reason: "not_permitted" });
+    expect((await deps.store.getSettings("10000")).independentApproval).toBe(true);
+    for (const independentApproval of ["false", 0, null, undefined]) {
+      expect(await h.saveSettings!({ payload: { independentApproval }, context: settingsCtx(ALICE) }), String(independentApproval)).toEqual(INVALID_INPUT);
+    }
+    // the payload's validation comes before the permission read
+    expect(reads).toEqual(["admin:acct-bob@10000"]);
+    expect(await h.saveSettings!({ payload: { independentApproval: false, projectId: "99999" }, context: settingsCtx(ALICE) })).toEqual({ ok: true, independentApproval: false });
+    expect(await deps.store.getSettings("10000")).toEqual({ projectId: "10000", independentApproval: false, confluenceSpaceId: null });
+    expect((await deps.store.getSettings("99999")).independentApproval).toBe(true);
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(BOB) })).toMatchObject({ independentApproval: false, canChange: false });
+    // the issue panel's context carries the project too; the admin check applies there alike
+    expect(await h.saveSettings!({ payload: { independentApproval: true }, context: ctx(BOB) })).toEqual({ ok: false, reason: "not_permitted" });
+  });
+
+  test("a settings context without a project is an error of the invocation; a store whose schema is not there shows setting up", async () => {
+    const deps = makeDeps();
+    const { h, log } = setup(deps);
+    await expect(h.getSettings!({ payload: {}, context: settingsCtx(ALICE, { extension: {} }) })).rejects.toThrow(/names no project/);
+    await expect(h.saveSettings!({ payload: { independentApproval: true }, context: undefined })).rejects.toThrow(/names no project/);
+    expect(log.entries.map((e) => [e.event, e.fields.resolver])).toEqual([["resolver_failed", "getSettings"], ["resolver_failed", "saveSettings"]]);
+    deps.store.ready = async () => false;
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toEqual({ ready: false, independentApproval: true, canChange: false });
+  });
+
+  test("projectAdminFor: a licensed account with ADMINISTER_PROJECTS on the context's project; a failed read denies and is logged", async () => {
+    const yes = async () => ({ administerProjects: true, error: null });
+    expect(await projectAdminFor(settingsCtx(ALICE), yes, fakeLog())).toBe(true);
+    for (const over of [{ accountType: "unlicensed" }, { accountType: "customer" }, { accountId: "" }, { extension: {} }, { extension: { project: { id: 10000 } } }]) {
+      let read = 0;
+      expect(await projectAdminFor(settingsCtx(ALICE, over as Partial<ResolverContext>), async () => ((read += 1), { administerProjects: true, error: null }), fakeLog()), JSON.stringify(over))
+        .toBe(false);
+      expect(read).toBe(0);
+    }
+    const log = fakeLog();
+    expect(await projectAdminFor(settingsCtx(ALICE), async () => ({ administerProjects: false, error: "HTTP 500" }), log)).toBe(false);
+    expect(await projectAdminFor(settingsCtx(ALICE), async () => ({ administerProjects: false, error: "HTTP 403" }), log)).toBe(false);
+    expect(log.entries).toEqual([
+      { event: "project_permission_check_failed", fields: { projectId: "10000", error: "HTTP 500" } },
+      { event: "project_permission_check_failed", fields: { projectId: "10000", error: "HTTP 403" } },
+    ]);
+    expect(projectFromContext(ctx())).toBe("10000");
+    expect(projectFromContext(undefined)).toBeNull();
   });
 });
 

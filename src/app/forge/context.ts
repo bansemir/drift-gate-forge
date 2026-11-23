@@ -12,8 +12,8 @@
 // that decide anything here, the account and the work item, are checked again as the user through
 // mypermissions).
 import type { Language } from "../../engine";
-import type { PermissionReadResult } from "../adapters/jiraGateway";
-import { readMyPermissions } from "../adapters/jiraGateway";
+import type { PermissionReadResult, ProjectAdminReadResult } from "../adapters/jiraGateway";
+import { readMyPermissions, readProjectAdmin } from "../adapters/jiraGateway";
 import { consoleLog } from "../adapters/system";
 import type { Actor, IssueRef } from "../domain/types";
 import type { Logger } from "../ports";
@@ -45,6 +45,14 @@ export function issueFromContext(context: ResolverContext | undefined): IssueRef
   return id && key && projectId ? { id, key, projectId } : null;
 }
 
+/**
+ * The project of the context (the issue panel's and the project settings page's
+ * `context.extension.project.id`; plan 2, Task 13), or null when the context names none. Never the payload's.
+ */
+export function projectFromContext(context: ResolverContext | undefined): string | null {
+  return idOf(context?.extension?.project?.id);
+}
+
 /** `de` for a German locale (`de`, `de-DE`, `de_CH`, any case), otherwise `en`. */
 export function languageOf(locale: unknown): Language {
   return typeof locale === "string" && locale.length <= MAX_ID_CHARS && /^de(?:[-_]|$)/i.test(locale) ? "de" : "en";
@@ -72,4 +80,24 @@ export async function actorFor(context: ResolverContext | undefined, read: Permi
   const p = await read(issueId);
   if (p.error !== null) log.error("permission_check_failed", { issueId, error: p.error });
   return { accountId, canEdit: p.canEdit === true, canTransition: p.canTransition === true };
+}
+
+/** Reads the user's ADMINISTER_PROJECTS on a project (readProjectAdmin as the user, or a test's stand-in). */
+export type ProjectAdminReader = (projectId: string) => Promise<ProjectAdminReadResult>;
+
+/**
+ * Whether the user of the invocation administers the context's project (plan 2, Task 13; ruling F10):
+ * the only users who may change its settings. False without a request for a context without an
+ * account, an account that is not `licensed`, or a context without a project; otherwise
+ * ADMINISTER_PROJECTS from `mypermissions` as the user, a failed read logged
+ * (`project_permission_check_failed`, ruling F18) and denied. A Jira administrator without the project
+ * permission is denied too, as the spec names the project admin. A missing consent is passed on.
+ */
+export async function projectAdminFor(context: ResolverContext | undefined, read: ProjectAdminReader = readProjectAdmin, log: Logger = consoleLog): Promise<boolean> {
+  if (!idOf(context?.accountId) || context?.accountType !== "licensed") return false;
+  const projectId = projectFromContext(context);
+  if (!projectId) return false;
+  const p = await read(projectId);
+  if (p.error !== null) log.error("project_permission_check_failed", { projectId, error: p.error });
+  return p.administerProjects === true;
 }

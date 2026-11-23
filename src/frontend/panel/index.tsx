@@ -4,28 +4,29 @@
 // loading; storage being set up; no run (what to attach, the start form, the demo); a run in
 // progress (polled every two seconds); a failed run (the stored error text in the reader's language
 // and the start form); a done run (the gate, the notices, the objects FAIL first, the object modal,
-// the wave-level acknowledgement of ruling F1, and a new start). The texts are translation keys in
-// locales/; view.ts maps the state onto them.
+// the wave-level acknowledgement of ruling F1, the acceptance record of Task 13, and a new start).
+// The texts are translation keys in locales/; view.ts maps the state onto them.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ForgeReconciler, {
-  Button, DynamicTable, I18nProvider, Inline, Label, LoadingButton, Lozenge, SectionMessage, SectionMessageAction, Spinner, Stack, Text, TextArea,
-  User, useTranslation,
+  Button, DynamicTable, I18nProvider, Inline, Label, Link, LoadingButton, Lozenge, SectionMessage, SectionMessageAction, Spinner, Stack, Text,
+  TextArea, User, useTranslation,
 } from "@forge/react";
 import { events } from "@forge/bridge";
 import type { DecisionKind } from "../../app/domain/types";
 import type { Notice, ObjectView, PanelRun } from "../../app/usecases/panel";
 import { fmt, formatTime, type Lang, langOf } from "../shared/i18n";
-import { type DecideAnswer, makeCall, type Panel, type StartAnswer } from "./api";
+import { type DecideAnswer, makeCall, type Panel, type RecordAnswer, type StartAnswer } from "./api";
 import { DevControls } from "./DevControls";
 import { DecisionLine, ObjectModal } from "./ObjectModal";
 import { StartControls } from "./StartControls";
 import {
-  COMMENT_MAX, decisionState, DECISION_STATES, demoSteps, findingCounts, gateLine, isActive, MAX_POLLS, noticeKey, objectSubline, phaseOf,
-  POLL_MS, inputValue, refusalKey, rowKey, runErrorText, runLines, shownNotices, summaryLines, type T, verdictAppearance, verdictKey, errorKey,
+  attachmentPath, COMMENT_MAX, decisionState, DECISION_STATES, demoSteps, findingCounts, gateLine, isActive, MAX_POLLS, noticeKey, objectSubline,
+  phaseOf, POLL_MS, inputValue, recordFileName, recordRefusalKey, type RecordWait, recordWaitStep, refusalKey, rowKey, runErrorText, runLines,
+  shownNotices, summaryLines, type T, verdictAppearance, verdictKey, errorKey,
 } from "./view";
 
 type Load = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; panel: Panel };
-type Message = { appearance: "success" | "warning" | "error"; text: string };
+type Message = { appearance: "success" | "warning" | "error" | "information"; text: string };
 type Busy = "start" | "demo1" | "demo2" | "ack" | null;
 
 const App = () => {
@@ -42,6 +43,8 @@ const App = () => {
   const [newRun, setNewRun] = useState(false);
   const [tick, setTick] = useState(0);
   const [pollStopped, setPollStopped] = useState(false);
+  const [recordWait, setRecordWait] = useState<RecordWait | null>(null);
+  const [recordBusy, setRecordBusy] = useState(false);
   const polls = useRef(0);
 
   /** Reads the panel state; a failure keeps a state already shown and fails the first load only. */
@@ -77,6 +80,21 @@ const App = () => {
     }, POLL_MS);
     return () => clearTimeout(id);
   }, [load, tick, refresh]);
+
+  // after a record was asked for: read the state every POLL_MS until the run holds a new record, at most RECORD_MAX_POLLS times
+  useEffect(() => {
+    if (recordWait === null || load.kind !== "ready") return;
+    const step = recordWaitStep(recordWait, load.panel.run?.recordAttachmentId ?? null);
+    if (step !== "poll") {
+      setRecordWait(null);
+      setMessage(step === "arrived" ? { appearance: "success", text: t("record.done") } : { appearance: "warning", text: t("record.not_arrived") });
+      return;
+    }
+    const id = setTimeout(() => {
+      void refresh().finally(() => setRecordWait((w) => (w === null ? null : { ...w, polls: w.polls + 1 })));
+    }, POLL_MS);
+    return () => clearTimeout(id);
+  }, [recordWait, load, refresh]);
 
   // a change of the work item (an attachment added, for example) reads the state again
   useEffect(() => {
@@ -116,6 +134,17 @@ const App = () => {
     setOpened(null);
     setMessage({ appearance: "success", text: fmt(t("notice.decided"), { name: objName, decision: t(`decision.${decision}`) }) });
     void refresh();
+  };
+  const askRecord = (run: PanelRun) => {
+    setRecordBusy(true);
+    call<RecordAnswer>("exportRecord", { runId: run.id })
+      .then((a) => {
+        if (a.ok) {
+          setMessage({ appearance: "information", text: t("record.requested") });
+          setRecordWait({ before: run.recordAttachmentId, polls: 0 });
+        } else setMessage({ appearance: "warning", text: t(recordRefusalKey(a.reason)) });
+      }, failed)
+      .finally(() => setRecordBusy(false));
   };
   const acknowledge = (runId: string, comment: string) => {
     setBusy("ack");
@@ -227,6 +256,7 @@ const App = () => {
             ))}
           </Stack>
           <ObjectsTable objects={panel.objects} t={t} onOpen={setOpened} />
+          <RecordSection run={run} canRecord={panel.can.record} t={t} busy={recordBusy || recordWait !== null} onRecord={askRecord} />
           {demoSteps(panel).includes(2) && !newRun && startControls(false)}
           <Inline>
             <Button appearance="subtle" iconBefore={newRun ? "chevron-down" : "chevron-right"} onClick={() => setNewRun(!newRun)}>
@@ -290,6 +320,32 @@ function Notices({ panel, t, lang }: { panel: Panel; t: T; lang: Lang }) {
           </Stack>
         </SectionMessage>
       ))}
+    </Stack>
+  );
+}
+
+interface RecordSectionProps { run: PanelRun; canRecord: boolean; t: T; busy: boolean; onRecord: (run: PanelRun) => void }
+
+/** The acceptance record of the done run (plan 2, Task 13): the link to the attached file, and the button that attaches a new one. */
+function RecordSection({ run, canRecord, t, busy, onRecord }: RecordSectionProps) {
+  if (!canRecord && run.recordAttachmentId === null) return null;
+  return (
+    <Stack space="space.075">
+      <Text weight="medium">{t("record.heading")}</Text>
+      {run.recordAttachmentId !== null && (
+        <Inline space="space.075" alignBlock="center" shouldWrap>
+          <Text size="small">{t("record.attached")}</Text>
+          <Link href={attachmentPath(run.recordAttachmentId)} openNewTab>{recordFileName(run.id)}</Link>
+        </Inline>
+      )}
+      <Text size="small" color="color.text.subtle">{t("record.hint")}</Text>
+      {canRecord && (
+        <Inline>
+          <LoadingButton isLoading={busy} isDisabled={busy} onClick={() => onRecord(run)}>
+            {t(run.recordAttachmentId === null ? "action.record" : "action.record_again")}
+          </LoadingButton>
+        </Inline>
+      )}
     </Stack>
   );
 }

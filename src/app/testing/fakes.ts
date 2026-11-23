@@ -48,7 +48,7 @@ export interface FakeQueue extends JobQueue {
   /** The run ids of every enqueueRun call, in order. */
   readonly runs: string[];
   /** Every enqueueRecord call, in order. */
-  readonly records: { runId: string; lang: Language }[];
+  readonly records: { runId: string; lang: Language; jobId: string }[];
 }
 
 export function fakeQueue(): FakeQueue {
@@ -60,8 +60,8 @@ export function fakeQueue(): FakeQueue {
     async enqueueRun(runId) {
       runs.push(runId);
     },
-    async enqueueRecord(runId, lang) {
-      records.push({ runId, lang });
+    async enqueueRecord(runId, lang, jobId) {
+      records.push({ runId, lang, jobId });
     },
   };
 }

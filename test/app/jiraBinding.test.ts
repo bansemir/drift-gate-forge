@@ -6,7 +6,8 @@
 //   the invocation, never an impersonation), and never as the app;
 // - ForgeJiraGateway calls as the app only;
 // - the resolvers' Forge wiring gives every invocation a UserIssueAccess and reads the actor's
-//   permissions through readMyPermissions as the user;
+//   permissions through readMyPermissions as the user, and the project admin permission of the
+//   settings page (plan 2, Task 13) through readProjectAdmin as the user;
 // - the Rovo actions' Forge wiring (plan 2, Task 12) gives every invocation a UserIssueAccess too, so
 //   the agent's access check is made as the user, never as the app.
 import { beforeEach, describe, expect, test, vi } from "vitest";
@@ -14,6 +15,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 const fake = vi.hoisted(() => {
   const calls: { as: "user" | "app"; path: string; method: string }[] = [];
   const answer = (path: string): Response => {
+    if (path.startsWith("/rest/api/3/mypermissions?projectId=")) return Response.json({ permissions: { ADMINISTER_PROJECTS: { havePermission: true } } });
     if (path.startsWith("/rest/api/3/mypermissions")) {
       return Response.json({ permissions: { EDIT_ISSUES: { havePermission: true }, TRANSITION_ISSUES: { havePermission: true } } });
     }
@@ -42,8 +44,8 @@ vi.mock("@forge/api", async (importOriginal) => {
 });
 
 // imported after the mock is declared (vi.mock is hoisted above every import)
-import { ForgeJiraGateway, readMyPermissions, UserIssueAccess } from "../../src/app/adapters/jiraGateway";
-import { actorFor } from "../../src/app/forge/context";
+import { ForgeJiraGateway, readMyPermissions, readProjectAdmin, UserIssueAccess } from "../../src/app/adapters/jiraGateway";
+import { actorFor, projectAdminFor } from "../../src/app/forge/context";
 import { forgeResolverEnv } from "../../src/app/forge/resolvers";
 import { actionHandlers, forgeActionEnv } from "../../src/app/forge/actions";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
@@ -73,6 +75,17 @@ describe("the as-user adapters call as the user of the invocation only", () => {
   test("new UserIssueAccess().browse, with its default request", async () => {
     expect(await new UserIssueAccess().browse("10002")).toEqual({ id: "10002", key: "CCR-2", projectId: "10000" });
     expect(principals()).toEqual(["user"]);
+    expect(fake.asApp).not.toHaveBeenCalled();
+    for (const args of fake.asUser.mock.calls) expect(args).toEqual([]);
+  });
+
+  test("readProjectAdmin and projectAdminFor, with their default request, ask mypermissions as the user (plan 2, Task 13)", async () => {
+    expect(await readProjectAdmin("10000")).toEqual({ administerProjects: true, error: null });
+    expect(await projectAdminFor(CONTEXT)).toBe(true);
+    expect(fake.calls).toEqual([
+      { as: "user", path: "/rest/api/3/mypermissions?projectId=10000&permissions=ADMINISTER_PROJECTS", method: "GET" },
+      { as: "user", path: "/rest/api/3/mypermissions?projectId=10000&permissions=ADMINISTER_PROJECTS", method: "GET" },
+    ]);
     expect(fake.asApp).not.toHaveBeenCalled();
     for (const args of fake.asUser.mock.calls) expect(args).toEqual([]);
   });
@@ -113,6 +126,12 @@ describe("the resolvers' Forge wiring", () => {
     expect(principals()).toEqual(["app"]);
   });
 
+  test("the env's project admin check reads ADMINISTER_PROJECTS through mypermissions as the user (plan 2, Task 13)", async () => {
+    expect(await forgeResolverEnv().projectAdmin(CONTEXT)).toBe(true);
+    expect(fake.calls).toEqual([{ as: "user", path: "/rest/api/3/mypermissions?projectId=10000&permissions=ADMINISTER_PROJECTS", method: "GET" }]);
+    expect(fake.asApp).not.toHaveBeenCalled();
+  });
+
   test("the env's actor reads the permissions through mypermissions as the user", async () => {
     expect(await forgeResolverEnv().actor(CONTEXT)).toEqual({ accountId: "acct-alice", canEdit: true, canTransition: true });
     expect(fake.calls).toEqual([{ as: "user", path: "/rest/api/3/mypermissions?issueId=10001&permissions=EDIT_ISSUES,TRANSITION_ISSUES", method: "GET" }]);
@@ -125,7 +144,7 @@ describe("the Rovo actions' Forge wiring (plan 2, Task 12)", () => {
     const d = forgeActionEnv().deps();
     expect(Object.keys(d).sort()).toEqual(["access", "clock", "log", "store"]);
     expect(Object.keys(d.store).sort()).toEqual(["getObjectResult", "latestRunForIssue", "listDecisions", "listObjectRows", "objectHistory"]);
-    for (const m of ["createRun", "claimRun", "finishRun", "failStaleRun", "setRunRecord", "replaceObjectResults", "appendDecision", "saveSettings"]) {
+    for (const m of ["createRun", "claimRun", "finishRun", "failStaleRun", "setRunRecord", "claimRecordJob", "replaceObjectResults", "appendDecision", "saveSettings"]) {
       expect((d.store as unknown as Record<string, unknown>)[m], m).toBeUndefined();
     }
     for (const k of ["jira", "queue", "ids", "demo"]) expect((d as unknown as Record<string, unknown>)[k], k).toBeUndefined();

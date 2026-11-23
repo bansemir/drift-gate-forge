@@ -2,13 +2,16 @@
 // apply them: `enqueueMigration` (the install and upgrade trigger and the hourly scheduled trigger)
 // pushes one event, and `runMigration` (its 900-second consumer) runs the migration runner, which
 // applies each name once per installation, in this order (storage-reference/sql-api-schema). Every
-// statement is idempotent, as the documentation demands. The store's ready() probes the table of the
-// LAST migration (settings), so a new migration must either come before it or move the probe.
+// statement is idempotent, as the documentation demands. The store's ready() probes what the LAST
+// migration creates (sqlStore.ts READY_PROBE: since plan 2, Task 13 the column runs.record_job_id),
+// so a new migration must move the probe.
 //
 // Changes to the plan's schema (build record, plan 2, Task 8): `runs` carries `demo_step` (ruling
 // F4b) and `active_issue_id` with its unique key `uq_runs_active` inline (the coordinator's override
 // of ruling F13: one active run per issue; a separate CREATE UNIQUE INDEX could be missing while the
-// table exists), and `decisions` carries `obj_type` and `obj_name` (ruling F15).
+// table exists), and `decisions` carries `obj_type` and `obj_name` (ruling F15). Plan 2, Task 13 adds
+// `runs.record_job_id` (ruling F23: the job id of the run's last record job, so that a redelivered
+// record event attaches nothing) with TiDB's idempotent `ADD COLUMN IF NOT EXISTS`.
 import { Queue } from "@forge/events";
 import { migrationRunner } from "@forge/sql";
 
@@ -43,6 +46,7 @@ export const MIGRATIONS: readonly (readonly [name: string, statement: string])[]
   ["v006_decisions_run_idx", "CREATE INDEX IF NOT EXISTS idx_dec_run ON decisions (run_id)"],
   ["v007_settings", `CREATE TABLE IF NOT EXISTS settings (
   project_id VARCHAR(32) NOT NULL PRIMARY KEY, independent_approval TINYINT NOT NULL, confluence_space_id VARCHAR(64) NULL)`],
+  ["v008_runs_record_job", "ALTER TABLE runs ADD COLUMN IF NOT EXISTS record_job_id VARCHAR(32) NULL"],
 ];
 
 /** The one migration runner chain of the app (enqueue ignores a name it already holds). */

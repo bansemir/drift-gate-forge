@@ -271,3 +271,31 @@ export function inputValue(event: unknown): string {
 
 /** The work item link of a history entry: Jira's own browse path on the site. */
 export const browsePath = (issueKey: string): string => `/browse/${encodeURIComponent(issueKey)}`;
+
+// ---- The acceptance record (plan 2, Task 13) ----
+
+/** The most polls after a record was asked for: 45 of POLL_MS, 90 seconds; a demo record is attached within seconds. */
+export const RECORD_MAX_POLLS = 45;
+
+/** The record's file name as the backend writes it (domain/record.ts recordFilename; the test asserts that they agree). */
+export const recordFileName = (runId: string): string => `drift-gate-record-${runId.slice(0, 8)}.md`;
+
+/** The path of an attachment's content on the site (Jira's REST endpoint, which the reader's browser session may open). */
+export const attachmentPath = (attachmentId: string): string => `/rest/api/3/attachment/content/${encodeURIComponent(attachmentId)}`;
+
+/** The text of a refused record request: editing is all it needs, so `not_permitted` has its own text; the rest are the refusals' texts. */
+export const recordRefusalKey = (reason: unknown): string => (reason === "not_permitted" ? "record.not_permitted" : refusalKey(reason));
+
+/** While a record is awaited: the attachment id the run held when it was asked for, and the polls made since. */
+export interface RecordWait { before: string | null; polls: number }
+
+/**
+ * What the panel does next while a record is awaited, given the run's attachment id now: `arrived`
+ * once the run holds an id other than the one before (a new file), `gave_up` after RECORD_MAX_POLLS
+ * polls, `poll` otherwise.
+ */
+export function recordWaitStep(wait: RecordWait, current: string | null): "arrived" | "gave_up" | "poll" {
+  if (current !== null && current !== wait.before) return "arrived";
+  if (wait.polls >= RECORD_MAX_POLLS) return "gave_up";
+  return "poll";
+}

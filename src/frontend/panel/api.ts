@@ -13,6 +13,8 @@ export type Refused = { ok: false; reason: string };
 export type StartAnswer = { ok: true; runId: string } | Refused;
 export type DecideAnswer = { ok: true; gate: GateState } | Refused;
 export type ObjectAnswer = { ok: true; detail: ObjectDetail } | Refused;
+/** exportRecord's answer (plan 2, Task 13): the record job is queued, or refused. */
+export type RecordAnswer = { ok: true } | Refused;
 
 export type Call = <T>(key: string, payload?: Record<string, unknown>) => Promise<T>;
 

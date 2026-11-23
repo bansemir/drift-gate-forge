@@ -81,7 +81,7 @@ export function sqlErrorInfo(err: unknown): SqlErrorInfo {
   const raw = debug?.errno;
   let errno: number | null = (typeof raw === "number" || typeof raw === "string") && Number.isInteger(Number(raw)) && raw !== "" ? Number(raw) : null;
   if (errno === null) {
-    const m = /\b(1062|1146|1205|1213|8002|8022|8028|9007)\b/.exec(text);
+    const m = /\b(1054|1062|1146|1205|1213|8002|8022|8028|9007)\b/.exec(text);
     if (m) errno = Number(m[1]);
   }
   const code = typeof debug?.code === "string" ? debug.code : null;
@@ -107,6 +107,12 @@ export function isTransientConflict(err: unknown): boolean {
 export function isMissingTable(err: unknown): boolean {
   const info = sqlErrorInfo(err);
   return info.errno === 1146 || info.code === "ER_NO_SUCH_TABLE" || /table .* doesn't exist/i.test(info.text);
+}
+
+/** A column that does not exist (MySQL 1054): a later migration that adds it is not applied yet. */
+export function isMissingColumn(err: unknown): boolean {
+  const info = sqlErrorInfo(err);
+  return info.errno === 1054 || info.code === "ER_BAD_FIELD_ERROR" || /unknown column/i.test(info.text);
 }
 
 const TRANSPORT_CODES = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "ECONNREFUSED", "UND_ERR_SOCKET", "UND_ERR_CLOSED"]);
@@ -165,6 +171,9 @@ const RUN_COLUMNS = [
 const RUN_SELECT = `SELECT ${RUN_COLUMNS.join(", ")} FROM runs`;
 const ROW_COLUMNS = "run_id, seq, obj_type, obj_name, change_kind, verdict, fails, reviews, infos, not_audited, file_hash_old, file_hash_new";
 const DECISION_COLUMNS = "decision_id, run_id, obj_type, obj_name, decision, account_id, decided_at, comment, self_approval";
+
+/** ready()'s probe: the column of the last migration (migrations.ts v008_runs_record_job). */
+export const READY_PROBE = "SELECT record_job_id FROM runs LIMIT 1";
 
 const flag = (v: number | string): boolean => Number(v) !== 0;
 const bit = (b: boolean): number => (b ? 1 : 0);
@@ -329,19 +338,22 @@ export class SqlStore implements Store {
 
   private async probe(): Promise<boolean> {
     try {
-      await this.read("SELECT 1 FROM settings LIMIT 1", []);
+      await this.read(READY_PROBE, []);
       return true;
     } catch (err) {
-      if (isMissingTable(err)) return false;
+      if (isMissingTable(err) || isMissingColumn(err)) return false;
       throw err;
     }
   }
 
   /**
-   * True when the schema is there: `settings`, the table of the last migration, can be read. When it
-   * cannot ("table doesn't exist"), the migrations are applied once (idempotent by name, at most one
-   * run at a time in this process) and the answer is whether the table is there afterwards. A
-   * failure of the migration is logged and answers false (the panel says it is setting up).
+   * True when the schema is there: the column of the last migration (`runs.record_job_id`, plan 2,
+   * Task 13; before it the table `settings`) can be read, and the runner applies the migrations in
+   * order, so every earlier one is there too. When it cannot ("table doesn't exist", or "unknown
+   * column" on an installation whose last migration is not applied yet), the migrations are applied
+   * once (idempotent by name, at most one run at a time in this process) and the answer is whether
+   * the column is there afterwards. A failure of the migration is logged and answers false (the
+   * panel says it is setting up).
    */
   async ready(): Promise<boolean> {
     if (await this.probe()) return true;
@@ -424,6 +436,23 @@ export class SqlStore implements Store {
       "UPDATE runs SET record_attachment_id = COALESCE(?, record_attachment_id), record_page_id = COALESCE(?, record_page_id) WHERE run_id = ?",
       [patch.recordAttachmentId ?? null, patch.recordPageId ?? null, id],
       true,
+    );
+  }
+
+  /**
+   * The guarded claim of a record job (ruling F23). Sent once more after a transport failure: a
+   * second attempt that changes nothing reads the run back, and the run then holding this job id
+   * means the first attempt was applied (a redelivery of the same event comes only after this
+   * invocation has ended).
+   */
+  async claimRecordJob(id: string, jobId: string): Promise<boolean> {
+    return this.guarded(
+      "UPDATE runs SET record_job_id = ? WHERE run_id = ? AND (record_job_id IS NULL OR record_job_id <> ?)",
+      [jobId, id, jobId],
+      async () => {
+        const rows = await this.read<{ record_job_id: string | null }>("SELECT record_job_id FROM runs WHERE run_id = ?", [id]);
+        return rows[0]?.record_job_id === jobId;
+      },
     );
   }
 

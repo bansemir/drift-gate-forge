@@ -13,9 +13,15 @@
 // - startDemo {locale, step: 1 | 2} -> startDemoRun's result (defaultWaveConfig() exactly, ruling F7).
 // - getObject {locale, runId, objType, objName} -> {ok: true, detail} or {ok: false, reason: "unknown_object"}.
 // - decide {locale, runId, objType, objName, decision: "approved" | "rejected", comment} -> decide's result.
+// - exportRecord {locale, runId} -> requestRecord's result (plan 2, Task 13; ruling F10): the record of
+//   the run is enqueued in the reader's language, after the backend's checks.
 // - diag -> the dev-only checks (diag.ts; ruling F28: always defined, refused outside DEVELOPMENT).
-// The record export (`exportRecord`) is not defined yet: its use case and permission check arrive in
-// Task 13 (ruling F10); Task 9 tests the upload through `diag` instead.
+// The project settings page (plan 2, Task 13) shares this resolver function; its context names the
+// project only (`context.extension.project.id`), never a work item:
+// - getSettings {locale} -> getSettingsPage's state for the context's project.
+// - saveSettings {locale, independentApproval: boolean} -> setIndependentApproval's result: the project
+//   is the context's, never the payload's, and only a user with ADMINISTER_PROJECTS on it, read as the
+//   user (projectAdminFor), may change it.
 //
 // An error of a use case (the store or Jira cannot be reached) is logged (`resolver_failed`, ruling F18)
 // and passed on, so that the panel's invoke fails; a missing consent passes unlogged, as the platform
@@ -33,17 +39,21 @@ import { decide } from "../usecases/decide";
 import { getObjectDetail } from "../usecases/objectDetail";
 import { getPanelState } from "../usecases/panel";
 import { startDemoRun, startRun } from "../usecases/startRun";
-import { actorFor, contextOf, idOf, issueFromContext, languageOf, type ResolverContext } from "./context";
+import { requestRecord } from "../usecases/record";
+import { getSettingsPage, setIndependentApproval } from "../usecases/settings";
+import { actorFor, contextOf, idOf, issueFromContext, languageOf, projectAdminFor, projectFromContext, type ResolverContext } from "./context";
 import { makeForgeDeps } from "./deps";
 import { runDiag } from "./diag";
 
-export { actorFor } from "./context";
+export { actorFor, projectAdminFor } from "./context";
 
-/** What the resolvers need from outside: the ports of one invocation, the actor, the dev-only checks and the log. */
+/** What the resolvers need from outside: the ports of one invocation, the actor, the project admin check, the dev-only checks and the log. */
 export interface ResolverEnv {
   /** The ports for one invocation; on Forge with the IssueAccess of the invocation's user. */
   deps(): Deps;
   actor(context: ResolverContext): Promise<Actor>;
+  /** Whether the user administers the context's project (plan 2, Task 13). */
+  projectAdmin(context: ResolverContext): Promise<boolean>;
   diag(payload: unknown, context: ResolverContext): Promise<unknown>;
   log: Logger;
 }
@@ -52,6 +62,7 @@ export interface ResolverEnv {
 export const forgeResolverEnv = (): ResolverEnv => ({
   deps: () => makeForgeDeps({ access: new UserIssueAccess() }),
   actor: (context) => actorFor(context),
+  projectAdmin: (context) => projectAdminFor(context),
   diag: (payload, context) => runDiag(payload, context),
   log: consoleLog,
 });
@@ -74,6 +85,13 @@ const objTypeOf = (v: unknown): ObjType | null => (typeof v === "string" && Obje
 const objNameOf = (v: unknown): string | null => (typeof v === "string" && v.length <= 4 * MAX_OBJ_NAME && Array.from(v).length <= MAX_OBJ_NAME ? v : null);
 const decisionOf = (v: unknown): DecisionKind | null => (v === "approved" || v === "rejected" ? v : null);
 
+/** The project of the context; a context without one is an error of the invocation, not of the user's input. */
+function requireProject(context: ResolverContext): string {
+  const projectId = projectFromContext(context);
+  if (!projectId) throw new Error("Drift Gate: the invocation's context names no project");
+  return projectId;
+}
+
 /** The work item of the context; a context without one is an error of the invocation, not of the user's input. */
 function requireIssue(context: ResolverContext): IssueRef {
   const issue = issueFromContext(context);
@@ -92,7 +110,9 @@ export function resolverHandlers(env: ResolverEnv = forgeResolverEnv()): Record<
       return await fn(fields(payload), c);
     } catch (err) {
       if (!(err instanceof NeedsAuthenticationError)) {
-        env.log.error("resolver_failed", { resolver: name, issueKey: idOf(c.extension?.issue?.key) ?? "", ...errorFields(err) });
+        env.log.error("resolver_failed", {
+          resolver: name, issueKey: idOf(c.extension?.issue?.key) ?? "", projectId: projectFromContext(c) ?? "", ...errorFields(err),
+        });
       }
       throw err;
     }
@@ -140,6 +160,24 @@ export function resolverHandlers(env: ResolverEnv = forgeResolverEnv()): Record<
       const comment = typeof p.comment === "string" && p.comment.length <= MAX_COMMENT_INPUT ? p.comment : null;
       if (!runId || !objType || objName === null || !decision || comment === null) return INVALID_INPUT;
       return decide(env.deps(), await env.actor(c), issue, { runId, objType, objName, decision, comment });
+    }),
+
+    exportRecord: guarded("exportRecord", async (p, c) => {
+      const issue = requireIssue(c);
+      const runId = idOf(p.runId);
+      if (!runId) return INVALID_INPUT;
+      return requestRecord(env.deps(), await env.actor(c), issue, runId, languageOf(p.locale));
+    }),
+
+    getSettings: guarded("getSettings", async (_p, c) => {
+      const projectId = requireProject(c);
+      return getSettingsPage(env.deps(), await env.projectAdmin(c), projectId);
+    }),
+
+    saveSettings: guarded("saveSettings", async (p, c) => {
+      const projectId = requireProject(c);
+      if (typeof p.independentApproval !== "boolean") return INVALID_INPUT;
+      return setIndependentApproval(env.deps(), await env.projectAdmin(c), projectId, p.independentApproval);
     }),
 
     // Development only (ruling F28): always defined, refuses outside DEVELOPMENT (diag.ts).

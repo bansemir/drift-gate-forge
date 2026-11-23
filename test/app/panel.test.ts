@@ -41,7 +41,7 @@ async function demoDone(deps = makeDeps(), on = issue, by = alice, step: 1 | 2 =
 test("before any run the panel offers a start to those who may", async () => {
   const deps = makeDeps();
   expect(await getPanelState(deps, alice, issue)).toMatchObject({ ready: true, gate: { status: "none" }, run: null, can: { start: true, decide: false } });
-  expect((await getPanelState(deps, viewer, issue)).can).toEqual({ start: false, decide: false });
+  expect((await getPanelState(deps, viewer, issue)).can).toEqual({ start: false, decide: false, record: false });
 });
 
 test("a store without schema yields a setting-up panel", async () => {
@@ -203,7 +203,7 @@ describe("panel state", () => {
     expect(await getPanelState(deps, alice, issue)).toEqual({
       ready: false, gate: { status: "none", reason: "no_run", runId: null, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 },
       run: null, stats: null, objects: [], attachments: [], waveAck: null, serializerWarnings: { en: [], de: [] },
-      can: { start: false, decide: false }, independentApproval: true, notices: ["setting_up"],
+      can: { start: false, decide: false, record: false }, independentApproval: true, notices: ["setting_up"],
     });
   });
 
@@ -378,10 +378,10 @@ describe("panel state", () => {
 
   test("whether the reader may decide follows the decide rules (Review Focus 5)", async () => {
     const { deps } = await pairDone(DEMO_OLD, DEMO_FIXED);
-    expect((await getPanelState(deps, bob, issue)).can).toEqual({ start: true, decide: true });
-    expect((await getPanelState(deps, viewer, issue)).can).toEqual({ start: false, decide: false });
-    // the person who started a run on attachments, while independent approval is on
-    expect((await getPanelState(deps, alice, issue)).can).toEqual({ start: true, decide: false });
+    expect((await getPanelState(deps, bob, issue)).can).toEqual({ start: true, decide: true, record: true });
+    expect((await getPanelState(deps, viewer, issue)).can).toEqual({ start: false, decide: false, record: false });
+    // the person who started a run on attachments, while independent approval is on; the record is no decision (Task 13)
+    expect((await getPanelState(deps, alice, issue)).can).toEqual({ start: true, decide: false, record: true });
     await deps.store.saveSettings({ projectId: issue.projectId, independentApproval: false, confluenceSpaceId: null });
     expect((await getPanelState(deps, alice, issue)).can.decide).toBe(true);
     // the demo run is exempt

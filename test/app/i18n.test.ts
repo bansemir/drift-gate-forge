@@ -6,9 +6,10 @@ import { RUN_ERROR_ACTIONS } from "../../src/app/domain/messages";
 import { MAX_COMMENT } from "../../src/app/usecases/decide";
 import { fmt, formatSize, formatTime, langOf, pick, placeholders } from "../../src/frontend/shared/i18n";
 import {
-  CHANGES, COMMENT_MAX, DECISION_STATES, GATE_REASONS, GATE_STATUSES, MATCHES, MAX_POLLS, NOTICES, POLL_MS, PRODUCERS, REFUSALS, RUN_ERRORS,
-  SEVERITIES, VERDICTS, WAVE_NAME_MAX,
+  CHANGES, COMMENT_MAX, DECISION_STATES, GATE_REASONS, GATE_STATUSES, MATCHES, MAX_POLLS, NOTICES, POLL_MS, PRODUCERS, RECORD_MAX_POLLS,
+  recordRefusalKey, REFUSALS, RUN_ERRORS, SEVERITIES, VERDICTS, WAVE_NAME_MAX,
 } from "../../src/frontend/panel/view";
+import type { RecordRefusal } from "../../src/app/domain/record";
 import { listFiles } from "../helpers/files";
 
 // Plan 2, Task 10: `fmt` (brief step 2), and ruling F26: every code the backend can send has a text
@@ -140,6 +141,59 @@ describe("translation keys (ruling F26)", () => {
     expect(placeholders(en["gate.fail_objects"]!)).toEqual(["fails"]);
     expect(placeholders(en["gate.review_rejected"]!)).toEqual(["rejected"]);
     expect(placeholders(en["gate.reviews_open"]!)).toEqual(["open"]);
+  });
+});
+
+describe("the record and the settings page (plan 2, Task 13; ruling F26)", () => {
+  // the keys the two places name, the ones chosen by a condition included (the scan above sees only t("literal"))
+  const KEYS = [
+    "action.record", "action.record_again", "record.heading", "record.hint", "record.attached", "record.requested", "record.done", "record.not_arrived",
+    "record.not_permitted",
+    "settings.title", "settings.heading", "settings.intro", "settings.independent_label", "settings.independent_default", "settings.independent_on",
+    "settings.independent_off", "settings.independent_demo", "settings.effect", "settings.saved_on", "settings.saved_off", "settings.not_admin",
+    "settings.loading", "settings.unavailable", "settings.save_failed", "notice.setting_up", "action.reload", "panel.honesty", "panel.trademark",
+  ];
+
+  test.each(KEYS)("%s has a text in both languages", (k) => {
+    expect((en[k] ?? "").trim(), k).not.toBe("");
+    expect((de[k] ?? "").trim(), k).not.toBe("");
+  });
+
+  test("every key of the settings page's code exists, and the page's file is scanned", () => {
+    const file = join("src", "frontend", "settings", "index.tsx");
+    expect(listFiles(join("src", "frontend"))).toContain(file);
+    const src = readFileSync(file, "utf8");
+    const named = [...src.matchAll(/"((?:settings|notice|action|panel)\.[a-z_]+)"/g)].map((m) => m[1]!);
+    expect(named.length).toBeGreaterThan(15);
+    expect(named.filter((k) => !Object.hasOwn(en, k) || !Object.hasOwn(de, k))).toEqual([]);
+  });
+
+  test("a refused record request has a text for every reason; not_permitted says that editing is what it needs", () => {
+    const reasons: Readonly<Record<RecordRefusal | "unknown_run" | "invalid_input", true>> = {
+      not_permitted: true, run_superseded: true, run_not_done: true, unknown_run: true, invalid_input: true,
+    };
+    for (const r of Object.keys(reasons)) {
+      const k = recordRefusalKey(r);
+      expect((en[k] ?? "").trim(), k).not.toBe("");
+      expect((de[k] ?? "").trim(), k).not.toBe("");
+    }
+    expect(recordRefusalKey("not_permitted")).toBe("record.not_permitted");
+    expect(en["record.not_permitted"]).toMatch(/edit this work item/);
+    expect(en["record.not_permitted"]).not.toMatch(/transition/);
+  });
+
+  test("the toggle's texts", () => {
+    expect(en["settings.independent_label"]).toBe("Independent approval");
+    expect(de["settings.independent_label"]).toBe("Unabh\u00e4ngige Freigabe");
+    expect(en["settings.independent_default"]).toBe("On by default.");
+    expect(en["settings.independent_off"]).toMatch(/self-approval/);
+    expect(de["settings.independent_off"]).toMatch(/Selbstfreigabe/);
+    expect(en["settings.not_admin"]).toBe("Only a project admin can change this setting.");
+    expect(en["action.record"]).toBe("Attach the acceptance record");
+  });
+
+  test("the record's polls outlast a slow record job", () => {
+    expect(RECORD_MAX_POLLS * POLL_MS).toBeGreaterThanOrEqual(60_000);
   });
 });
 

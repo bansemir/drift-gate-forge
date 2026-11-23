@@ -77,6 +77,14 @@ export interface Store {
   /** Sets the given record ids of the run and keeps the other one. */
   setRunRecord(id: string, patch: { recordAttachmentId?: string; recordPageId?: string }): Promise<void>;
   /**
+   * Records `jobId` as the run's record job (ruling F23; plan 2, Task 13); true when this call did.
+   * False, and nothing changes, when the run already holds this job id (a redelivered record event,
+   * which must not attach a second file) or does not exist. A different job id replaces the one held:
+   * each request of a record is its own job. The job id is not part of Run. `UPDATE runs SET
+   * record_job_id = ? WHERE run_id = ? AND (record_job_id IS NULL OR record_job_id <> ?)`.
+   */
+  claimRecordJob(id: string, jobId: string): Promise<boolean>;
+  /**
    * Writes each result over the run's stored result of the same object (type and name), one upsert
    * per object, so writing the same set twice leaves one set. The results carry the run's id.
    */
@@ -113,7 +121,8 @@ export interface JiraGateway {
   attachText(issueId: string, filename: string, text: string): Promise<string>;
 }
 
-export interface JobQueue { enqueueRun(runId: string): Promise<void>; enqueueRecord(runId: string, lang: Language): Promise<void> }
+/** The job queue. A record job carries its own `jobId` (ruling F23), so that a redelivered event is recognised (Store.claimRecordJob). */
+export interface JobQueue { enqueueRun(runId: string): Promise<void>; enqueueRecord(runId: string, lang: Language, jobId: string): Promise<void> }
 /** ISO 8601, UTC, milliseconds. */
 export interface Clock { now(): string }
 /** 32 lower-case hex characters. */

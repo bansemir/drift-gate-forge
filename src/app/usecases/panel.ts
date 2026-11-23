@@ -7,6 +7,7 @@ import { checkDecide, waveAckTarget } from "../domain/decisions";
 import type { DecideRefusal, WaveAckTarget } from "../domain/decisions";
 import { auditedSomething, computeGate, latestDecisions, objectKey, WAVE_ACK_KEY } from "../domain/gate";
 import { checkMayStart, isZipName } from "../domain/inputs";
+import { checkRecord } from "../domain/record";
 import type { Actor, AttachmentInfo, Decision, DecisionKind, GateState, IssueRef, ObjectRow, Run, Settings } from "../domain/types";
 import type { Deps } from "../ports";
 import { errorFields, readCurrentRun } from "./common";
@@ -61,8 +62,12 @@ export interface PanelState {
   waveAck: WaveAckView | null;
   /** The done run's serializer warnings in both languages, as stored (a cut list ends with its count line); empty otherwise. */
   serializerWarnings: { en: string[]; de: string[] };
-  /** `start`: the reader may start a run now. `decide`: the reader may decide something in the current run now. */
-  can: { start: boolean; decide: boolean };
+  /**
+   * `start`: the reader may start a run now. `decide`: the reader may decide something in the current
+   * run now. `record` (plan 2, Task 13): the reader may have the current run's acceptance record
+   * attached (domain/record.ts checkRecord: a done run and the permission to edit the work item).
+   */
+  can: { start: boolean; decide: boolean; record: boolean };
   /** The project's setting: the person who started a run may not decide on it (the demo run is exempt). */
   independentApproval: boolean;
   notices: Notice[];
@@ -114,7 +119,12 @@ export async function getPanelState(deps: Deps, actor: Actor, issue: IssueRef): 
     attachments: (attachments ?? []).filter((a) => isZipName(a.filename)),
     waveAck: done && ackTarget ? waveAckView(latest.get(WAVE_ACK_KEY), check(actor, done, ackTarget, settings)) : null,
     serializerWarnings,
-    can: { start: checkMayStart(actor, run, now).ok, decide: done !== null && mayDecideSomething(actor, done, rows, ackTarget, settings) },
+    can: {
+      start: checkMayStart(actor, run, now).ok,
+      decide: done !== null && mayDecideSomething(actor, done, rows, ackTarget, settings),
+      // the current run is the latest by construction
+      record: done !== null && checkRecord(actor, done, done.id).ok,
+    },
     independentApproval: settings.independentApproval,
     notices,
   };
@@ -124,7 +134,7 @@ function settingUp(): PanelState {
   return {
     ready: false, gate: { ...NO_GATE }, run: null, stats: null, objects: [], attachments: [], waveAck: null, serializerWarnings: { en: [], de: [] },
     // nothing was read: independent approval shows its default (on), and nobody may act until the store is there
-    can: { start: false, decide: false }, independentApproval: true, notices: ["setting_up"],
+    can: { start: false, decide: false, record: false }, independentApproval: true, notices: ["setting_up"],
   };
 }
 

@@ -12,9 +12,9 @@ import { startDemoRun, startRun } from "../../src/app/usecases/startRun";
 import { defaultWaveConfig } from "../../src/engine";
 import type { Finding } from "../../src/engine";
 import {
-  attachmentLabel, browsePath, decideArea, inputValue, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive, locationText,
-  objectSubline, phaseOf, refusalKey, runErrorText, runLines, shownNotices, startPayload, summaryLines, verdictAppearance, verdictKey,
-  verdictTally,
+  attachmentLabel, attachmentPath, browsePath, decideArea, inputValue, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive,
+  locationText, objectSubline, phaseOf, RECORD_MAX_POLLS, recordRefusalKey, recordWaitStep, refusalKey, runErrorText, runLines, shownNotices,
+  startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally,
 } from "../../src/frontend/panel/view";
 import { listFiles } from "../helpers/files";
 
@@ -317,5 +317,35 @@ describe("text fields (SITE step 4 of plan 2, Task 10: a controlled field lost k
     updates.splice(4, 0, (s) => ({ ...s, before: "1" }));
     for (const u of updates) sel = apply(sel, u);
     expect(sel).toEqual({ before: "1", waveName: "SITE pair" });
+  });
+});
+
+describe("the acceptance record (plan 2, Task 13)", () => {
+  test("the wait for a record ends when the run holds another attachment id, or after RECORD_MAX_POLLS polls", () => {
+    expect(recordWaitStep({ before: null, polls: 0 }, null)).toBe("poll");
+    expect(recordWaitStep({ before: null, polls: 0 }, "30001")).toBe("arrived");
+    // a new record replaces the link of the earlier one
+    expect(recordWaitStep({ before: "30001", polls: 3 }, "30001")).toBe("poll");
+    expect(recordWaitStep({ before: "30001", polls: 3 }, "30002")).toBe("arrived");
+    expect(recordWaitStep({ before: "30001", polls: RECORD_MAX_POLLS }, "30001")).toBe("gave_up");
+    expect(recordWaitStep({ before: null, polls: RECORD_MAX_POLLS }, "30002")).toBe("arrived");
+  });
+
+  test("the attachment link is Jira's content path on the site, its id encoded; a refusal names its text", () => {
+    expect(attachmentPath("30001")).toBe("/rest/api/3/attachment/content/30001");
+    expect(attachmentPath("1/../x")).toBe("/rest/api/3/attachment/content/1%2F..%2Fx");
+    expect(recordRefusalKey("not_permitted")).toBe("record.not_permitted");
+    expect(recordRefusalKey("run_superseded")).toBe(refusalKey("run_superseded"));
+    expect(recordRefusalKey("anything")).toBe("refuse.other");
+  });
+
+  test("a done demo run offers the record to whoever may edit the work item", async () => {
+    const deps = makeDeps();
+    const issue = { id: "10001", key: "CCR-1", projectId: "10000" };
+    const r = (await startDemoRun(deps, { accountId: "a", canEdit: true, canTransition: true }, issue)) as { runId: string };
+    await executeRun(deps, r.runId);
+    const editor: PanelState = await getPanelState(deps, { accountId: "b", canEdit: true, canTransition: false }, issue);
+    expect(editor.can).toEqual({ start: false, decide: false, record: true });
+    expect(editor.run?.recordAttachmentId).toBeNull();
   });
 });

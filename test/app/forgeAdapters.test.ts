@@ -36,11 +36,11 @@ describe("queue, clock, ids", () => {
     const pushed: { body: JobBody }[] = [];
     const q = new ForgeJobQueue({ push: async (e) => void pushed.push(e) });
     await q.enqueueRun("r1");
-    await q.enqueueRecord("r1", "de");
+    await q.enqueueRecord("r1", "de", "job-1");
     await q.enqueueCost("cost-1", "wave400");
     expect(pushed).toEqual([
       { body: { kind: "run", runId: "r1" } },
-      { body: { kind: "record", runId: "r1", lang: "de" } },
+      { body: { kind: "record", runId: "r1", lang: "de", jobId: "job-1" } },
       { body: { kind: "cost", runId: "cost-1", shape: "wave400" } },
     ]);
   });
@@ -97,13 +97,28 @@ describe("the consumer", () => {
     expect(await deps.store.listObjectRows("r1")).toEqual(rows);
   });
 
-  test("a record job, an unknown kind and a body without a run id are dropped without an exception", async () => {
+  test("a record job attaches the record of its run once; its redelivery attaches nothing (plan 2, Task 13; ruling F23)", async () => {
+    const deps = makeDeps();
+    await deps.store.createRun(queuedRun(deps, { id: "r1", issueId: "10001" }));
+    const job = makeRunJob(() => deps);
+    await job({ body: { kind: "run", runId: "r1" }, queueName: "drift-gate-jobs", jobId: "j", eventId: "e" });
+    const record: JobBody = { kind: "record", runId: "r1", lang: "de", jobId: "job-7" };
+    await job({ body: record, queueName: "drift-gate-jobs", jobId: "j2", eventId: "e2" });
+    await job({ body: record, queueName: "drift-gate-jobs", jobId: "j2", eventId: "e2", retryContext: { retryCount: 1, retryReason: "x", retryData: null } });
+    expect(deps.jira.attached.map((a) => [a.issueId, a.filename])).toEqual([["10001", "drift-gate-record-r1.md"]]);
+    expect(deps.jira.attached[0]!.text).toContain("## Entscheidungen");
+    expect((await deps.store.getRun("r1"))!.recordAttachmentId).toBe(deps.jira.attached[0]!.id);
+  });
+
+  test("a record job without a language or a job id, an unknown kind and a body without a run id are dropped without an exception", async () => {
     let made = 0;
     const job = makeRunJob(() => {
       made += 1;
       return makeDeps();
     });
-    await job({ body: { kind: "record", runId: "r1", lang: "en" }, queueName: "q", jobId: "j", eventId: "e" });
+    await job({ body: { kind: "record", runId: "r1", lang: "en" } as unknown as JobBody, queueName: "q", jobId: "j", eventId: "e" });
+    await job({ body: { kind: "record", runId: "r1", lang: "fr", jobId: "j1" } as unknown as JobBody, queueName: "q", jobId: "j", eventId: "e" });
+    await job({ body: { kind: "record", lang: "en", jobId: "j1" } as unknown as JobBody, queueName: "q", jobId: "j", eventId: "e" });
     await job({ body: { kind: "other" } as unknown as JobBody, queueName: "q", jobId: "j", eventId: "e" });
     await job({ body: { kind: "run" } as unknown as JobBody, queueName: "q", jobId: "j", eventId: "e" });
     await job(undefined);

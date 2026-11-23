@@ -12,6 +12,14 @@ modules:
       title:
         i18n: panel.title
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:projectSettingsPage:
+    - key: drift-gate-settings
+      resource: settings
+      resolver:
+        function: resolver
+      render: native
+      title:
+        i18n: settings.title
   jira:workflowValidator:
     - key: drift-gate-validator
       name: "Drift Gate: acceptance cleared"
@@ -193,6 +201,8 @@ modules:
 resources:
   - key: panel
     path: src/frontend/panel/index.tsx
+  - key: settings
+    path: src/frontend/settings/index.tsx
   - key: agent-assets
     path: resources/agent
 translations:

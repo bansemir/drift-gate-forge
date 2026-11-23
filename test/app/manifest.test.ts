@@ -36,6 +36,19 @@ test("every translation key exists in both languages", () => {
   for (const k of Object.keys(en)) expect(String(de[k]).trim(), k).not.toBe("");
 });
 
+test("the project settings page (plan 2, Task 13): UI Kit, the panel's resolver function, its own resource, a translated title", () => {
+  const m = manifest();
+  expect(m.modules["jira:projectSettingsPage"]).toEqual([
+    { key: "drift-gate-settings", resource: "settings", resolver: { function: "resolver" }, render: "native", title: { i18n: "settings.title" } },
+  ]);
+  expect(m.resources).toContainEqual({ key: "settings", path: "src/frontend/settings/index.tsx" });
+  expect(m.modules.function.find((f: { key: string }) => f.key === "resolver")).toEqual({ key: "resolver", handler: "index.handler" });
+  const en = JSON.parse(readFileSync("locales/en-US.json", "utf8"));
+  const de = JSON.parse(readFileSync("locales/de-DE.json", "utf8"));
+  expect(en["settings.title"]).toBe("Drift Gate");
+  expect(String(de["settings.title"]).trim()).not.toBe("");
+});
+
 test("the workflow validator is a function-type module whose handler is exported", () => {
   const m = manifest();
   const validators = m.modules["jira:workflowValidator"];

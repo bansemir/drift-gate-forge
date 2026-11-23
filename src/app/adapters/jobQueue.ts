@@ -2,7 +2,7 @@
 // is the 900-second function `run-consumer` (src/app/forge/consumers.ts runJob). An event carries
 // ids only, never archive content (an event of a consumer with more than 55 seconds is limited to
 // 100 KB, limits-async-events). Delivery is at least once: the consumer is idempotent (executeRun's
-// guarded claim, ruling F2).
+// guarded claim, ruling F2; a record job's own job id and Store.claimRecordJob, ruling F23).
 import { Queue } from "@forge/events";
 import type { Language } from "../../engine";
 import type { JobQueue } from "../ports";
@@ -15,7 +15,7 @@ export const JOB_QUEUE = "drift-gate-jobs";
  */
 export type JobBody =
   | { kind: "run"; runId: string }
-  | { kind: "record"; runId: string; lang: Language }
+  | { kind: "record"; runId: string; lang: Language; jobId: string }
   | { kind: "cost"; runId: string; shape: string };
 
 /** What the adapter needs of a Forge queue (its push), so that a test can stand in for it. */
@@ -28,8 +28,9 @@ export class ForgeJobQueue implements JobQueue {
     await this.queue.push({ body: { kind: "run", runId } });
   }
 
-  async enqueueRecord(runId: string, lang: Language): Promise<void> {
-    await this.queue.push({ body: { kind: "record", runId, lang } });
+  /** A record job; `jobId` lets the consumer recognise a redelivered event (ruling F23). */
+  async enqueueRecord(runId: string, lang: Language, jobId: string): Promise<void> {
+    await this.queue.push({ body: { kind: "record", runId, lang, jobId } });
   }
 
   /** The dev-only cost job (ruling F12); `diag` checks the environment before it calls this. */

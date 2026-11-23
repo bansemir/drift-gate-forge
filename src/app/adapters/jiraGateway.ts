@@ -12,6 +12,8 @@
 //   never gets one.
 // - readMyPermissions: EDIT_ISSUES and TRANSITION_ISSUES of the user on a work item, through
 //   `GET /rest/api/3/mypermissions` as the user (digest 7.4), for the resolvers' actorFor.
+// - readProjectAdmin (plan 2, Task 13): ADMINISTER_PROJECTS of the user on a project, through the same
+//   endpoint as the user, for the settings resolvers' projectAdminFor.
 //
 // Paths are built with `route` (Forge's path guard). The request functions are injected, so that the
 // unit tests (test/app/jiraGateway.test.ts) run without Forge.
@@ -271,5 +273,31 @@ export async function readMyPermissions(issueId: string, request: JiraRequest = 
   } catch (err) {
     if (err instanceof NeedsAuthenticationError) throw err;
     return { ...NO_PERMISSIONS, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) };
+  }
+}
+
+/** What a project permission read reports: ADMINISTER_PROJECTS, and the reason of a failed read (ruling F18). */
+export interface ProjectAdminReadResult { administerProjects: boolean; error: string | null }
+
+/**
+ * ADMINISTER_PROJECTS of the user on the project `projectId` (plan 2, Task 13: who may change the
+ * project's settings), through `GET /rest/api/3/mypermissions?projectId=...&permissions=ADMINISTER_PROJECTS`
+ * as the user (scope read:jira-work, as for readMyPermissions). True only when the answer is a 200 that
+ * says `havePermission: true`; any other status, body or exception gives false with the reason in
+ * `error`; a missing consent is rethrown, so that the platform asks the user to allow access.
+ */
+export async function readProjectAdmin(projectId: string, request: JiraRequest = asUser): Promise<ProjectAdminReadResult> {
+  try {
+    const res = await request(route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=ADMINISTER_PROJECTS`, {
+      headers: { Accept: "application/json" },
+    });
+    if (res.status !== 200) return { administerProjects: false, error: httpStatus(res) };
+    const body: unknown = await res.json();
+    const perms = isObject(body) && isObject(body.permissions) ? body.permissions : {};
+    const p = perms.ADMINISTER_PROJECTS;
+    return { administerProjects: isObject(p) && p.havePermission === true, error: null };
+  } catch (err) {
+    if (err instanceof NeedsAuthenticationError) throw err;
+    return { administerProjects: false, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) };
   }
 }

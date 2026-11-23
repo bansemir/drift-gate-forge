@@ -5,8 +5,8 @@
 import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import {
-  deleteByPrefix, duplicateKey, isMissingTable, isTransientConflict, isTransportFailure, objKey, SqlStore, sqlErrorInfo, startsWithPattern,
-  type SqlExecutor, type SqlValue,
+  deleteByPrefix, duplicateKey, isMissingColumn, isMissingTable, isTransientConflict, isTransportFailure, objKey, READY_PROBE, SqlStore, sqlErrorInfo,
+  startsWithPattern, type SqlExecutor, type SqlValue,
 } from "../../src/app/adapters/sqlStore";
 import { makeDeps } from "../../src/app/testing/fakes";
 import { executeRun } from "../../src/app/usecases/executeRun";
@@ -54,6 +54,7 @@ const dupActive = () => sqlError(1062, "ER_DUP_ENTRY", "Duplicate entry '10001' 
 const dupPrimary = () => sqlError(1062, "ER_DUP_ENTRY", "Duplicate entry 'r1' for key 'runs.PRIMARY'");
 const conflict = () => sqlError(9007, "ER_UNKNOWN", "Write conflict, txnStartTS=1, conflictStartTS=2, conflictCommitTS=3 [try again later]");
 const missing = () => sqlError(1146, "ER_NO_SUCH_TABLE", "Table 'forge_db.settings' doesn't exist");
+const missingColumn = () => sqlError(1054, "ER_BAD_FIELD_ERROR", "Unknown column 'record_job_id' in 'field list'");
 
 const noPause = async () => {};
 const store = (sql: FakeSql, migrate: () => Promise<unknown> = async () => []) => new SqlStore({ sql, migrate, pause: noPause, log: () => {} });
@@ -90,6 +91,7 @@ describe("statements", () => {
     await s.finishRun("r1", { status: "done", finishedAt: "t", sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "pass", auditHeader: null, errorCode: null, errorEn: "", errorDe: "" });
     await s.failStaleRun("r1", "t", { finishedAt: "t", errorCode: "run_interrupted", errorEn: "e", errorDe: "d" });
     await s.setRunRecord("r1", { recordAttachmentId: "9" });
+    await s.claimRecordJob("r1", "j1");
     await s.replaceObjectResults("r1", [result]);
     await s.listObjectRows("r1");
     await s.getObjectResult("r1", "CLAS", "ZCL_A");
@@ -98,7 +100,7 @@ describe("statements", () => {
     await s.objectHistory("CLAS", "ZCL_A", "r1", 5);
     await s.getSettings("p");
     await s.saveSettings({ projectId: "p", independentApproval: true, confluenceSpaceId: null });
-    expect(sql.calls.length).toBeGreaterThanOrEqual(17);
+    expect(sql.calls.length).toBeGreaterThanOrEqual(18);
     for (const c of sql.calls) {
       expect(placeholders(c.statement), c.statement).toBe(c.params.length);
       expect(c.statement, c.statement).not.toContain(";");
@@ -127,6 +129,26 @@ describe("statements", () => {
     expect(finish).toMatch(/active_issue_id = NULL WHERE run_id = \? AND status = 'running'$/);
     expect(fail).toMatch(/active_issue_id = NULL WHERE run_id = \? AND status IN \('queued', 'running'\) AND COALESCE\(claimed_at, started_at\) < \?$/);
     expect(sql.calls[2]!.params.slice(-2)).toEqual(["r1", "limit"]);
+  });
+
+  test("the record job's claim is guarded by the job id: one changed row is the claim, none a redelivery (ruling F23)", async () => {
+    const sql = new FakeSql().on(/^UPDATE runs SET record_job_id/, 1).on(/^UPDATE runs SET record_job_id/, 0);
+    const s = store(sql);
+    expect(await s.claimRecordJob("r1", "j1")).toBe(true);
+    expect(await s.claimRecordJob("r1", "j1")).toBe(false);
+    expect(sql.calls[0]).toEqual({
+      kind: "update", statement: "UPDATE runs SET record_job_id = ? WHERE run_id = ? AND (record_job_id IS NULL OR record_job_id <> ?)", params: ["j1", "r1", "j1"],
+    });
+    // sent again after a lost request: the run holding this job id means the first request was applied
+    const applied = new FakeSql().on(/^UPDATE runs SET record_job_id/, fetchFailed()).on(/^UPDATE runs SET record_job_id/, 0)
+      .on(/^SELECT record_job_id FROM runs WHERE run_id/, [{ record_job_id: "j1" }]);
+    expect(await store(applied).claimRecordJob("r1", "j1")).toBe(true);
+    expect(applied.calls.map((c) => c.params)).toEqual([["j1", "r1", "j1"], ["j1", "r1", "j1"], ["r1"]]);
+    const other = new FakeSql().on(/^UPDATE runs SET record_job_id/, fetchFailed()).on(/^UPDATE runs SET record_job_id/, 0)
+      .on(/^SELECT record_job_id FROM runs WHERE run_id/, [{ record_job_id: "j2" }]);
+    expect(await store(other).claimRecordJob("r1", "j1")).toBe(false);
+    const lost = new FakeSql().on(/^UPDATE runs SET record_job_id/, fetchFailed(), true);
+    await expect(store(lost).claimRecordJob("r1", "j1")).rejects.toThrow(/fetch failed/);
   });
 
   test("an upsert binds the audit once and repeats it with VALUES(), keyed by the SHA-256 of the object key", async () => {
@@ -277,18 +299,23 @@ describe("errors", () => {
 });
 
 describe("ready and the migrations", () => {
-  test("ready: the settings table answers; a missing table applies the migrations once and asks again", async () => {
+  test("ready: the last migration's column answers; a missing table or column applies the migrations once and asks again", async () => {
     let migrated = 0;
     const migrate = async () => {
       migrated += 1;
     };
     expect(await store(new FakeSql(), migrate).ready()).toBe(true);
     expect(migrated).toBe(0);
-    const sql = new FakeSql().on(/^SELECT 1 FROM settings/, missing());
+    expect(READY_PROBE).toBe("SELECT record_job_id FROM runs LIMIT 1");
+    const sql = new FakeSql().on(/^SELECT record_job_id FROM runs LIMIT 1$/, missing());
     expect(await store(sql, migrate).ready()).toBe(true);
     expect(migrated).toBe(1);
-    expect(sql.calls.map((c) => c.statement)).toEqual(["SELECT 1 FROM settings LIMIT 1", "SELECT 1 FROM settings LIMIT 1"]);
-    const still = new FakeSql().on(/^SELECT 1 FROM settings/, missing(), true);
+    expect(sql.calls.map((c) => c.statement)).toEqual([READY_PROBE, READY_PROBE]);
+    // plan 2, Task 13: an installation whose schema predates v008 has the tables but not the column
+    const older = new FakeSql().on(/^SELECT record_job_id/, missingColumn());
+    expect(await store(older, migrate).ready()).toBe(true);
+    expect(migrated).toBe(2);
+    const still = new FakeSql().on(/^SELECT record_job_id/, missingColumn(), true);
     expect(await store(still, migrate).ready()).toBe(false);
   });
 
@@ -296,19 +323,31 @@ describe("ready and the migrations", () => {
     const failing = async () => {
       throw new Error("DDL limit");
     };
-    expect(await store(new FakeSql().on(/^SELECT 1/, missing(), true), failing).ready()).toBe(false);
-    await expect(store(new FakeSql().on(/^SELECT 1/, conflict())).ready()).rejects.toThrow();
+    expect(await store(new FakeSql().on(/^SELECT record_job_id/, missing(), true), failing).ready()).toBe(false);
+    await expect(store(new FakeSql().on(/^SELECT record_job_id/, conflict())).ready()).rejects.toThrow();
   });
 
-  test("the migrations: the plan's names in order, each statement idempotent and single, settings last (ready() probes it)", () => {
+  test("a missing column is read from its number, its code or its text", () => {
+    expect(isMissingColumn(missingColumn())).toBe(true);
+    expect(isMissingColumn(new Error("Unknown column 'record_job_id' in 'field list'"))).toBe(true);
+    expect(sqlErrorInfo(new Error("ER 1054 happened")).errno).toBe(1054);
+    expect(isMissingColumn(missing())).toBe(false);
+    expect(isMissingColumn(conflict())).toBe(false);
+  });
+
+  test("the migrations: the plan's names in order, each statement idempotent and single, record_job_id last (ready() probes it)", () => {
     expect(MIGRATIONS.map(([n]) => n)).toEqual([
       "v001_runs", "v002_runs_issue_idx", "v003_object_results", "v004_object_results_key_idx", "v005_decisions", "v006_decisions_run_idx", "v007_settings",
+      "v008_runs_record_job",
     ]);
     for (const [name, statement] of MIGRATIONS) {
-      expect(statement, name).toMatch(/^CREATE (TABLE|INDEX) IF NOT EXISTS /);
+      expect(statement, name).toMatch(/^(CREATE (TABLE|INDEX) IF NOT EXISTS |ALTER TABLE \w+ ADD COLUMN IF NOT EXISTS )/);
       expect(statement, name).not.toContain(";");
     }
-    expect(MIGRATIONS.at(-1)![1]).toMatch(/^CREATE TABLE IF NOT EXISTS settings /);
+    expect(MIGRATIONS.at(-2)![1]).toMatch(/^CREATE TABLE IF NOT EXISTS settings /);
+    // ruling F23; ready() probes this column
+    expect(MIGRATIONS.at(-1)![1]).toBe("ALTER TABLE runs ADD COLUMN IF NOT EXISTS record_job_id VARCHAR(32) NULL");
+    expect(READY_PROBE).toContain("record_job_id FROM runs");
     const runs = MIGRATIONS[0]![1];
     expect(runs).toMatch(/demo_step TINYINT NULL/);
     expect(runs).toMatch(/active_issue_id VARCHAR\(32\) NULL, UNIQUE KEY uq_runs_active \(active_issue_id\)/);
