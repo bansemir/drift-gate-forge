@@ -282,8 +282,8 @@ describe("XML safety (F3)", () => {
     expect(p.codeBodies.length).toBe(3);
     // the excerpt with the control character reads back with U+FFFD in its place, and nothing else changed
     expect(p.codeBodies[0]).toBe("AUTHORITY-CHECK OBJECT 'Z<&\ufffd' ID 'ACTVT' FIELD '03'.");
-    // each code block is labelled by the paragraph before it, and has no parameter (no language: ABAP is not a documented value)
-    expect(p.macros.filter((m) => m.name === "code").map((m) => m.params)).toEqual([{}, {}, {}]);
+    // each code block is labelled by the paragraph before it, and has the language abap (ruling P3-5: the site accepted it and highlights it)
+    expect(p.macros.filter((m) => m.name === "code").map((m) => m.params)).toEqual([{ language: "abap" }, { language: "abap" }, { language: "abap" }]);
     expect([...page.body.matchAll(/<p><strong>(\w+):<\/strong><\/p><ac:structured-macro ac:name="code">/g)].map((x) => x[1])).toEqual(["Before", "Before", "After"]);
   });
 
@@ -594,8 +594,10 @@ describe("ruling P3-3 and the page's style (plan 3, Task 3)", () => {
   test("the style: the code macro's language (abap, text or none), the person as a mention, a profile macro or the account id as text", () => {
     const codeParams = (style: PageStyle): Record<string, string>[] =>
       parse(pageOf(run, objects, [decision], "en", ALLOWED, style).body).macros.filter((m) => m.name === "code").map((m) => m.params);
-    expect(PAGE_STYLE).toEqual({ codeLanguage: null, person: "mention" });
-    expect(codeParams(PAGE_STYLE)).toEqual([{}, {}, {}]);
+    // the record job's style after the site check: abap (ruling P3-5) and the mention (rulings P3-2, P3-4)
+    expect(PAGE_STYLE).toEqual({ codeLanguage: "abap", person: "mention" });
+    expect(codeParams(PAGE_STYLE)).toEqual([{ language: "abap" }, { language: "abap" }, { language: "abap" }]);
+    expect(codeParams({ ...PAGE_STYLE, codeLanguage: null })).toEqual([{}, {}, {}]);
     expect(codeParams({ ...PAGE_STYLE, codeLanguage: "abap" })).toEqual([{ language: "abap" }, { language: "abap" }, { language: "abap" }]);
     expect(codeParams({ ...PAGE_STYLE, codeLanguage: "text" })).toEqual([{ language: "text" }, { language: "text" }, { language: "text" }]);
     const profile = pageOf(run, objects, [decision], "en", ALLOWED, { ...PAGE_STYLE, person: "profile" }).body;

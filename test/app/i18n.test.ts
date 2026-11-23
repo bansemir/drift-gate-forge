@@ -230,6 +230,9 @@ describe("the record and the settings page (plan 2, Task 13; ruling F26)", () =>
 
   test("the record's polls outlast a slow record job", () => {
     expect(RECORD_MAX_POLLS * POLL_MS).toBeGreaterThanOrEqual(60_000);
+    // plan 3, Task 3 (ruling F9): the site's 1,000-object record (a 2.7 MB page) took 39 s in the job and 66 s to the panel's link;
+    // a page at the 4.5 MB budget gets three minutes of polls
+    expect(RECORD_MAX_POLLS * POLL_MS).toBeGreaterThanOrEqual(180_000);
   });
 });
 

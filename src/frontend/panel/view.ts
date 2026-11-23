@@ -354,8 +354,13 @@ export const browsePath = (issueKey: string): string => `/browse/${encodeURIComp
 
 // ---- The acceptance record (plan 2, Task 13) ----
 
-/** The most polls after a record was asked for: 45 of POLL_MS, 90 seconds; a demo record is attached within seconds. */
-export const RECORD_MAX_POLLS = 45;
+/**
+ * The most polls after a record was asked for: 90 of POLL_MS, three minutes (plan 3, Task 3, ruling F9:
+ * the wait includes the Confluence page; on the site a 1,000-object record, a 2.7 MB page, took 39 s in
+ * the job and 66 s to the panel's link, and a page at the 4.5 MB budget is larger). A demo record is
+ * attached within seconds.
+ */
+export const RECORD_MAX_POLLS = 90;
 
 /** The record's file name as the backend writes it (domain/record.ts recordFilename; the test asserts that they agree). */
 export const recordFileName = (runId: string): string => `drift-gate-record-${runId.slice(0, 8)}.md`;

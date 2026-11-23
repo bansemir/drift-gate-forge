@@ -168,7 +168,7 @@ On the work item itself, Jira stores what the app writes there:
 - The acceptance record, when someone attaches it: a Markdown file among the work item's attachments.
 - With Confluence and a space chosen: a link to the record's Confluence page (a remote link titled like the page, under "Drift Gate record").
 
-In Confluence, with a space chosen, the app writes one page per run into that space: the record with the findings, their code excerpts, the decisions and the people who made them. Everyone who may read the space can read the page and its excerpts. Choose a space whose readers may see the code.
+In Confluence, with a space chosen, the app writes one page per run into that space: the record with the findings, their code excerpts, the decisions and the people who made them. The page names each person who decided and the person who started the run, as mentions of their Atlassian accounts. Everyone who may read the space can read the page and its excerpts. Choose a space whose readers may see the code.
 
 ## Known limits
 
@@ -222,6 +222,7 @@ The record page in Confluence:
 - The Markdown file is the complete record. The page is written in addition, and only while Confluence is connected and the project has a space. Without a space, the record is the Markdown file alone, and the panel says so.
 - The app writes the page as the app. In a space with default access that works. In a space with restricted access, give the app permission to add pages there; otherwise the panel says "The Confluence page could not be written." and the Markdown file is still attached.
 - The page belongs to the space: its editors can change it. Its page history is the record's trail; every new record of the run is a new version of the same page.
+- Writing or updating a record page notifies the people it names. The page mentions each person who decided and the person who started the run, and Confluence sends each of them "mentioned you on a page" when the page is created and again when a new record updates it (Confluence groups repeated notifications).
 - A record that does not fit a page of Confluence's size limit is written shortened, without the code excerpts or with the findings as rule, severity and location only. The panel says which. If even that does not fit, no page is written.
 - In code excerpts on the page, an invisible bidirectional control character is shown as a visible marker such as `<U+202E>`, so that it cannot make code read differently from how it runs. Elsewhere on the page such characters are left out.
 - Changing the project's space does not move pages already written. The next record of a run that has a page updates that page where it is.

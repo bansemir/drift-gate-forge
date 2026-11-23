@@ -25,10 +25,13 @@
 // ruling P3-3, amending F3: an acceptance gate must show a hidden Trojan Source control to the person
 // who decides), and the method section says so. The elements are h2, h3, h4, p, ul, li, table, tbody,
 // tr, th, td, strong, em, code, a (documentation links from the engine's catalog), the status macro
-// (colour and title), the code macro (a CDATA plain-text body; its `language` is the style's: none by
-// default, as ABAP is not among the code macro's documented languages for Confluence Cloud) and the
+// (colour and title), the code macro (a CDATA plain-text body; its `language` is the style's: `abap` by
+// default, ruling P3-5, although ABAP is not among the code macro's documented languages for Confluence
+// Cloud, because the site accepted it and highlights ABAP; plan 3, Task 3's render probe) and the
 // person: by default the user mention `<ac:link><ri:user ri:account-id="..."/></ac:link>`, or by the
-// style the profile macro or the account id as text (PageStyle; the dev-only render probe tries each).
+// style the profile macro or the account id as text (PageStyle; the render probe tried each). Ruling
+// P3-4 keeps the mention: it shows the person's name, and Confluence notifies every person it names
+// when the page is created and when it is updated (the site check; SETUP's Known limits say so).
 //
 // Size (ruling F4): Confluence refuses a page create or update whose request is over 5 MB (413). The
 // page is budgeted as that request: the UTF-8 bytes of the write's JSON body (pageRequestBytes), at
@@ -124,8 +127,8 @@ export function recordTitle(run: Pick<Run, "id" | "issueKey" | "config">): strin
  * macro; `text`: the account id as text).
  */
 export interface PageStyle { codeLanguage: "abap" | "text" | null; person: "mention" | "profile" | "text" }
-/** The record job's style. */
-export const PAGE_STYLE: PageStyle = Object.freeze({ codeLanguage: null, person: "mention" });
+/** The record job's style after the site check (plan 3, Task 3): ABAP highlighting (ruling P3-5) and the user mention (rulings P3-2, P3-4). */
+export const PAGE_STYLE: PageStyle = Object.freeze({ codeLanguage: "abap", person: "mention" });
 
 /** How much of the findings a page holds: all, all but the code excerpts, or rule, severity and location only. */
 export type RecordPageLevel = "full" | "without_excerpts" | "findings_only";
