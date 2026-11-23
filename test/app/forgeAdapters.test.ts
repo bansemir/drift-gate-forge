@@ -169,7 +169,7 @@ describe("diag (ruling F28)", () => {
       },
       sql: { select: async () => [], update: async () => 1 },
       listMigrations: async () => [],
-      projectAdminRead: async () => ({ administerProjects: true, answer: "ADMINISTER_PROJECTS=true ADMINISTER=true", error: null }),
+      projectAdminRead: async () => ({ administerProjects: true, administerJira: true, answer: "ADMINISTER_PROJECTS=true ADMINISTER=true", error: null }),
       projectAdmin: async () => true,
       ...over,
     };
@@ -193,12 +193,12 @@ describe("diag (ruling F28)", () => {
   test("projectAdmin answers what the settings page's admin check sees for this context, reading only (plan 2, Task 13)", async () => {
     const seen: string[] = [];
     const e = env(makeDeps(), {
-      projectAdminRead: async (projectId) => ((seen.push(projectId)), { administerProjects: false, answer: "ADMINISTER_PROJECTS=false ADMINISTER=true", error: null }),
+      projectAdminRead: async (projectId) => ((seen.push(projectId)), { administerProjects: false, administerJira: true, answer: "ADMINISTER_PROJECTS=false ADMINISTER=true", error: null }),
       projectAdmin: async () => false,
     });
     expect(await runDiag({ check: "projectAdmin" }, { ...DEV, accountType: "licensed" }, e)).toEqual({
       ok: true, accountType: "licensed", extensionType: null, projectId: "10000",
-      read: { administerProjects: false, answer: "ADMINISTER_PROJECTS=false ADMINISTER=true", error: null }, projectAdmin: false,
+      read: { administerProjects: false, administerJira: true, answer: "ADMINISTER_PROJECTS=false ADMINISTER=true", error: null }, projectAdmin: false,
     });
     expect(await runDiag({ check: "projectAdmin" }, DEV, e)).toMatchObject({ ok: true, accountType: "(missing)" });
     expect(seen).toEqual(["10000", "10000"]);

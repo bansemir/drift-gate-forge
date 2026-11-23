@@ -22,8 +22,9 @@ import type { Logger } from "../ports";
 export interface ResolverContext {
   accountId?: unknown;
   /**
-   * `licensed`, `unlicensed`, `customer` or `anonymous` (resolver reference, where it is optional). The
-   * issue panel's context carries it; the project settings page's does not (plan 2, Task 13, SITE step 5).
+   * `licensed`, `unlicensed`, `customer` or `anonymous`. The resolver reference marks it optional and
+   * the UI bridge's Context type does not list it; on the demo site both the issue panel's and the
+   * project settings page's context carry it (plan 2, Task 13, SITE step 5).
    */
   accountType?: unknown;
   environmentType?: unknown;
@@ -86,7 +87,7 @@ export async function actorFor(context: ResolverContext | undefined, read: Permi
   return { accountId, canEdit: p.canEdit === true, canTransition: p.canTransition === true };
 }
 
-/** Reads the user's ADMINISTER_PROJECTS on a project (readProjectAdmin as the user, or a test's stand-in). */
+/** Reads the user's ADMINISTER_PROJECTS on a project and global ADMINISTER (readProjectAdmin as the user, or a test's stand-in). */
 export type ProjectAdminReader = (projectId: string) => Promise<ProjectAdminReadResult>;
 
 /** Where a granted check is noted (an informational line; consoleNote on Forge). */
@@ -97,17 +98,18 @@ const accountTypeOf = (context: ResolverContext | undefined): string =>
   typeof context?.accountType === "string" ? context.accountType.slice(0, 32) : context?.accountType === undefined ? "(missing)" : "(not a string)";
 
 /**
- * Whether the user of the invocation administers the context's project (plan 2, Task 13; ruling F10):
- * the only users who may change its settings. The answer is ADMINISTER_PROJECTS from `mypermissions`
- * as the user (readProjectAdmin). Denied without a request for a context without an account, an
- * account type that is given and is not `licensed` (an unlicensed, customer or anonymous account), or
- * a context without a project. A context without an account type is read: the project settings page's
- * context has none (SITE step 5 of plan 2, Task 13: the check denied the site's project admin before
- * any request), and the permission read as the user decides for every account. A missing consent is
- * passed on. Every check leaves one line in the log, never content: a granted one as the note
- * `project_admin_check`, every denial as the error `project_admin_denied` with its reason (`no_account`,
- * `account_type`, `no_project`, `read_failed` with the error, `not_granted` with the answer's
- * permissions), the project and the context's account type and module type.
+ * Whether the user of the invocation may administer the context's project in Jira (plan 2, Task 13;
+ * rulings F10 and P22): the only users who may change its settings. That is ADMINISTER_PROJECTS on the
+ * project or the global ADMINISTER (a Jira administrator may administer every project), both read as
+ * the user in one `mypermissions` request (readProjectAdmin). Denied without a request for a context
+ * without an account, an account type that is given and is not `licensed` (an unlicensed, customer or
+ * anonymous account), or a context without a project. A context without an account type is read
+ * anyway, as the documentation marks the field optional; the permission read as the user decides for
+ * every account. A missing consent is passed on. Every check leaves one line in the log, never
+ * content: a granted one as the note `project_admin_check` (with the answer's permissions), every
+ * denial as the error `project_admin_denied` with its reason (`no_account`, `account_type`,
+ * `no_project`, `read_failed` with the error, `not_granted` with the answer's permissions), the
+ * project and the context's account type and module type.
  */
 export async function projectAdminFor(
   context: ResolverContext | undefined,
@@ -126,7 +128,7 @@ export async function projectAdminFor(
   if (projectId === "") return deny("no_project");
   const p = await read(projectId);
   if (p.error !== null) return deny("read_failed", { error: p.error });
-  if (p.administerProjects !== true) return deny("not_granted", { answer: p.answer });
+  if (p.administerProjects !== true && p.administerJira !== true) return deny("not_granted", { answer: p.answer });
   note("project_admin_check", { ...base, outcome: "granted", answer: p.answer });
   return true;
 }

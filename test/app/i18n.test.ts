@@ -188,7 +188,9 @@ describe("the record and the settings page (plan 2, Task 13; ruling F26)", () =>
     expect(en["settings.independent_default"]).toBe("On by default.");
     expect(en["settings.independent_off"]).toMatch(/self-approval/);
     expect(de["settings.independent_off"]).toMatch(/Selbstfreigabe/);
-    expect(en["settings.not_admin"]).toBe("Only a project admin can change this setting.");
+    // ruling P22: a project admin or a Jira admin
+    expect(en["settings.not_admin"]).toBe("Only a person who may administer this project in Jira (a project admin or a Jira admin) can change this setting.");
+    expect(de["settings.not_admin"]).toMatch(/Projekt- oder Jira-Administrator/);
     expect(en["action.record"]).toBe("Attach the acceptance record");
   });
 

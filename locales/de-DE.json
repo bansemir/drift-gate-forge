@@ -196,7 +196,7 @@
   "settings.effect": "Eine Änderung gilt für Entscheidungen ab jetzt; bereits festgehaltene Entscheidungen bleiben, wie sie sind.",
   "settings.saved_on": "Gespeichert: Unabhängige Freigabe ist ein.",
   "settings.saved_off": "Gespeichert: Unabhängige Freigabe ist aus.",
-  "settings.not_admin": "Nur ein Projektadministrator kann diese Einstellung ändern.",
+  "settings.not_admin": "Nur wer dieses Projekt in Jira verwalten darf (Projekt- oder Jira-Administrator), kann diese Einstellung ändern.",
   "settings.loading": "Die Einstellungen werden geladen",
   "settings.unavailable": "Die Einstellungen konnten nicht geladen werden. Lade die Seite neu.",
   "settings.save_failed": "Die Einstellung konnte nicht gespeichert werden. Lade die Seite neu und versuche es erneut.",

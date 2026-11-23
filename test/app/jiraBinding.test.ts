@@ -82,9 +82,9 @@ describe("the as-user adapters call as the user of the invocation only", () => {
   });
 
   test("readProjectAdmin and projectAdminFor, with their default request, ask mypermissions as the user (plan 2, Task 13)", async () => {
-    expect(await readProjectAdmin("10000")).toEqual({ administerProjects: true, answer: "ADMINISTER_PROJECTS=true ADMINISTER=false", error: null });
+    expect(await readProjectAdmin("10000")).toEqual({ administerProjects: true, administerJira: false, answer: "ADMINISTER_PROJECTS=true ADMINISTER=false", error: null });
     expect(await projectAdminFor(CONTEXT, undefined, undefined, () => undefined)).toBe(true);
-    // the settings page's context carries no account type (SITE step 5)
+    // a context without an account type is read too (the field is optional in the documentation)
     const page = { ...CONTEXT, accountType: undefined };
     expect(await projectAdminFor(page, undefined, undefined, () => undefined)).toBe(true);
     expect(fake.calls).toEqual([1, 2, 3].map(() => ({ as: "user", path: "/rest/api/3/mypermissions?projectId=10000&permissions=ADMINISTER_PROJECTS,ADMINISTER", method: "GET" })));

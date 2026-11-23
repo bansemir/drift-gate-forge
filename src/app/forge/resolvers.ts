@@ -20,8 +20,8 @@
 // project only (`context.extension.project.id`), never a work item:
 // - getSettings {locale} -> getSettingsPage's state for the context's project.
 // - saveSettings {locale, independentApproval: boolean} -> setIndependentApproval's result: the project
-//   is the context's, never the payload's, and only a user with ADMINISTER_PROJECTS on it, read as the
-//   user (projectAdminFor), may change it.
+//   is the context's, never the payload's, and only a user who may administer it in Jira, read as the
+//   user (projectAdminFor: ADMINISTER_PROJECTS on it or the global ADMINISTER, ruling P22), may change it.
 //
 // An error of a use case (the store or Jira cannot be reached) is logged (`resolver_failed`, ruling F18)
 // and passed on, so that the panel's invoke fails; a missing consent passes unlogged, as the platform

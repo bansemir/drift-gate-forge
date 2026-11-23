@@ -262,27 +262,30 @@ describe("readMyPermissions (as the user)", () => {
 describe("readProjectAdmin (as the user; plan 2, Task 13)", () => {
   const admin = (have: unknown) => json({ permissions: { ADMINISTER_PROJECTS: { id: "23", key: "ADMINISTER_PROJECTS", type: "PROJECT", havePermission: have } } });
 
-  test("asks mypermissions for the project's ADMINISTER_PROJECTS (and ADMINISTER, for the log); only `havePermission: true` on ADMINISTER_PROJECTS grants", async () => {
+  test("asks mypermissions for the project's ADMINISTER_PROJECTS and the global ADMINISTER in one request; each is true only for `havePermission: true`", async () => {
     const { calls, request } = scripted(
       admin(true), admin(false), admin("true"), json({ permissions: {} }), json([]),
       json({ permissions: { ADMINISTER_PROJECTS: { havePermission: false }, ADMINISTER: { havePermission: true } } }),
     );
-    expect(await readProjectAdmin("10000", request)).toEqual({ administerProjects: true, answer: "ADMINISTER_PROJECTS=true ADMINISTER=missing", error: null });
-    expect(await readProjectAdmin("10000", request)).toEqual({ administerProjects: false, answer: "ADMINISTER_PROJECTS=false ADMINISTER=missing", error: null });
-    expect(await readProjectAdmin("10000", request)).toEqual({ administerProjects: false, answer: "ADMINISTER_PROJECTS=other ADMINISTER=missing", error: null });
+    expect(await readProjectAdmin("10000", request)).toEqual({ administerProjects: true, administerJira: false, answer: "ADMINISTER_PROJECTS=true ADMINISTER=missing", error: null });
+    expect(await readProjectAdmin("10000", request)).toEqual({ administerProjects: false, administerJira: false, answer: "ADMINISTER_PROJECTS=false ADMINISTER=missing", error: null });
+    expect(await readProjectAdmin("10000", request)).toEqual({ administerProjects: false, administerJira: false, answer: "ADMINISTER_PROJECTS=other ADMINISTER=missing", error: null });
     for (let i = 0; i < 2; i += 1) {
-      expect(await readProjectAdmin("10000", request)).toEqual({ administerProjects: false, answer: "ADMINISTER_PROJECTS=missing ADMINISTER=missing", error: null });
+      expect(await readProjectAdmin("10000", request)).toEqual({ administerProjects: false, administerJira: false, answer: "ADMINISTER_PROJECTS=missing ADMINISTER=missing", error: null });
     }
-    // a Jira administrator without the project permission is no project admin
-    expect(await readProjectAdmin("10000", request)).toEqual({ administerProjects: false, answer: "ADMINISTER_PROJECTS=false ADMINISTER=true", error: null });
+    // a Jira administrator without the project permission (the site's admin, SITE step 5)
+    expect(await readProjectAdmin("10000", request)).toEqual({ administerProjects: false, administerJira: true, answer: "ADMINISTER_PROJECTS=false ADMINISTER=true", error: null });
     expect(calls[0]).toEqual({
       path: "/rest/api/3/mypermissions?projectId=10000&permissions=ADMINISTER_PROJECTS,ADMINISTER", init: { headers: { Accept: "application/json" } },
     });
   });
 
   test("another status or an exception denies and reports why; a missing consent is passed on; the project id is encoded", async () => {
-    expect(await readProjectAdmin("10000", scripted(empty(403)).request)).toEqual({ administerProjects: false, answer: "", error: "HTTP 403" });
-    expect(await readProjectAdmin("10000", scripted(new TypeError("fetch failed")).request)).toEqual({ administerProjects: false, answer: "", error: "TypeError: fetch failed" });
+    expect(await readProjectAdmin("10000", scripted(empty(403)).request)).toEqual({ administerProjects: false, administerJira: false, answer: "", error: "HTTP 403" });
+    expect(await readProjectAdmin("10000", scripted(new TypeError("fetch failed")).request))
+      .toEqual({ administerProjects: false, administerJira: false, answer: "", error: "TypeError: fetch failed" });
+    const string = scripted(json({ permissions: { ADMINISTER_PROJECTS: { havePermission: "true" }, ADMINISTER: { havePermission: 1 } } })).request;
+    expect(await readProjectAdmin("10000", string)).toEqual({ administerProjects: false, administerJira: false, answer: "ADMINISTER_PROJECTS=other ADMINISTER=other", error: null });
     const consent = new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key");
     await expect(readProjectAdmin("10000", scripted(consent).request)).rejects.toBe(consent);
     const { calls, request } = scripted(admin(true));

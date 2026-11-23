@@ -1,7 +1,7 @@
 // The Drift Gate project settings page (plan 2, Task 13; spec 5.3 item 4, 5.9): one toggle, independent
 // approval, on by default. It renders what the getSettings resolver answers and decides nothing itself:
 // whether the reader may change the setting is the backend's `canChange` (ADMINISTER_PROJECTS on the
-// project, read as the user), and saveSettings checks it again. The project is the Forge context's,
+// project or the global ADMINISTER, read as the user; ruling P22), and saveSettings checks it again. The project is the Forge context's,
 // never the page's. The texts are translation keys in locales/.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import ForgeReconciler, {

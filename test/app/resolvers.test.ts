@@ -17,6 +17,8 @@ import { defaultWaveConfig } from "../../src/engine";
 const ALICE = "acct-alice";
 const VIEWER = "acct-viewer";
 const BOB = "acct-bob";
+/** A Jira administrator (global ADMINISTER) without ADMINISTER_PROJECTS on CCR, as the site's admin was (ruling P22). */
+const CAROL = "acct-carol";
 
 /** The issue panel's context on CCR-1 for `accountId` (licensed unless said otherwise). */
 function ctx(accountId: string | undefined = ALICE, over: Partial<ResolverContext> = {}): ResolverContext {
@@ -28,13 +30,15 @@ function ctx(accountId: string | undefined = ALICE, over: Partial<ResolverContex
 
 /**
  * The project settings page's context on project CCR (10000) for `accountId`, in the documented shape
- * (the resolver reference's Context and the module's extension data): a project, no work item, and
- * no `accountType`, which SITE step 5 of plan 2, Task 13 showed the page's context does not carry
- * (the first build denied the site's project admin for it). `over` replaces any field.
+ * (the resolver reference's Context and the module's extension data): a project and no work item. It
+ * carries `accountType: "licensed"`, as SITE step 5 of plan 2, Task 13 showed on the demo site, although
+ * the documentation marks the field optional. `over` replaces any field (`accountType: undefined`
+ * removes it).
  */
 function settingsCtx(accountId: string = ALICE, over: Record<string, unknown> = {}): ResolverContext {
   return {
-    accountId, cloudId: "cloud-1", localId: "local-1", environmentId: "env-1", environmentType: "DEVELOPMENT", moduleKey: "drift-gate-settings",
+    accountId, accountType: "licensed", cloudId: "cloud-1", localId: "local-1", environmentId: "env-1", environmentType: "DEVELOPMENT",
+    moduleKey: "drift-gate-settings",
     siteUrl: "https://example.atlassian.net", installContext: "ari:cloud:jira::site/cloud-1",
     extension: {
       type: "jira:projectSettingsPage", project: { id: "10000", key: "CCR", type: "software" },
@@ -46,10 +50,13 @@ function settingsCtx(accountId: string = ALICE, over: Record<string, unknown> = 
 
 /**
  * Alice and Bob may edit and transition; the viewer may do neither; every read is recorded by issue
- * id. Alice administers every project, nobody else does; every project permission read is recorded as
+ * id. Alice has ADMINISTER_PROJECTS on every project, Carol is a Jira administrator (global ADMINISTER)
+ * without it, nobody else has either; every project permission read is recorded as
  * `admin:<account>@<project>` (plan 2, Task 13).
  */
-function setup(deps: TestDeps = makeDeps(), perms: Record<string, PermissionReadResult> = {}, admins: readonly string[] = [ALICE]) {
+function setup(
+  deps: TestDeps = makeDeps(), perms: Record<string, PermissionReadResult> = {}, admins: readonly string[] = [ALICE], jiraAdmins: readonly string[] = [CAROL],
+) {
   const reads: string[] = [];
   const log: FakeLog = fakeLog();
   const table: Record<string, PermissionReadResult> = {
@@ -70,8 +77,9 @@ function setup(deps: TestDeps = makeDeps(), perms: Record<string, PermissionRead
     projectAdmin: (context) =>
       projectAdminFor(context, async (projectId) => {
         reads.push(`admin:${String(context.accountId)}@${projectId}`);
-        const yes = admins.includes(String(context.accountId));
-        return { administerProjects: yes, answer: `ADMINISTER_PROJECTS=${yes} ADMINISTER=false`, error: null };
+        const project = admins.includes(String(context.accountId));
+        const jira = jiraAdmins.includes(String(context.accountId));
+        return { administerProjects: project, administerJira: jira, answer: `ADMINISTER_PROJECTS=${project} ADMINISTER=${jira}`, error: null };
       }, log, (event, fields) => void notes.push({ event, fields: { ...fields } })),
     diag: async (payload, context) => {
       diagCalls.push({ payload, context });
@@ -365,33 +373,48 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
     expect(await h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toEqual({ ready: false, independentApproval: true, canChange: false });
   });
 
-  test("the settings page's real context, without an account type: the project admin may change the setting (SITE step 5 defect)", async () => {
+  test("the settings page's context as the site sends it: a project admin and a Jira administrator may change the setting, nobody else (ruling P22, SITE step 5)", async () => {
     const deps = makeDeps();
     const { h, reads, log, notes } = setup(deps);
-    const page = settingsCtx(ALICE);
-    expect(page.accountType).toBeUndefined();
-    expect(await h.getSettings!({ payload: { locale: "en-US" }, context: page })).toEqual({ ready: true, independentApproval: true, canChange: true });
-    expect(await h.saveSettings!({ payload: { locale: "en-US", independentApproval: false }, context: page })).toEqual({ ok: true, independentApproval: false });
+    // the site's admin: global ADMINISTER, no ADMINISTER_PROJECTS on the project (the 5.11.0 log line)
+    expect(await h.getSettings!({ payload: { locale: "en-US" }, context: settingsCtx(CAROL) })).toEqual({ ready: true, independentApproval: true, canChange: true });
+    expect(await h.saveSettings!({ payload: { locale: "en-US", independentApproval: false }, context: settingsCtx(CAROL) })).toEqual({ ok: true, independentApproval: false });
     expect((await deps.store.getSettings("10000")).independentApproval).toBe(false);
-    expect(reads).toEqual(["admin:acct-alice@10000", "admin:acct-alice@10000"]);
-    // each check leaves one line: granted as a note with what the context and Jira said
-    expect(notes).toEqual([1, 2].map(() => ({
-      event: "project_admin_check",
-      fields: { projectId: "10000", accountType: "(missing)", extensionType: "jira:projectSettingsPage", outcome: "granted", answer: "ADMINISTER_PROJECTS=true ADMINISTER=false" },
-    })));
-    // a person who is no project admin is still denied, by the permission read, and the denial is logged
-    expect(await h.getSettings!({ payload: {}, context: settingsCtx(BOB) })).toMatchObject({ canChange: false });
-    expect(log.entries).toEqual([{
-      event: "project_admin_denied",
-      fields: { projectId: "10000", accountType: "(missing)", extensionType: "jira:projectSettingsPage", reason: "not_granted", answer: "ADMINISTER_PROJECTS=false ADMINISTER=false" },
-    }]);
+    // a project admin who is no Jira administrator
+    expect(await h.saveSettings!({ payload: { independentApproval: true }, context: settingsCtx(ALICE) })).toEqual({ ok: true, independentApproval: true });
+    // neither: denied by the permission read, and the denial is logged with Jira's answer
+    expect(await h.saveSettings!({ payload: { independentApproval: false }, context: settingsCtx(BOB) })).toEqual({ ok: false, reason: "not_permitted" });
+    expect((await deps.store.getSettings("10000")).independentApproval).toBe(true);
+    expect(reads).toEqual(["admin:acct-carol@10000", "admin:acct-carol@10000", "admin:acct-alice@10000", "admin:acct-bob@10000"]);
+    const fields = { projectId: "10000", accountType: "licensed", extensionType: "jira:projectSettingsPage" };
+    expect(notes).toEqual([
+      { event: "project_admin_check", fields: { ...fields, outcome: "granted", answer: "ADMINISTER_PROJECTS=false ADMINISTER=true" } },
+      { event: "project_admin_check", fields: { ...fields, outcome: "granted", answer: "ADMINISTER_PROJECTS=false ADMINISTER=true" } },
+      { event: "project_admin_check", fields: { ...fields, outcome: "granted", answer: "ADMINISTER_PROJECTS=true ADMINISTER=false" } },
+    ]);
+    expect(log.entries).toEqual([
+      { event: "project_admin_denied", fields: { ...fields, reason: "not_granted", answer: "ADMINISTER_PROJECTS=false ADMINISTER=false" } },
+    ]);
+  });
+
+  test("a context without an account type is read anyway: the documentation marks the field optional", async () => {
+    const { h, reads, notes } = setup();
+    const page = settingsCtx(ALICE, { accountType: undefined });
+    expect(await h.getSettings!({ payload: {}, context: page })).toMatchObject({ canChange: true });
+    expect(reads).toEqual(["admin:acct-alice@10000"]);
+    expect(notes.map((n) => n.fields.accountType)).toEqual(["(missing)"]);
   });
 
   test("projectAdminFor: denied without a request for no account, a given account type other than licensed, or no project; every denial is logged with its reason", async () => {
-    const granted = { administerProjects: true, answer: "ADMINISTER_PROJECTS=true ADMINISTER=true", error: null };
+    const granted = { administerProjects: true, administerJira: true, answer: "ADMINISTER_PROJECTS=true ADMINISTER=true", error: null };
     const quiet = () => undefined;
-    expect(await projectAdminFor(settingsCtx(ALICE), async () => granted, fakeLog(), quiet)).toBe(true);
-    expect(await projectAdminFor(settingsCtx(ALICE, { accountType: "licensed" }), async () => granted, fakeLog(), quiet)).toBe(true);
+    const answer = (project: boolean, jira: boolean) => async () => ({ administerProjects: project, administerJira: jira, answer: "a", error: null });
+    // ruling P22: either permission grants, neither denies
+    expect(await projectAdminFor(settingsCtx(ALICE), answer(true, true), fakeLog(), quiet)).toBe(true);
+    expect(await projectAdminFor(settingsCtx(ALICE), answer(true, false), fakeLog(), quiet)).toBe(true);
+    expect(await projectAdminFor(settingsCtx(ALICE), answer(false, true), fakeLog(), quiet)).toBe(true);
+    expect(await projectAdminFor(settingsCtx(ALICE), answer(false, false), fakeLog(), quiet)).toBe(false);
+    expect(await projectAdminFor(settingsCtx(ALICE, { accountType: undefined }), async () => granted, fakeLog(), quiet)).toBe(true);
     const cases: [Record<string, unknown>, string][] = [
       [{ accountType: "unlicensed" }, "account_type"], [{ accountType: "customer" }, "account_type"], [{ accountType: "anonymous" }, "account_type"],
       [{ accountType: "Licensed" }, "account_type"], [{ accountType: null }, "account_type"], [{ accountId: "" }, "no_account"], [{ accountId: undefined }, "no_account"],
@@ -405,10 +428,10 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
       expect(log.entries.map((e) => [e.event, e.fields.reason]), JSON.stringify(over)).toEqual([["project_admin_denied", reason]]);
     }
     const log = fakeLog();
-    expect(await projectAdminFor(settingsCtx(ALICE), async () => ({ administerProjects: false, answer: "", error: "HTTP 500" }), log, quiet)).toBe(false);
+    expect(await projectAdminFor(settingsCtx(ALICE), async () => ({ administerProjects: false, administerJira: false, answer: "", error: "HTTP 500" }), log, quiet)).toBe(false);
     expect(await projectAdminFor(settingsCtx(ALICE, { accountType: "customer" }), async () => granted, log, quiet)).toBe(false);
     expect(log.entries).toEqual([
-      { event: "project_admin_denied", fields: { projectId: "10000", accountType: "(missing)", extensionType: "jira:projectSettingsPage", reason: "read_failed", error: "HTTP 500" } },
+      { event: "project_admin_denied", fields: { projectId: "10000", accountType: "licensed", extensionType: "jira:projectSettingsPage", reason: "read_failed", error: "HTTP 500" } },
       { event: "project_admin_denied", fields: { projectId: "10000", accountType: "customer", extensionType: "jira:projectSettingsPage", reason: "account_type" } },
     ]);
     expect(projectFromContext(ctx())).toBe("10000");

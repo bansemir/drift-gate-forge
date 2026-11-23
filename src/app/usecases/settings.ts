@@ -1,6 +1,7 @@
 // The project's settings (plan 2, Task 13; spec 5.3 item 4, 5.9): independent approval, on by default.
-// Only a project admin may change it. The resolver reads the project from the Forge context (never
-// from the payload) and whether the user administers that project from Jira as the user (ruling F10);
+// Only a person who may administer the project in Jira may change it: a project admin or a Jira admin
+// (ruling P22). The resolver reads the project from the Forge context (never from the payload) and
+// whether the user may administer that project from Jira as the user (ruling F10);
 // a display condition would be no protection (digest section 4). The Confluence space of spec 5.7 is
 // plan 3's; saving the toggle keeps whatever is stored for it. No Forge import
 // (test/app/layering.test.ts).
