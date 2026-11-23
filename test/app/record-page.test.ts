@@ -1,0 +1,466 @@
+import { createHash } from "node:crypto";
+import { SaxesParser } from "saxes";
+import { describe, expect, test } from "vitest";
+import { buildRecordMarkdown, buildRecordModel } from "../../src/app/domain/record";
+import type { RecordOptions } from "../../src/app/domain/record";
+import { buildRecordPage, cdata, MAX_PAGE_REQUEST_BYTES, pageRequestBytes, recordTitle, xmlEscape } from "../../src/app/domain/recordPage";
+import type { RecordPage } from "../../src/app/domain/recordPage";
+import { fitHeaderForStorage } from "../../src/app/domain/storageFit";
+import type { Decision, ObjectResult, Run } from "../../src/app/domain/types";
+import { decide } from "../../src/app/usecases/decide";
+import { getPanelState } from "../../src/app/usecases/panel";
+import { defaultWaveConfig, DOC_REFERENCES, runAudit } from "../../src/engine";
+import type { Language, ObjectAudit, WaveAudit } from "../../src/engine";
+import { buildZip, progFiles } from "../engine/helpers/fixtureBuilder";
+import { demoRun, recordScenarios, storedRun, unknownObject } from "../helpers/recordScenarios";
+
+// Plan 3, Task 2: the acceptance record as a Confluence page in storage format, with the preflight
+// rulings F1 (one record model under the Markdown and the page; the page computes its own gate), F2
+// (the page holds what the reference report holds), F3 (XML safety, proved by a parser) and F4 (the
+// page is budgeted as the request that writes it, with two fallbacks and no page as the last).
+
+const ALLOWED: RecordOptions = { rules: { demoRunsAllowed: true } };
+const CONTROL = "\u0001";
+const ELLIPSIS = "\u2026";
+
+// The brief's fixture (F8: demoStep and objectsTotal set, the header stored), and an excerpt holding
+// `<`, `&` and a control character (F3) besides the CDATA end marker.
+const OLD = buildZip(progFiles("ZDEMO", `REPORT zdemo.\nAUTHORITY-CHECK OBJECT 'Z<&${CONTROL}' ID 'ACTVT' FIELD '03'.\nIF a < b AND c > d.\n  WRITE ']]>'.\nENDIF.\n`));
+const NEW = buildZip(progFiles("ZDEMO", "REPORT zdemo.\nIF a < b.\n  WRITE ']]>'. \"#EC CI_SUBRC\nENDIF.\n"));
+const audit = runAudit(OLD, NEW, defaultWaveConfig());
+
+function headerOf(a: WaveAudit): Run["auditHeader"] {
+  return { wave_name: a.wave_name, producer_declared: a.producer_declared, wave_verdict: a.wave_verdict, stats: a.stats, policy_result: a.policy_result, footer: a.footer };
+}
+
+function resultsOf(runId: string, audits: readonly ObjectAudit[]): ObjectResult[] {
+  return audits.map((o, i) => ({
+    runId, seq: i, objType: o.obj_type, objName: o.obj_name, change: o.change, verdict: o.verdict,
+    fails: o.findings.filter((f) => f.severity === "fail").length, reviews: o.findings.filter((f) => f.severity === "review").length,
+    infos: o.findings.filter((f) => f.severity === "info").length, notAudited: false, fileHashOld: "", fileHashNew: "", audit: o, truncated: false,
+  }));
+}
+
+const run: Run = {
+  id: "0123456789abcdef0123456789abcdef", issueId: "1", issueKey: "SAP-7", projectId: "10000", status: "done", isDemo: false, demoStep: null,
+  startedBy: "acc-alice", startedAt: "2026-12-01T10:00:00.000Z", claimedAt: null, finishedAt: "2026-12-01T10:00:05.000Z",
+  config: { ...defaultWaveConfig(), wave_name: "Wave <3> & co" }, oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip",
+  sha256Old: audit.footer.input_sha256_old, sha256New: audit.footer.input_sha256_new, identicalInputs: false, catalogVersion: "2026-08-17.1",
+  engineVersion: "0.1.0", waveVerdict: audit.wave_verdict, auditHeader: headerOf(audit), objectsTotal: audit.objects.length,
+  errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
+};
+const objects = resultsOf(run.id, audit.objects);
+const decision: Decision = {
+  id: "d1", runId: run.id, objType: "PROG", objName: "ZDEMO", decision: "rejected", accountId: "acc-bob",
+  decidedAt: "2026-12-01T11:00:00.000Z", comment: "see <ticket> & \"note\"", selfApproval: false,
+};
+
+// ---- helpers ---------------------------------------------------------------------------------------
+
+/** The page, which must exist. */
+function pageOf(r: Run, o: readonly ObjectResult[], d: readonly Decision[], lang: Language, options: RecordOptions = ALLOWED): Extract<RecordPage, { ok: true }> {
+  const page = buildRecordPage(r, o, d, lang, options);
+  if (!page.ok) throw new Error(`no page: ${page.reason}`);
+  return page;
+}
+
+const AC = "http://atlassian.com/content";
+const RI = "http://atlassian.com/resource/identifier";
+
+/** The elements a record page may hold, and the attributes each may carry. */
+const ALLOWED_ELEMENTS: Readonly<Record<string, readonly string[]>> = {
+  root: ["xmlns:ac", "xmlns:ri"], h2: [], h3: [], h4: [], p: [], ul: [], li: [], table: [], tbody: [], tr: [], th: [], td: [], strong: [], em: [], code: [],
+  a: ["href"], "ac:structured-macro": ["ac:name"], "ac:parameter": ["ac:name"], "ac:plain-text-body": [], "ac:link": [], "ri:user": ["ri:account-id"],
+};
+
+interface Parsed {
+  /** Every element's name, in document order. */
+  elements: string[];
+  /** The text of each ac:plain-text-body, in order. */
+  codeBodies: string[];
+  /** The text of the whole page (character data and CDATA, entities resolved), one space between blocks. */
+  text: string;
+  /** The macros: name and parameters. */
+  macros: { name: string; params: Record<string, string> }[];
+  links: { href: string; text: string }[];
+  mentions: string[];
+}
+
+const BLOCKS = new Set(["h2", "h3", "h4", "p", "li", "th", "td"]);
+
+/**
+ * `body` parsed as XML by saxes inside a root that declares Confluence's two prefixes, so that an
+ * undeclared prefix is an error too. Throws on anything that is not well-formed, on an element or an
+ * attribute outside ALLOWED_ELEMENTS, and on anything inside a code body but one or more CDATA sections.
+ */
+function parse(body: string): Parsed {
+  const parser = new SaxesParser({ xmlns: true });
+  const out: Parsed = { elements: [], codeBodies: [], text: "", macros: [], links: [], mentions: [] };
+  const stack: string[] = [];
+  let code: string | null = null;
+  let param: { name: string; value: string } | null = null;
+  let link: { href: string; text: string } | null = null;
+  parser.on("error", (e) => {
+    throw e;
+  });
+  parser.on("opentag", (tag) => {
+    const allowed = ALLOWED_ELEMENTS[tag.name];
+    if (!Object.hasOwn(ALLOWED_ELEMENTS, tag.name) || allowed === undefined) throw new Error(`element ${tag.name}`);
+    for (const a of Object.keys(tag.attributes)) if (!allowed.includes(a)) throw new Error(`attribute ${a} on ${tag.name}`);
+    if (code !== null) throw new Error(`element ${tag.name} inside a code body`);
+    const attr = (n: string): string => {
+      const v = tag.attributes[n];
+      return typeof v === "string" ? v : (v?.value ?? "");
+    };
+    out.elements.push(tag.name);
+    stack.push(tag.name);
+    if (tag.name === "ac:plain-text-body") code = "";
+    if (tag.name === "ac:structured-macro") out.macros.push({ name: attr("ac:name"), params: {} });
+    if (tag.name === "ac:parameter") param = { name: attr("ac:name"), value: "" };
+    if (tag.name === "a") link = { href: attr("href"), text: "" };
+    if (tag.name === "ri:user") out.mentions.push(attr("ri:account-id"));
+  });
+  parser.on("closetag", (tag) => {
+    stack.pop();
+    if (tag.name === "ac:plain-text-body" && code !== null) {
+      out.codeBodies.push(code);
+      code = null;
+    }
+    if (tag.name === "ac:parameter" && param !== null) {
+      out.macros.at(-1)!.params[param.name] = param.value;
+      // a macro's title is what the reader sees of it (a status lozenge's word, a code block's caption)
+      if (param.name === "title") out.text += ` ${param.value} `;
+      param = null;
+    }
+    if (tag.name === "a" && link !== null) {
+      out.links.push(link);
+      link = null;
+    }
+    if (BLOCKS.has(tag.name)) out.text += " ";
+  });
+  parser.on("text", (t) => {
+    if (code !== null) throw new Error("text outside CDATA inside a code body");
+    if (param !== null) {
+      param.value += t;
+      return;
+    }
+    if (link !== null) link.text += t;
+    out.text += t;
+  });
+  parser.on("cdata", (t) => {
+    if (code === null) throw new Error("CDATA outside a code body");
+    code += t;
+    out.text += t;
+  });
+  parser.write(`<root xmlns:ac="${AC}" xmlns:ri="${RI}">${body}</root>`).close();
+  out.text = out.text.replace(/ +/g, " ");
+  return out;
+}
+
+/** What XML can carry of `s`: what the record page promises to write (F3), and what a parser reads back. */
+function xmlReadable(s: string): string {
+  return s
+    .replace(/[\u202a-\u202e\u2066-\u2069]/g, "")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd")
+    .replace(/\r\n?/g, "\n");
+}
+
+function excerpts(o: readonly ObjectResult[]): string[] {
+  return o.flatMap((x) => x.audit.findings.flatMap((f) => [f.evidence.old_excerpt, f.evidence.new_excerpt].filter((e) => e !== "")));
+}
+
+// ---- F1: one record model ----------------------------------------------------------------------------
+
+describe("one record model under the Markdown record and the page (F1)", () => {
+  test("the Markdown record of every scenario is byte-identical to the one before the model was factored out (digest pinned)", async () => {
+    const scenarios = await recordScenarios();
+    expect(scenarios).toHaveLength(23);
+    const h = createHash("sha256");
+    for (const s of scenarios) h.update(`${s.name}\n${buildRecordMarkdown(s.run, s.objects, s.decisions, s.lang, s.options)}\n`);
+    // computed from domain/record.ts at bba8806, before this task changed it
+    expect(h.digest("hex")).toBe("574441dae1ba7f94c14390f6f18244cc9414cedadb7594ccd1a14f3ccf7983a0");
+  });
+
+  test("the page and the Markdown say the same: every notice, the gate line, the decisions' notes, the honesty boundary and the trademark line", async () => {
+    for (const s of await recordScenarios()) {
+      const model = buildRecordModel(s.run, s.objects, s.decisions, s.lang, s.options);
+      const markdown = buildRecordMarkdown(s.run, s.objects, s.decisions, s.lang, s.options);
+      const text = parse(pageOf(s.run, s.objects, s.decisions, s.lang, s.options).body).text;
+      for (const n of model.notices) {
+        expect(markdown, s.name).toContain(`**${n.lead}** ${n.text}`);
+        expect(text, s.name).toContain(`${n.lead} ${n.text}`);
+      }
+      const g = model.gateLine;
+      expect(markdown, s.name).toContain(`**${g.status}.** ${g.reason} ${g.counts}`);
+      expect(text, s.name).toContain(`${g.status} ${g.reason} ${g.counts}`);
+      for (const note of model.decisions.flatMap((d) => d.notes)) expect(text, s.name).toContain(note);
+      expect(text, s.name).toContain(model.texts.intro);
+      expect(text, s.name).toContain(model.texts.trademark);
+      expect(markdown, s.name).toContain(model.texts.trademark);
+    }
+  });
+
+  test("the page computes its gate as the Markdown does: a demo run in a project with demo runs off never clears (P23)", async () => {
+    const { deps, runId } = await demoRun(2);
+    for (const o of (await getPanelState(deps, { accountId: "bob", canEdit: true, canTransition: true }, { id: "10001", key: "SAP-1", projectId: "10000" })).objects) {
+      if (o.verdict !== "review") continue;
+      await decide(deps, { accountId: "bob", canEdit: true, canTransition: true }, { id: "10001", key: "SAP-1", projectId: "10000" },
+        { runId, objType: o.objType, objName: o.objName, decision: "approved", comment: "" });
+    }
+    const s = await storedRun(deps, runId);
+    const on = parse(pageOf(s.run, s.objects, s.decisions, "en").body);
+    expect(on.macros[0]).toEqual({ name: "status", params: { colour: "Green", title: "CLEARED" } });
+    const off = parse(pageOf(s.run, s.objects, s.decisions, "en", { rules: { demoRunsAllowed: false } }).body);
+    expect(off.macros[0]).toEqual({ name: "status", params: { colour: "Red", title: "BLOCKED" } });
+    expect(off.text).toContain("The run is a demo run, and demo runs are switched off for this project.");
+    expect(buildRecordMarkdown(s.run, s.objects, s.decisions, "en", { rules: { demoRunsAllowed: false } })).toContain("**BLOCKED.** The run is a demo run");
+  });
+});
+
+// ---- F3: XML safety ------------------------------------------------------------------------------------
+
+describe("XML safety (F3)", () => {
+  test("xmlEscape: the four markup characters, forbidden code points as U+FFFD, bidi controls left out", () => {
+    expect(xmlEscape(`a < b & "c" > d`)).toBe("a &lt; b &amp; &quot;c&quot; &gt; d");
+    expect(xmlEscape("tab\tlf\ncr\r")).toBe("tab\tlf\ncr\r");
+    expect(xmlEscape(`x${CONTROL}y\u0000z\u001f\u000b\u000c`)).toBe("x\ufffdy\ufffdz\ufffd\ufffd\ufffd");
+    expect(xmlEscape("a\ufffeb\uffffc")).toBe("a\ufffdb\ufffdc");
+    expect(xmlEscape("lone \ud800 high, lone \udc00 low, a pair \ud83d\ude00 kept")).toBe("lone \ufffd high, lone \ufffd low, a pair \ud83d\ude00 kept");
+    expect(xmlEscape("src/\u202etxt.exe \u2066x\u2069")).toBe("src/txt.exe x");
+    expect(xmlEscape("a\u0085b\u007fc\u00e4")).toBe("a\u0085b\u007fc\u00e4");
+  });
+
+  test("cdata: every CDATA end marker is split, and the same code points are replaced", () => {
+    expect(cdata("x]]>y")).toBe("<![CDATA[x]]]]><![CDATA[>y]]>");
+    expect(cdata("")).toBe("<![CDATA[]]>");
+    expect(cdata("]]>]]>")).toBe("<![CDATA[]]]]><![CDATA[>]]]]><![CDATA[>]]>");
+    expect(cdata(`a${CONTROL}<&\u202e`)).toBe("<![CDATA[a\ufffd<&]]>");
+    for (const s of ["x]]>y", "]]>]]>", "ends with ]]", "]]", "]", "a]]]>b", `IF a < b. "]]>${CONTROL}`, "\ud800]]>\udfff"]) {
+      const p = parse(`<ac:structured-macro ac:name="code"><ac:plain-text-body>${cdata(s)}</ac:plain-text-body></ac:structured-macro>`);
+      expect(p.codeBodies, s).toEqual([xmlReadable(s)]);
+    }
+  });
+
+  test("the fixture's excerpts hold <, &, a control character and the CDATA end marker", () => {
+    const all = excerpts(objects).join("\n");
+    for (const c of ["<", "&", CONTROL, "]]>"]) expect(all).toContain(c);
+  });
+
+  test("every code block reads back as its excerpt: nothing leaves its CDATA (round trip)", () => {
+    const page = pageOf(run, objects, [], "en");
+    const p = parse(page.body);
+    expect(p.codeBodies).toEqual(excerpts(objects).map(xmlReadable));
+    expect(p.codeBodies.length).toBe(3);
+    // the excerpt with the control character reads back with U+FFFD in its place, and nothing else changed
+    expect(p.codeBodies[0]).toBe("AUTHORITY-CHECK OBJECT 'Z<&\ufffd' ID 'ACTVT' FIELD '03'.");
+    // each code block is labelled by the paragraph before it, and has no parameter (no language: ABAP is not a documented value)
+    expect(p.macros.filter((m) => m.name === "code").map((m) => m.params)).toEqual([{}, {}, {}]);
+    expect([...page.body.matchAll(/<p><strong>(\w+):<\/strong><\/p><ac:structured-macro ac:name="code">/g)].map((x) => x[1])).toEqual(["Before", "Before", "After"]);
+  });
+
+  test("hostile names, comments and account ids stay text in every scenario; only known elements and attributes appear", async () => {
+    for (const s of await recordScenarios()) {
+      const p = parse(pageOf(s.run, s.objects, s.decisions, s.lang, s.options).body);
+      expect(p.elements[0], s.name).toBe("root");
+      for (const m of p.macros) expect(["status", "code"], s.name).toContain(m.name);
+      for (const m of p.macros.filter((x) => x.name === "status")) expect(["Grey", "Red", "Yellow", "Green", "Blue"], s.name).toContain(m.params.colour);
+      if (s.name.startsWith("hostile")) {
+        const evil = s.objects.find((o) => o.objName.startsWith("ZCL_```EVIL"))!.objName;
+        expect(evil).toContain("\u202e");
+        expect(p.text).toContain(xmlReadable(evil));
+        expect(p.text).toContain(xmlReadable(s.decisions[0]!.comment));
+        // the decisions come before the record data, which names who started the run; an empty account id is no mention
+        expect(p.mentions).toEqual(["bob|`x`", "alice"]);
+        expect(p.macros).toContainEqual({ name: "status", params: { colour: "Grey", title: "maybe" } });
+        expect(p.text).not.toContain("\u202e");
+        expect(p.text).not.toContain("not this run");
+      }
+    }
+  });
+});
+
+// ---- the page's content (the brief, F2) ------------------------------------------------------------------
+
+describe("the page's content", () => {
+  test("the title, the sections in order, the mention, the escaped values, the hashes and the honesty boundary", () => {
+    const page = pageOf(run, objects, [decision], "en");
+    expect(page.title).toBe("Drift Gate record \u2014 SAP-7 \u2014 Wave <3> & co \u2014 01234567");
+    expect(recordTitle(run)).toBe(page.title);
+    expect(page.level).toBe("full");
+    const headings = [...page.body.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]);
+    expect(headings).toEqual(["Summary", "Decisions", "Objects", "Findings", "Format drift notes", "Not audited", "Policy result", "Method and limits", "Record data"]);
+    expect(page.body).toContain('<ac:link><ri:user ri:account-id="acc-bob"/></ac:link>');
+    expect(page.body).toContain('<ac:link><ri:user ri:account-id="acc-alice"/></ac:link>');
+    expect(page.body).toContain("see &lt;ticket&gt; &amp; &quot;note&quot;");
+    expect(page.body).toContain("Wave &lt;3&gt; &amp; co");
+    expect(page.body).toContain(run.sha256Old);
+    expect(page.body).toContain(run.sha256New);
+    const p = parse(page.body);
+    expect(p.text).toContain("It is not a proof of correctness.");
+    expect(p.text).toContain("declared, not verified");
+    expect(p.text).toContain(audit.footer.timestamp_utc);
+    expect(p.text).toContain("REJECTED");
+    // the objects table: the verdict as a status macro
+    expect(p.macros).toContainEqual({ name: "status", params: { colour: "Red", title: "FAIL" } });
+    // documentation anchors as links, from the engine's catalog
+    const ref = DOC_REFERENCES.get("abap_authority_check")!;
+    expect(p.links).toContainEqual({ href: ref.url, text: ref.label_en });
+  });
+
+  test("findings of every object that has findings, INFO of a PASS object included; format-drift notes, not-audited objects, the policy result with the cut's count line, serializer warnings and the audit time", async () => {
+    const { deps, runId } = await demoRun(2);
+    const s = await storedRun(deps, runId);
+    const notif = s.objects.find((o) => o.objName === "ZCL_PM_NOTIF")!;
+    expect(notif.verdict).toBe("pass");
+    expect(notif.audit.findings.map((f) => f.severity)).toEqual(["info"]);
+    const drift = { file: "zcl_pm_auth.clas.xml", note_en: "Serializer <v2> & more", note_de: "Serializer <v2> & mehr", downgrade: true };
+    const withDrift = s.objects.map((o) =>
+      o.objName === "ZCL_PM_AUTH" ? { ...o, audit: { ...o.audit, format_drift: [drift] } }
+        : o.objName === "ZCL_PM_UTIL" ? { ...o, audit: { ...o.audit, findings: o.audit.findings.map((f) => ({ ...f, anchors: [...f.anchors, "no_such_key"] })) } }
+          : o);
+    const extra = unknownObject(s.run.id, withDrift.length, "src/notes & <x>.txt");
+    const all = [...withDrift, { ...extra, audit: { ...extra.audit, not_audited_reason_en: "Not an audited type & <x>." } }];
+    const dropped = Array.from({ length: 1200 }, (_, i) => ({ rule_id: "DR-SUP-001", tag: `sup:${i}`, obj_name: `ZCL_${"X".repeat(900)}_${i}` }));
+    const big = { ...s.run.auditHeader!, policy_result: { profile_name: "strict <p>", dropped } };
+    const cut = fitHeaderForStorage({ ...big, footer: { ...big.footer, serializer_warnings_en: ["Warning <1> & \"q\""], serializer_warnings_de: ["Warnung <1>"] } });
+    expect(cut.header.policy_result.dropped.at(-1)!.rule_id).toBe(ELLIPSIS);
+    const r = { ...s.run, auditHeader: cut.header, objectsTotal: all.length };
+    const page = pageOf(r, all, s.decisions, "en");
+    const p = parse(page.body);
+    const findings = page.body.slice(page.body.indexOf("<h2>Findings</h2>"), page.body.indexOf("<h2>Format drift notes</h2>"));
+    expect(findings).toContain("<h3>CLAS ZCL_PM_NOTIF</h3>");
+    expect(findings).toContain("DR-HYG-001");
+    expect(findings).toContain("INFO");
+    expect(findings).not.toContain("<h3>CLAS ZCL_PM_AUTH</h3>");
+    expect(p.text).toContain("unknown reference (no_such_key)");
+    expect(page.body).toContain("Serializer &lt;v2&gt; &amp; more");
+    expect(p.text).toContain("FAIL downgraded to REVIEW");
+    expect(page.body).toContain("Not an audited type &amp; &lt;x&gt;.");
+    expect(page.body).toContain("src/notes &amp; &lt;x&gt;.txt");
+    expect(page.body).toContain("strict &lt;p&gt;");
+    // the cut's count line is an entry of the policy table, its rule id an ellipsis, never a rule's heading
+    const left = cut.header.policy_result.dropped.at(-1)!;
+    expect(page.body).toContain(`<tr><td>${ELLIPSIS}</td><td>${ELLIPSIS}</td><td>${xmlEscape(left.obj_name)}</td></tr>`);
+    expect(page.body).not.toContain(`<h4>${ELLIPSIS}`);
+    expect(page.body).toContain("Warning &lt;1&gt; &amp; &quot;q&quot;");
+    expect(p.text).toContain(`Audit time (UTC): ${cut.header.footer.timestamp_utc}`);
+    // no scope line of the engine's report, in either language (the user's decision of 2026-11-23)
+    const de = parse(pageOf(r, all, s.decisions, "de").body);
+    expect(de.text).toContain("Warnung <1>");
+    for (const t of [p.text, de.text]) {
+      expect(t).not.toContain("toolkit app #2");
+      expect(t).not.toContain("App #8");
+    }
+  });
+
+  test("German headings, the demo marker and the self-approval note", () => {
+    const page = pageOf({ ...run, isDemo: true, demoStep: 1 }, objects, [{ ...decision, decision: "approved", selfApproval: true }], "de");
+    const headings = [...page.body.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]);
+    expect(headings).toEqual(["Zusammenfassung", "Entscheidungen", "Objekte", "Befunde", "Format-Drift-Hinweise", "Nicht gepr\u00fcft", "Policy-Ergebnis", "Methode und Grenzen", "Protokolldaten"]);
+    const p = parse(page.body);
+    expect(p.text).toContain("Demodaten:");
+    expect(p.text).toContain("Selbstfreigabe");
+    expect(p.text).toContain("(Demo-Schritt 1)");
+    // an approval does not clear a FAIL object: the gate is blocked, the decision's own word is green
+    expect(p.macros[0]).toEqual({ name: "status", params: { colour: "Red", title: "GESPERRT" } });
+    expect(p.macros).toContainEqual({ name: "status", params: { colour: "Green", title: "FREIGEGEBEN" } });
+  });
+
+  test("the wording rules (handoff section 7) in both languages", async () => {
+    const { deps, runId } = await demoRun(1);
+    const s = await storedRun(deps, runId);
+    const en = parse(pageOf(s.run, s.objects, s.decisions, "en").body).text;
+    const de = parse(pageOf(s.run, s.objects, s.decisions, "de").body).text;
+    expect(en).toContain("deterministic heuristic audit with REVIEW escalation");
+    expect(en).toContain("It does not prove that the archives are the true before and after states");
+    expect(de).toContain("Heuristik-Audit mit REVIEW-Eskalation");
+    expect(de).toContain("Es ist kein Korrektheitsbeweis.");
+    const app = (t: string): string => t.slice(0, t.indexOf("CLAS ZCL_PM_AUTH")); // the app's text, before any archive text
+    for (const t of [app(en), app(de), en.slice(en.indexOf("Method and limits")), de.slice(de.indexOf("Methode und Grenzen"))]) {
+      expect(t).not.toMatch(/guarantee|garantie|verified correct|nachweislich korrekt|ai-powered|ki-gest\u00fctzt/i);
+      expect(t.replace(/not a proof of correctness|kein Korrektheitsbeweis|does not prove|beweist nicht/g, "")).not.toMatch(/proof|beweis/i);
+    }
+  });
+
+  test("a run that did not finish: its status and error text, no audit sections, still well-formed", async () => {
+    const failed = (await recordScenarios()).find((x) => x.name === "failed with error (en)")!;
+    const page = pageOf(failed.run, failed.objects, failed.decisions, "en");
+    const p = parse(page.body);
+    expect(p.text).toContain("The run did not finish (status failed). It is not accepted. Too large. Object: CLAS <Z|X>\nnext");
+    expect(p.text).toContain("No engine report is stored for this run.");
+    const headings = [...page.body.matchAll(/<h2>([^<]*)<\/h2>/g)].map((m) => m[1]);
+    expect(headings).toEqual(["Summary", "Decisions", "Method and limits", "Record data"]);
+    expect(p.macros[0]).toEqual({ name: "status", params: { colour: "Red", title: "BLOCKED" } });
+  });
+
+  test("the title: one line, no bidi control, no code point XML or Confluence cannot hold", () => {
+    expect(recordTitle({ ...run, config: { ...run.config, wave_name: "W\u202eave\tx\ny" + CONTROL } })).toBe("Drift Gate record \u2014 SAP-7 \u2014 Wave x y\ufffd \u2014 01234567");
+  });
+});
+
+// ---- F4: the page is budgeted as the request that writes it -----------------------------------------------
+
+/** The fixture with every non-empty excerpt, or every detail text, replaced by `text`. */
+function withEvidence(text: string, field: "excerpts" | "details"): ObjectResult[] {
+  const swap = (s: string): string => (s === "" ? s : text);
+  return objects.map((o) => ({
+    ...o,
+    audit: {
+      ...o.audit,
+      findings: o.audit.findings.map((f) =>
+        field === "excerpts"
+          ? { ...f, evidence: { ...f.evidence, old_excerpt: swap(f.evidence.old_excerpt), new_excerpt: swap(f.evidence.new_excerpt) } }
+          : { ...f, detail_en: text, detail_de: text }),
+    },
+  }));
+}
+
+describe("the size budget (F4)", () => {
+  test("pageRequestBytes counts the write's JSON in UTF-8: an umlaut takes two bytes, a quote two", () => {
+    const base = pageRequestBytes("t", "a");
+    expect(pageRequestBytes("t", "\u00e4")).toBe(base + 1);
+    expect(pageRequestBytes("t", "\"")).toBe(base + 1);
+    expect(pageRequestBytes("t", "\\")).toBe(base + 1);
+    expect(pageRequestBytes("\u00e4", "a")).toBe(base + 1);
+    expect(MAX_PAGE_REQUEST_BYTES).toBe(4_500_000);
+  });
+
+  test("excerpts heavy in umlauts and quotes: few enough characters, too many bytes; the page is written without excerpts", () => {
+    const heavy = "\u00e4\"".repeat(600_000); // 1.2 million characters, 2.4 million bytes as JSON
+    const big = withEvidence(heavy, "excerpts");
+    // three excerpts: 3.6 million characters, under the plan's 4,000,000-character limit, but 7.2 MB as a request
+    expect(excerpts(big).join("").length).toBeLessThan(4_000_000);
+    const page = pageOf(run, big, [], "en");
+    expect(page.level).toBe("without_excerpts");
+    expect(pageRequestBytes(page.title, page.body)).toBeLessThanOrEqual(MAX_PAGE_REQUEST_BYTES);
+    const p = parse(page.body);
+    expect(p.codeBodies).toEqual([]);
+    expect(p.text).toContain("See the Markdown record attached to the work item.");
+    expect(p.text).toContain("Shortened for Confluence:");
+    // details, anchors and locations stay
+    expect(p.text).toContain("AUTHORITY-CHECK removed from ZDEMO");
+    expect(p.text).toContain("zdemo.prog.abap");
+    const de = parse(pageOf(run, big, [], "de").body).text;
+    expect(de).toContain("Siehe das Markdown-Protokoll am Vorgang.");
+  });
+
+  test("details too large even without excerpts: findings as rule, severity and location only, with a line that points to the Markdown", () => {
+    const heavy = "\u00f6\"".repeat(900_000); // in a paragraph a quote is &quot;: 1.8 million characters, 7.2 MB per detail
+    const page = pageOf(run, withEvidence(heavy, "details"), [], "en");
+    expect(page.level).toBe("findings_only");
+    expect(pageRequestBytes(page.title, page.body)).toBeLessThanOrEqual(MAX_PAGE_REQUEST_BYTES);
+    const p = parse(page.body);
+    expect(p.text).not.toContain("\u00f6\"\u00f6\"");
+    expect(p.codeBodies).toEqual([]);
+    for (const f of audit.objects.flatMap((o) => o.findings)) expect(p.text).toContain(f.rule_id);
+    expect(p.text).toContain("zdemo.prog.abap, line 2");
+    expect(p.text).toContain("the full findings are in the Markdown record attached to the work item");
+  });
+
+  test("too large at every level: no page, with its own reason", () => {
+    const warnings = ["\u00fc\"".repeat(1_000_000)];
+    const r = { ...run, auditHeader: { ...run.auditHeader!, footer: { ...run.auditHeader!.footer, serializer_warnings_en: warnings, serializer_warnings_de: warnings } } };
+    const page = buildRecordPage(r, objects, [], "en", ALLOWED);
+    expect(page).toEqual({ ok: false, title: recordTitle(run), reason: "page_too_large" });
+  });
+});
