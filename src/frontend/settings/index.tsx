@@ -35,7 +35,7 @@ const savedKey = (setting: SettingKey, on: boolean): string =>
 /** The text of a refused space (plan 3, Task 3): each reason setConfluenceSpace gives, else the general one. */
 const SPACE_REFUSALS: Readonly<Record<string, string>> = {
   not_permitted: "settings.not_admin", space_not_visible: "settings.space_not_visible", confluence_not_connected: "settings.space_not_connected",
-  spaces_unreadable: "settings.spaces_unreadable",
+  spaces_unreadable: "settings.spaces_unreadable", space_not_writable: "settings.space_not_writable",
 };
 const spaceRefusalKey = (reason: string): string => (Object.hasOwn(SPACE_REFUSALS, reason) ? SPACE_REFUSALS[reason]! : "settings.save_failed");
 

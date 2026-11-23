@@ -11,9 +11,11 @@
 // The space (ruling F6): the record job writes the page as the app, in a queue consumer without a user
 // (plan 3's Global Constraints: user identity never travels into background work). So the choice of a
 // space is checked here, as the user: the space must be one of the spaces the admin may view, as the
-// resolver lists them as the user (UserSearch.listSpaces). Otherwise a project admin could direct the
-// app's writes into a space the admin cannot see. That list is bounded (adapters/userSearch.ts
-// MAX_SPACES): a space beyond it cannot be chosen. No Forge import (test/app/layering.test.ts).
+// resolver lists them as the user (UserSearch.listSpaces), and (a security fix found by the commit
+// hook, plan 3, Task 3) one where the admin may create pages, read as the user too
+// (UserSearch.canCreatePages). Otherwise a project admin who may only read a space could make the app
+// create pages in it (a confused deputy). The list is bounded (adapters/userSearch.ts MAX_SPACES): a
+// space beyond it cannot be chosen. No Forge import (test/app/layering.test.ts).
 import type { Settings, SettingsPatch } from "../domain/types";
 import type { Deps, SpaceInfo } from "../ports";
 import type { ConfluenceState } from "./panel";
@@ -96,8 +98,11 @@ export function setAllowDemoRuns(deps: Deps, isProjectAdmin: boolean, projectId:
   return setSetting(deps, isProjectAdmin, projectId, "allowDemoRuns", on);
 }
 
-/** Why a space is not saved: not an admin, Confluence not connected, a space the user may not view, or the user's spaces could not be read. */
-export type SpaceRefusal = "not_permitted" | "confluence_not_connected" | "space_not_visible" | "spaces_unreadable";
+/**
+ * Why a space is not saved: not an admin, Confluence not connected, a space the user may not view, the
+ * user's spaces could not be read, or (the security fix) the user may not create pages in the space.
+ */
+export type SpaceRefusal = "not_permitted" | "confluence_not_connected" | "space_not_visible" | "spaces_unreadable" | "space_not_writable";
 export type SetSpaceResult = { ok: true; setting: "confluenceSpaceId"; spaceId: string | null } | { ok: false; reason: SpaceRefusal };
 
 /**
@@ -105,9 +110,11 @@ export type SetSpaceResult = { ok: true; setting: "confluenceSpaceId"; spaceId: 
  * Markdown file alone) by a person who administers the project (plan 3, Task 3; ruling F6). `visible`
  * is the user's spaces as listed as the user (null when they could not be read). Refused, and nothing
  * read or written, for a person who may not administer the project; a space (not null) is refused
- * while Confluence is not connected, when `visible` is null, and when it is not among `visible`.
- * Clearing the space needs neither Confluence nor the list. It changes no page already written: the
- * next record of a run whose page exists updates that page where it is.
+ * while Confluence is not connected, when `visible` is null, when it is not among `visible`, and (the
+ * security fix) when the user may not create pages in it (`deps.search.canCreatePages`, the user's own
+ * port: false on any failure; a check that throws, a missing consent, saves nothing). Clearing the space
+ * needs neither Confluence, the list nor the check. It changes no page already written: the next record
+ * of a run whose page exists updates that page where it is.
  */
 export async function setConfluenceSpace(
   deps: Deps, isProjectAdmin: boolean, projectId: string, spaceId: string | null, visible: readonly SpaceInfo[] | null,
@@ -117,6 +124,7 @@ export async function setConfluenceSpace(
     if (!deps.confluence.connected()) return { ok: false, reason: "confluence_not_connected" };
     if (visible === null) return { ok: false, reason: "spaces_unreadable" };
     if (!visible.some((sp) => sp.id === spaceId)) return { ok: false, reason: "space_not_visible" };
+    if ((await deps.search.canCreatePages(spaceId)) !== true) return { ok: false, reason: "space_not_writable" };
   }
   await deps.store.updateSettings(projectId, { confluenceSpaceId: spaceId });
   return { ok: true, setting: "confluenceSpaceId", spaceId };

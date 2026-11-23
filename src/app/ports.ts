@@ -220,17 +220,22 @@ export interface ConfluenceGateway {
  * Searches as the user of the current invocation (plan 3, Task 1; ruling F5), in the shape of
  * IssueAccess: built per invocation by the resolvers only, so that a search never shows a space, page
  * or work item the reader may not see. The default of every other invocation (a queue consumer, the
- * workflow validator) finds nothing (deps.ts denyAllSearch: fail closed). Each method throws when the
- * request fails or is refused, a missing consent included (so that the platform asks the user to
- * allow access); the caller decides what a failure shows.
+ * workflow validator) finds nothing and may do nothing (deps.ts denyAllSearch: fail closed). The three
+ * searches throw when the request fails or is refused, a missing consent included (so that the platform
+ * asks the user to allow access); the caller decides what a failure shows.
  * - listSpaces(): the current spaces the user may view, sorted by name, at most a bounded number.
  * - searchPages(cql, limit): at most `limit` pages for a CQL query (v1 search, the only one there is).
  * - searchIssues(jql, limit): at most `limit` work items for a JQL query.
+ * - canCreatePages(spaceId) (plan 3, Task 3, a security fix): whether the user may create pages in the
+ *   space (its v2 id). The record job writes there as the app, so a project admin may choose only a
+ *   space where that admin may create pages (no confused deputy). True only when the check says so; any
+ *   failure answers false (refused), except a missing consent, which passes on as above.
  */
 export interface UserSearch {
   listSpaces(): Promise<SpaceInfo[]>;
   searchPages(cql: string, limit: number): Promise<PageHit[]>;
   searchIssues(jql: string, limit: number): Promise<IssueHit[]>;
+  canCreatePages(spaceId: string): Promise<boolean>;
 }
 
 /**

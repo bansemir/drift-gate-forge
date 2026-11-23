@@ -742,6 +742,27 @@ describe("the record job uses the work item's project from the event (ruling F10
 });
 
 describe("the Confluence space setting (plan 3, Task 3; ruling F6)", () => {
+  // security fix (the commit hook's finding, like plan 2's Task 7 fix): the record job writes as the app,
+  // so the admin must be allowed to create pages in the space, not only to see it (no confused deputy)
+  test("a space the admin may see but not create pages in is refused; the check is the user's own; a failing check refuses", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ spaces: [QA, OPS], writable: ["s1"] }) });
+    expect(await setConfluenceSpace(deps, true, "10000", "s2", [QA, OPS])).toEqual({ ok: false, reason: "space_not_writable" });
+    expect((await deps.store.getSettings("10000")).confluenceSpaceId).toBeNull();
+    expect(await setConfluenceSpace(deps, true, "10000", "s1", [QA, OPS])).toEqual({ ok: true, setting: "confluenceSpaceId", spaceId: "s1" });
+    expect(deps.search.searched.filter((x) => x.kind === "operations").map((x) => x.query)).toEqual(["s2", "s1"]);
+    // refused before the check: no admin, a space not visible
+    expect(await setConfluenceSpace(deps, false, "10000", "s1", [QA, OPS])).toEqual({ ok: false, reason: "not_permitted" });
+    expect(await setConfluenceSpace(deps, true, "10000", "s9", [QA, OPS])).toEqual({ ok: false, reason: "space_not_visible" });
+    expect(deps.search.searched.filter((x) => x.kind === "operations")).toHaveLength(2);
+    // a check that throws (a consent the platform asks for) saves nothing
+    const failing = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ spaces: [QA], failWritable: true }) });
+    await expect(setConfluenceSpace(failing, true, "10000", "s1", [QA])).rejects.toThrow(/permitted operations/);
+    expect((await failing.store.getSettings("10000")).confluenceSpaceId).toBeNull();
+    // clearing the space needs no check
+    expect(await setConfluenceSpace(deps, true, "10000", null, null)).toMatchObject({ ok: true, spaceId: null });
+    expect(deps.search.searched.filter((x) => x.kind === "operations")).toHaveLength(2);
+  });
+
   test("only a project admin; a space the admin may view is saved and keeps both toggles; null clears it", async () => {
     const deps = confluenceDeps();
     let reads = 0;

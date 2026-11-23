@@ -249,6 +249,32 @@ describe("ForgeUserSearch (as the user)", () => {
     await expect(new ForgeUserSearch(request, scripted(text("bad jql", 400)).request).searchIssues("x", 0)).rejects.toThrow("Jira search: HTTP 400 bad jql");
   });
 
+  // plan 3, Task 3, security fix (the commit hook's finding): the space a project admin chooses must be one
+  // where that person may create pages, read as the person; the record job then writes there as the app.
+  test("canCreatePages reads the space's permitted operations as the user and answers true only for create on page", async () => {
+    const { calls, request } = scripted(json({ operations: [{ operation: "read", targetType: "space" }, { operation: "create", targetType: "page" }] }));
+    expect(await new ForgeUserSearch(request, request).canCreatePages("98306")).toBe(true);
+    expect(calls).toEqual([{ path: "/wiki/api/v2/spaces/98306/operations", method: "GET", body: undefined }]);
+    for (const operations of [
+      [{ operation: "read", targetType: "space" }], [{ operation: "create", targetType: "blogpost" }], [{ operation: "update", targetType: "page" }],
+      [{ operation: "create" }], [{ targetType: "page" }], [], "create page", null,
+    ]) {
+      expect(await new ForgeUserSearch(scripted(json({ operations })).request).canCreatePages("98306"), JSON.stringify(operations)).toBe(false);
+    }
+    expect(await new ForgeUserSearch(scripted(json({})).request).canCreatePages("98306")).toBe(false);
+  });
+
+  test("canCreatePages answers false, never allowed, when the check fails: another status, a broken answer, an error; each is logged; a missing consent passes on", async () => {
+    const log = fakeLog();
+    for (const answer of [text("", 404), text("no", 403), text("oops", 500), text("not json", 200), new TypeError("fetch failed")]) {
+      expect(await new ForgeUserSearch(scripted(answer).request, undefined, log).canCreatePages("98306")).toBe(false);
+    }
+    expect(log.entries.map((e) => [e.event, e.fields.spaceId])).toEqual(Array.from({ length: 5 }, () => ["space_operations_unreadable", "98306"]));
+    expect(log.entries[0]!.fields.status).toBe("404");
+    const consent = new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key");
+    await expect(new ForgeUserSearch(scripted(consent).request).canCreatePages("98306")).rejects.toBe(consent);
+  });
+
   test("a limit outside 1 to MAX_HITS is bounded; a missing consent passes on so that the platform asks for it", async () => {
     const { calls, request } = scripted(json({ issues: [] }), json({ issues: [] }));
     const s = new ForgeUserSearch(request, request);

@@ -20,7 +20,7 @@ export const denyAllAccess: IssueAccess = {
   },
 };
 
-/** The searches of an invocation without a user (plan 3, Task 1; ruling F5): every search finds nothing (fail closed). */
+/** The searches of an invocation without a user (plan 3, Task 1; ruling F5): every search finds nothing, and no page may be created anywhere (fail closed). */
 export const denyAllSearch: UserSearch = {
   async listSpaces() {
     return [];
@@ -30,6 +30,9 @@ export const denyAllSearch: UserSearch = {
   },
   async searchIssues() {
     return [];
+  },
+  async canCreatePages() {
+    return false;
   },
 };
 

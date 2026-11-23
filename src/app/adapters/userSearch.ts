@@ -14,16 +14,23 @@
 //   `_links.base`) and lastModified.
 // - searchIssues: `POST /rest/api/3/search/jql` with the JQL, maxResults and the fields summary,
 //   status and updated (read:jira-work), as Jira's search endpoint after the old one's removal.
+// - canCreatePages (plan 3, Task 3, a security fix found by the commit hook): `GET
+//   /wiki/api/v2/spaces/{id}/operations` (read:space:confluence; "Returns the permitted operations on
+//   specific space" for the calling user), true only when the answer lists the operation `create` on the
+//   target type `page` (the v1 reference's OperationCheckResult: "e.g. create page"). Any other status,
+//   a broken answer or an error answers false and is logged (`space_operations_unreadable`); a missing
+//   consent passes on.
 // A status other than 200 throws with the product's own error text; Confluence's not-connected answer
 // throws with the code CONFLUENCE_NOT_CONNECTED (confluenceGateway.ts confluenceFailure); a missing
 // consent passes as Forge's NeedsAuthenticationError, so that the platform asks the user to allow
 // access. The request functions are injected, so that test/app/confluenceGateway.test.ts runs without
 // Forge.
-import api, { route } from "@forge/api";
+import api, { NeedsAuthenticationError, route } from "@forge/api";
 import type { APIResponse } from "@forge/api";
-import type { IssueHit, PageHit, SpaceInfo, UserSearch } from "../ports";
+import type { IssueHit, Logger, PageHit, SpaceInfo, UserSearch } from "../ports";
 import { confluenceFailure, type ConfluenceRequest } from "./confluenceGateway";
 import type { JiraRequest } from "./jiraGateway";
+import { consoleLog } from "./system";
 
 const confluenceAsUser: ConfluenceRequest = (path, init) => api.asUser().requestConfluence(path, init);
 const jiraAsUser: JiraRequest = (path, init) => api.asUser().requestJira(path, init);
@@ -105,7 +112,27 @@ export class ForgeUserSearch implements UserSearch {
   constructor(
     private readonly confluence: ConfluenceRequest = confluenceAsUser,
     private readonly jira: JiraRequest = jiraAsUser,
+    private readonly log: Logger = consoleLog,
   ) {}
+
+  /** Whether the user may create pages in the space: `create` on `page` among the space's permitted operations; false on anything else. */
+  async canCreatePages(spaceId: string): Promise<boolean> {
+    try {
+      const res = await this.confluence(route`/wiki/api/v2/spaces/${spaceId}/operations`, { headers: { Accept: "application/json" } });
+      if (res.status !== 200) {
+        this.log.error("space_operations_unreadable", { spaceId, status: String(res.status) });
+        return false;
+      }
+      const body: unknown = await res.json();
+      const operations = isObject(body) && Array.isArray(body.operations) ? body.operations : [];
+      return operations.some((o) => isObject(o) && o.operation === "create" && o.targetType === "page");
+    } catch (err) {
+      if (err instanceof NeedsAuthenticationError) throw err;
+      const e = err instanceof Error ? err : new Error(String(err));
+      this.log.error("space_operations_unreadable", { spaceId, status: "", errorName: e.name, errorMessage: e.message });
+      return false;
+    }
+  }
 
   async listSpaces(): Promise<SpaceInfo[]> {
     const spaces: SpaceInfo[] = [];

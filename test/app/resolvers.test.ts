@@ -481,7 +481,8 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
     expect(await h.saveSettings!({ payload: { confluenceSpaceId: OPS.id, projectId: "99999" }, context: settingsCtx(ALICE) })).toEqual({ ok: true, setting: "confluenceSpaceId", spaceId: OPS.id });
     expect(await deps.store.getSettings("10000")).toEqual({ projectId: "10000", independentApproval: true, allowDemoRuns: true, confluenceSpaceId: OPS.id });
     expect((await deps.store.getSettings("99999")).confluenceSpaceId).toBeNull();
-    expect(deps.search.searched.map((x) => x.kind)).toEqual(["spaces", "spaces"]);
+    // the second save also asked, as the user, whether the admin may create pages there (the security fix)
+    expect(deps.search.searched.map((x) => `${x.kind}:${x.query}`)).toEqual(["spaces:", "spaces:", `operations:${OPS.id}`]);
     expect(await h.saveSettings!({ payload: { confluenceSpaceId: null }, context: settingsCtx(CAROL) })).toEqual({ ok: true, setting: "confluenceSpaceId", spaceId: null });
     expect((await deps.store.getSettings("10000")).confluenceSpaceId).toBeNull();
     // the spaces cannot be read: refused as such, and logged
@@ -489,6 +490,11 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
       throw new Error("Confluence spaces: HTTP 500");
     };
     expect(await h.saveSettings!({ payload: { confluenceSpaceId: OPS.id }, context: settingsCtx(ALICE) })).toEqual({ ok: false, reason: "spaces_unreadable" });
+    // security fix: a space the admin may see but not create pages in, checked as the user
+    const readOnly = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ spaces: [QA, OPS], writable: [QA.id] }) });
+    expect(await setup(readOnly).h.saveSettings!({ payload: { confluenceSpaceId: OPS.id }, context: settingsCtx(ALICE) })).toEqual({ ok: false, reason: "space_not_writable" });
+    expect((await readOnly.store.getSettings("10000")).confluenceSpaceId).toBeNull();
+    expect(readOnly.search.searched.map((x) => `${x.kind}:${x.query}`)).toEqual(["spaces:", `operations:${OPS.id}`]);
     // Confluence not connected
     const off = makeDeps({ search: fakeSearch({ spaces: [QA] }) });
     expect(await setup(off).h.saveSettings!({ payload: { confluenceSpaceId: QA.id }, context: settingsCtx(ALICE) })).toEqual({ ok: false, reason: "confluence_not_connected" });

@@ -242,6 +242,7 @@
   "settings.space_help": "With a space chosen, each acceptance record is also written as a page in that space, by the app, and linked from the work item; asking again writes a new version of the same page. The page holds code excerpts: whoever may read the space can read them, and the space's editors can change the page, whose history is the record's trail. In a space with restricted access the app needs permission to add pages. The Markdown file is always attached.",
   "settings.space_hidden": "The chosen space (id {id}) is not among the spaces you may view.",
   "settings.spaces_unreadable": "Your Confluence spaces could not be read. Reload the page.",
+  "settings.space_not_writable": "You may not create pages in this space.",
   "settings.space_not_visible": "That space is not among the spaces you may view. Choose another one.",
   "settings.space_not_connected": "Confluence is not connected to this app, so no space can be chosen.",
   "settings.space_saved": "Saved: records go to the Confluence space {space}.",

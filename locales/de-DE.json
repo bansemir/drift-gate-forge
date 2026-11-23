@@ -242,6 +242,7 @@
   "settings.space_help": "Mit gewähltem Bereich wird jedes Abnahmeprotokoll zusätzlich als Seite in diesem Bereich geschrieben, von der App, und mit dem Vorgang verknüpft; eine erneute Anforderung schreibt eine neue Version derselben Seite. Die Seite enthält Code-Auszüge: Wer den Bereich lesen darf, kann sie lesen, und wer ihn bearbeiten darf, kann die Seite ändern; ihr Seitenverlauf ist die Spur des Protokolls. In einem Bereich mit eingeschränktem Zugriff braucht die App die Berechtigung, Seiten anzulegen. Die Markdown-Datei wird immer angehängt.",
   "settings.space_hidden": "Der gewählte Bereich (ID {id}) ist nicht unter den Bereichen, die du sehen darfst.",
   "settings.spaces_unreadable": "Deine Confluence-Bereiche konnten nicht gelesen werden. Lade die Seite neu.",
+  "settings.space_not_writable": "Du darfst in diesem Bereich keine Seiten anlegen.",
   "settings.space_not_visible": "Dieser Bereich ist nicht unter den Bereichen, die du sehen darfst. Wähle einen anderen.",
   "settings.space_not_connected": "Confluence ist nicht mit dieser App verbunden, daher kann kein Bereich gewählt werden.",
   "settings.space_saved": "Gespeichert: Protokolle gehen in den Confluence-Bereich {space}.",

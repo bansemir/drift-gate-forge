@@ -134,7 +134,7 @@ What the panel tells you about your pair:
 The acceptance record is always attached to the work item as a Markdown file. With Confluence, the app also writes it as a Confluence page:
 
 1. A site admin connects Confluence to the app's installation.
-2. A project admin opens Space settings > Apps > "Drift Gate" and chooses a space under "Confluence space for the acceptance record". The list holds the spaces that person may view.
+2. A project admin opens Space settings > Apps > "Drift Gate" and chooses a space under "Confluence space for the acceptance record". The list holds the spaces that person may view; a space is saved only if that person may also create pages in it ("You may not create pages in this space." otherwise).
    - Expected: "Saved: records go to the Confluence space ...".
 3. On a work item with a finished run, select "Attach the acceptance record".
    - Expected: the record section shows the attached file and "Record page in Confluence:" with a link to the page. The work item links to the page.

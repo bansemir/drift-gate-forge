@@ -168,7 +168,9 @@ describe("Confluence and the user's searches (plan 3, Task 1; ruling F5)", () =>
     await s.listSpaces();
     await s.searchPages('type = page AND text ~ "\\"ZCL_A\\""', 5);
     await s.searchIssues('text ~ "\\"ZCL_A\\""', 5);
-    expect(requests()).toEqual(["user confluence GET", "user confluence GET", "user jira POST"]);
+    // plan 3, Task 3 (security fix): may the user create pages in the space they choose? Read as the user, never as the app
+    await s.canCreatePages("98306");
+    expect(requests()).toEqual(["user confluence GET", "user confluence GET", "user jira POST", "user confluence GET"]);
     expect(fake.asApp).not.toHaveBeenCalled();
     for (const args of fake.asUser.mock.calls) expect(args).toEqual([]);
   });
@@ -178,6 +180,8 @@ describe("Confluence and the user's searches (plan 3, Task 1; ruling F5)", () =>
     expect(d.search).toBe(denyAllSearch);
     expect(await d.search.listSpaces()).toEqual([]);
     expect(await d.search.searchPages("type = page", 5)).toEqual([]);
+    // without a user nobody may create pages anywhere (fail closed)
+    expect(await d.search.canCreatePages("98306")).toBe(false);
     expect(await d.search.searchIssues("project = SAP", 5)).toEqual([]);
     expect(d.confluence).toBeInstanceOf(ForgeConfluenceGateway);
     expect(fake.calls).toEqual([]);

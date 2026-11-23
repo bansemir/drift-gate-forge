@@ -210,20 +210,25 @@ export function fakeConfluence(options: FakeConfluenceOptions = {}): FakeConflue
 }
 
 export interface FakeSearch extends UserSearch {
-  /** Every call, in order: which search, its query ("" for listSpaces) and its limit (0 for listSpaces). */
-  readonly searched: { kind: "spaces" | "pages" | "issues"; query: string; limit: number }[];
+  /** Every call, in order: which search, its query ("" for listSpaces, the space id for canCreatePages) and its limit (0 for both). */
+  readonly searched: { kind: "spaces" | "pages" | "issues" | "operations"; query: string; limit: number }[];
 }
 
-/** What fakeSearch answers: the user's spaces, pages and work items, and which searches fail. */
+/**
+ * What fakeSearch answers: the user's spaces, pages and work items, the spaces where the user may create
+ * pages (`writable`; default: every space of `spaces`), and which searches fail.
+ */
 export interface FakeSearchOptions {
-  spaces?: readonly SpaceInfo[]; pages?: readonly PageHit[]; issues?: readonly IssueHit[];
-  failSpaces?: boolean; failPages?: boolean; failIssues?: boolean;
+  spaces?: readonly SpaceInfo[]; pages?: readonly PageHit[]; issues?: readonly IssueHit[]; writable?: readonly string[];
+  failSpaces?: boolean; failPages?: boolean; failIssues?: boolean; failWritable?: boolean;
 }
 
 /**
  * The searches of a user (plan 3, Task 1; ruling F5): listSpaces answers `spaces`, searchPages and
- * searchIssues the first `limit` of `pages` and `issues` whatever the query; each `fail...` makes that
- * search throw, as a refused or unreachable request does. Every call is recorded.
+ * searchIssues the first `limit` of `pages` and `issues` whatever the query; canCreatePages (plan 3,
+ * Task 3) whether the space is among `writable`; each `fail...` makes that call throw, as a refused or
+ * unreachable request does (for canCreatePages: as a missing consent does, the one error the adapter
+ * passes on). Every call is recorded.
  */
 export function fakeSearch(options: FakeSearchOptions = {}): FakeSearch {
   const searched: FakeSearch["searched"] = [];
@@ -243,6 +248,11 @@ export function fakeSearch(options: FakeSearchOptions = {}): FakeSearch {
       searched.push({ kind: "issues", query: jql, limit });
       if (options.failIssues) throw new Error("fakeSearch: the work item search failed");
       return (options.issues ?? []).slice(0, Math.max(0, limit)).map((i) => ({ ...i }));
+    },
+    async canCreatePages(spaceId) {
+      searched.push({ kind: "operations", query: spaceId, limit: 0 });
+      if (options.failWritable) throw new Error("fakeSearch: the space's permitted operations cannot be read");
+      return (options.writable ?? (options.spaces ?? []).map((sp) => sp.id)).includes(spaceId);
     },
   };
 }

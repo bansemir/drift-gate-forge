@@ -162,7 +162,7 @@ describe("the record and the settings page (plan 2, Task 13; ruling F26)", () =>
     "notice.confluence_no_space", "notice.confluence_failed", "notice.confluence_link_failed", "notice.page_too_large", "notice.page_without_excerpts",
     "notice.page_findings_only", "record.page", "record.page_open", "record.page_pending", "settings.space_label", "settings.space_none", "settings.space_help",
     "settings.space_hidden", "settings.spaces_unreadable", "settings.space_not_visible", "settings.space_not_connected", "settings.space_saved",
-    "settings.space_saved_none",
+    "settings.space_saved_none", "settings.space_not_writable",
     // the developer controls' render and size probes, named in DevControls.tsx's RENDER_PROBES
     "panel.dev.renderAbap", "panel.dev.renderText", "panel.dev.renderNone", "panel.dev.renderProfile", "panel.dev.renderPlain", "panel.dev.sizeBytes",
     "panel.dev.sizeProbe",
@@ -223,6 +223,9 @@ describe("the record and the settings page (plan 2, Task 13; ruling F26)", () =>
     expect(en["settings.space_saved"]).toContain("{space}");
     expect(de["settings.space_saved"]).toContain("{space}");
     expect(en["settings.space_hidden"]).toContain("{id}");
+    // the security fix's refusal (the commit hook's finding)
+    expect(en["settings.space_not_writable"]).toBe("You may not create pages in this space.");
+    expect(de["settings.space_not_writable"]).toBe("Du darfst in diesem Bereich keine Seiten anlegen.");
   });
 
   test("the record's polls outlast a slow record job", () => {
