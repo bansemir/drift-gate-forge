@@ -15,6 +15,8 @@ export interface FakeJira extends JiraGateway {
   readonly mirrored: { issueId: string; gate: GateState; marks: MirrorMarks }[];
   /** Every attachText call, in order, with the attachment id it returned. */
   readonly attached: { issueId: string; filename: string; text: string; id: string }[];
+  /** Every linkRecord call, in order (plan 3, Task 3). */
+  readonly linked: { issueId: string; url: string; title: string; globalId: string }[];
 }
 
 /**
@@ -24,9 +26,11 @@ export interface FakeJira extends JiraGateway {
 export function fakeJira(attachments: readonly AttachmentInfo[] = [], files: Readonly<Record<string, Uint8Array>> = {}): FakeJira {
   const mirrored: FakeJira["mirrored"] = [];
   const attached: FakeJira["attached"] = [];
+  const linked: FakeJira["linked"] = [];
   return {
     mirrored,
     attached,
+    linked,
     async listAttachments() {
       return attachments.map((a) => ({ ...a }));
     },
@@ -43,6 +47,9 @@ export function fakeJira(attachments: readonly AttachmentInfo[] = [], files: Rea
       attached.push({ issueId, filename, text, id });
       return id;
     },
+    async linkRecord(issueId, url, title, globalId) {
+      linked.push({ issueId, url, title, globalId });
+    },
   };
 }
 
@@ -50,7 +57,7 @@ export interface FakeQueue extends JobQueue {
   /** The run ids of every enqueueRun call, in order. */
   readonly runs: string[];
   /** Every enqueueRecord call, in order. */
-  readonly records: { runId: string; lang: Language; jobId: string }[];
+  readonly records: { runId: string; lang: Language; jobId: string; projectId: string }[];
 }
 
 export function fakeQueue(): FakeQueue {
@@ -62,8 +69,8 @@ export function fakeQueue(): FakeQueue {
     async enqueueRun(runId) {
       runs.push(runId);
     },
-    async enqueueRecord(runId, lang, jobId) {
-      records.push({ runId, lang, jobId });
+    async enqueueRecord(runId, lang, jobId, projectId) {
+      records.push({ runId, lang, jobId, projectId });
     },
   };
 }
@@ -145,6 +152,8 @@ export interface FakeConfluence extends ConfluenceGateway {
   readonly created: { spaceId: string; title: string; storageBody: string; id: string; url: string }[];
   /** Every updatePage call that wrote a version, in order, with the version it made (2 for the first update of a page). */
   readonly updated: { pageId: string; title: string; storageBody: string; message: string; version: number; url: string }[];
+  /** Deletes a page this fake made, as a person can in Confluence (plan 3, Task 3): its update then answers 404, its title is free. */
+  remove(pageId: string): void;
 }
 
 /** What fakeConfluence is made of: connected or not (default not), and writes that fail. */
@@ -152,11 +161,13 @@ export interface FakeConfluenceOptions { connected?: boolean; failCreate?: boole
 
 /**
  * A Confluence as the app (plan 3, Task 1): `connected` says whether it is connected (default false,
- * the Jira-only installation); createPage records the page and answers a new id, updatePage records
- * the next version of a page it made and throws for any other page (a page deleted or never made);
- * `failCreate` and `failUpdate` make the writes throw, as a refused or unreachable space does. A fake
- * that is not connected still records what it is asked, so that a test can assert that nothing was.
- * findPageByTitle finds a page this fake made, by space and exact current title.
+ * the Jira-only installation); createPage records the page and answers a new id, and refuses a title
+ * that a current page of the space has (status 400, as Confluence keeps titles unique in a space; plan
+ * 3, Task 3); updatePage records the next version of a page it made and throws with status 404 for any
+ * other page (a page deleted or never made); `failCreate` and `failUpdate` make the writes throw, as a
+ * refused or unreachable space does. A fake that is not connected still records what it is asked, so
+ * that a test can assert that nothing was. findPageByTitle finds a current page this fake made, by
+ * space and exact title.
  */
 export function fakeConfluence(options: FakeConfluenceOptions = {}): FakeConfluence {
   const created: FakeConfluence["created"] = [];
@@ -169,6 +180,11 @@ export function fakeConfluence(options: FakeConfluenceOptions = {}): FakeConflue
     connected: () => options.connected === true,
     async createPage(spaceId, title, storageBody): Promise<PageRef> {
       if (options.failCreate) throw new Error(`fakeConfluence: the space ${spaceId} refused the page`);
+      for (const page of current.values()) {
+        if (page.spaceId === spaceId && page.title === title) {
+          throw Object.assign(new Error(`fakeConfluence: a page with this title already exists in the space ${spaceId}`), { status: 400 });
+        }
+      }
       const id = String(90001 + created.length);
       created.push({ spaceId, title, storageBody, id, url: url(id) });
       current.set(id, { spaceId, title, version: 1 });
@@ -176,7 +192,8 @@ export function fakeConfluence(options: FakeConfluenceOptions = {}): FakeConflue
     },
     async updatePage(pageId, title, storageBody, message): Promise<PageRef> {
       const page = current.get(pageId);
-      if (options.failUpdate || !page) throw new Error(`fakeConfluence: the page ${pageId} cannot be updated`);
+      if (options.failUpdate) throw new Error(`fakeConfluence: the page ${pageId} cannot be updated`);
+      if (!page) throw Object.assign(new Error(`fakeConfluence: there is no page ${pageId}`), { status: 404 });
       page.version += 1;
       page.title = title;
       updated.push({ pageId, title, storageBody, message, version: page.version, url: url(pageId) });
@@ -185,6 +202,9 @@ export function fakeConfluence(options: FakeConfluenceOptions = {}): FakeConflue
     async findPageByTitle(spaceId, title): Promise<PageRef | null> {
       for (const [id, page] of current) if (page.spaceId === spaceId && page.title === title) return { id, url: url(id) };
       return null;
+    },
+    remove(pageId) {
+      current.delete(pageId);
     },
   };
 }

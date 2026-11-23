@@ -113,7 +113,7 @@ describe("start", () => {
       startedBy: "alice", startedAt: "2026-12-01T10:00:00.000Z", claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
       oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip", sha256Old: "", sha256New: "", identicalInputs: false,
       catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null, objectsTotal: null,
-      errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
+      errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "",
     });
   });
   test("a start mirrors the gate as in progress (ruling F3)", async () => {

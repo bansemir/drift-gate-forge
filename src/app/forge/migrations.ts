@@ -3,7 +3,7 @@
 // pushes one event, and `runMigration` (its 900-second consumer) runs the migration runner, which
 // applies each name once per installation, in this order (storage-reference/sql-api-schema). Every
 // statement is idempotent, as the documentation demands. The store's ready() probes what the LAST
-// migration creates (sqlStore.ts READY_PROBE: since the final fix wave the column runs.objects_total),
+// migration creates (sqlStore.ts READY_PROBE: since plan 3, Task 3 the column runs.record_page_url),
 // so a new migration must move the probe.
 //
 // Changes to the plan's schema (build record, plan 2, Task 8): `runs` carries `demo_step` (ruling
@@ -14,7 +14,10 @@
 // record event attaches nothing) with TiDB's idempotent `ADD COLUMN IF NOT EXISTS`. The final fix wave
 // adds `settings.allow_demo_runs` (I1: "Allow demo runs", on by default, so every saved row reads 1)
 // and `runs.objects_total` (M16: the engine's object count, which the gate checks the rows against
-// without reading the header), in the same form.
+// without reading the header), in the same form. Plan 3, Task 3 adds `runs.record_notice` (what the last
+// record job says about the Confluence page; preflight ruling F7 renamed the plan's v008 to v011) and
+// `runs.record_page_url` (the page's link as Confluence wrote it; ruling F9), as two statements, as every
+// migration here is one: a TEXT column, as a VARCHAR would cut a long link silently.
 import { Queue } from "@forge/events";
 import { migrationRunner } from "@forge/sql";
 
@@ -52,6 +55,8 @@ export const MIGRATIONS: readonly (readonly [name: string, statement: string])[]
   ["v008_runs_record_job", "ALTER TABLE runs ADD COLUMN IF NOT EXISTS record_job_id VARCHAR(32) NULL"],
   ["v009_settings_allow_demo", "ALTER TABLE settings ADD COLUMN IF NOT EXISTS allow_demo_runs TINYINT NOT NULL DEFAULT 1"],
   ["v010_runs_objects_total", "ALTER TABLE runs ADD COLUMN IF NOT EXISTS objects_total INT NULL"],
+  ["v011_runs_record_notice", "ALTER TABLE runs ADD COLUMN IF NOT EXISTS record_notice VARCHAR(32) NOT NULL DEFAULT ''"],
+  ["v012_runs_record_page_url", "ALTER TABLE runs ADD COLUMN IF NOT EXISTS record_page_url TEXT NULL"],
 ];
 
 /** The one migration runner chain of the app (enqueue ignores a name it already holds). */

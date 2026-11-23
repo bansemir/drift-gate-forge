@@ -37,6 +37,7 @@ const fake = vi.hoisted(() => {
     if (path.startsWith("/rest/api/3/attachment/content/")) return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
     if (path.endsWith("/attachments")) return Response.json([{ id: "30001", filename: "f.md", size: 1, created: "2026-11-23T00:00:00.000Z" }]);
     if (path.includes("/properties/")) return Response.json({ key: "aiGate", value: { status: "none" } });
+    if (path.endsWith("/remotelink")) return Response.json({ id: 10000, self: "https://x/rest/api/3/issue/10001/remotelink/10000" }, { status: 201 });
     return new Response(null, { status: 404 });
   };
   const requester = (as: "user" | "app") => ({
@@ -139,7 +140,9 @@ describe("the Jira gateway calls as the app only", () => {
     await g.readMirror("10001");
     await g.attachText("10001", "f.md", "x");
     await new ForgeJiraGateway({ upload: "formdata" }).attachText("10001", "f.md", "x");
-    expect(fake.calls.map((c) => `${c.as} ${c.method}`)).toEqual(["app GET", "app GET", "app PUT", "app GET", "app POST", "app POST"]);
+    // plan 3, Task 3: the record page's remote link, from the record job, which has no user
+    await g.linkRecord("10001", "https://x/wiki/spaces/QA/pages/1/T", "T", "drift-gate-record-r1");
+    expect(fake.calls.map((c) => `${c.as} ${c.method}`)).toEqual(["app GET", "app GET", "app PUT", "app GET", "app POST", "app POST", "app POST"]);
     expect(fake.asUser).not.toHaveBeenCalled();
   });
 });

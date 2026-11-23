@@ -237,9 +237,9 @@ describe("fakes", () => {
     deps.clock.advance(16 * 60 * 1000);
     expect(deps.clock.now()).toBe("2026-12-01T10:16:00.000Z");
     await deps.queue.enqueueRun("r1");
-    await deps.queue.enqueueRecord("r1", "de", "job-1");
+    await deps.queue.enqueueRecord("r1", "de", "job-1", "10000");
     expect(deps.queue.runs).toEqual(["r1"]);
-    expect(deps.queue.records).toEqual([{ runId: "r1", lang: "de", jobId: "job-1" }]);
+    expect(deps.queue.records).toEqual([{ runId: "r1", lang: "de", jobId: "job-1", projectId: "10000" }]);
     await deps.jira.mirrorGate("10001", gate, { isDemo: true, identicalInputs: false });
     expect(deps.jira.mirrored).toEqual([{ issueId: "10001", gate, marks: { isDemo: true, identicalInputs: false } }]);
   });

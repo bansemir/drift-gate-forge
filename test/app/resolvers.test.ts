@@ -10,7 +10,7 @@ import { actorFor, contextOf, issueFromContext, languageOf, projectAdminFor, pro
 import { handler, INVALID_INPUT, MAX_COMMENT_INPUT, MAX_OBJ_NAME, resolverHandlers, type ResolverEnv } from "../../src/app/forge/resolvers";
 import { buildWaveConfig } from "../../src/app/domain/inputs";
 import type { AttachmentInfo } from "../../src/app/domain/types";
-import { fakeJira, fakeLog, makeDeps, type FakeLog, type TestDeps } from "../../src/app/testing/fakes";
+import { fakeConfluence, fakeJira, fakeLog, fakeSearch, makeDeps, type FakeLog, type TestDeps } from "../../src/app/testing/fakes";
 import { executeRun } from "../../src/app/usecases/executeRun";
 import { defaultWaveConfig } from "../../src/engine";
 import { DEV_CHECKS_VARIABLE, devChecksOn } from "../../src/app/forge/devChecks";
@@ -93,6 +93,10 @@ function setup(
   return { deps, reads, log, notes, diagCalls, h: resolverHandlers(env) };
 }
 
+/** Two Confluence spaces with v2 ids, as the user may view them (plan 3, Task 3). */
+const QA = { id: "4259844", key: "QA", name: "QA" };
+const OPS = { id: "98306", key: "OPS", name: "Ops" };
+
 const ZIPS: AttachmentInfo[] = [
   { id: "20001", filename: "before.zip", size: 9500, created: "2026-11-23T01:00:00.000Z" },
   { id: "20002", filename: "after.zip", size: 9600, created: "2026-11-23T01:01:00.000Z" },
@@ -103,6 +107,9 @@ type Panel = {
   can: { start: boolean; decide: boolean; record: boolean }; demoRunsAllowed: boolean;
 };
 type Ok = { ok: true; runId: string };
+
+/** The settings page of a project without saved settings on an installation without Confluence (plan 3, Task 3 adds the last three fields). */
+const TOGGLES_ON = { ready: true, independentApproval: true, allowDemoRuns: true, confluence: "not_connected", space: null, spaces: null } as const;
 
 describe("the resolver keys", () => {
   test("exactly the panel's and the settings page's resolvers and diag (exportRecord since Task 13, ruling F10)", () => {
@@ -339,7 +346,8 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
     expect(await h.exportRecord!({ payload: { runId: started.runId, locale: "de-DE" }, context: ctx(BOB) })).toEqual({ ok: false, reason: "run_not_done" });
     await executeRun(deps, started.runId);
     expect(await h.exportRecord!({ payload: { runId: started.runId, locale: "de-DE", issueId: "99999" }, context: ctx(BOB) })).toEqual({ ok: true });
-    expect(deps.queue.records).toEqual([{ runId: started.runId, lang: "de", jobId: expect.stringMatching(/^[0-9a-f]{32}$/) }]);
+    // the work item's project from the context, never the payload's, travels with the job (plan 3, Task 3, ruling F10)
+    expect(deps.queue.records).toEqual([{ runId: started.runId, lang: "de", jobId: expect.stringMatching(/^[0-9a-f]{32}$/), projectId: "10000" }]);
     // a viewer, a run of another work item, and a payload that does not validate
     expect(await h.exportRecord!({ payload: { runId: started.runId }, context: ctx(VIEWER) })).toEqual({ ok: false, reason: "not_permitted" });
     const elsewhere = ctx(BOB, { extension: { issue: { id: "10002", key: "CCR-2" }, project: { id: "10000" } } });
@@ -357,8 +365,8 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
     const deps = makeDeps();
     await deps.store.updateSettings("99999", { independentApproval: false, allowDemoRuns: false });
     const { h, reads } = setup(deps);
-    expect(await h.getSettings!({ payload: { projectId: "99999" }, context: settingsCtx(ALICE) })).toEqual({ ready: true, independentApproval: true, allowDemoRuns: true, canChange: true });
-    expect(await h.getSettings!({ payload: {}, context: settingsCtx(BOB) })).toEqual({ ready: true, independentApproval: true, allowDemoRuns: true, canChange: false });
+    expect(await h.getSettings!({ payload: { projectId: "99999" }, context: settingsCtx(ALICE) })).toEqual({ ...TOGGLES_ON, canChange: true });
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(BOB) })).toEqual({ ...TOGGLES_ON, canChange: false });
     expect(reads).toEqual(["admin:acct-alice@10000", "admin:acct-bob@10000"]);
   });
 
@@ -403,14 +411,14 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
     await expect(h.saveSettings!({ payload: { independentApproval: true }, context: undefined })).rejects.toThrow(/names no project/);
     expect(log.entries.map((e) => [e.event, e.fields.resolver])).toEqual([["resolver_failed", "getSettings"], ["resolver_failed", "saveSettings"]]);
     deps.store.ready = async () => false;
-    expect(await h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toEqual({ ready: false, independentApproval: true, allowDemoRuns: true, canChange: false });
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toEqual({ ...TOGGLES_ON, ready: false, canChange: false });
   });
 
   test("the settings page's context as the site sends it: a project admin and a Jira administrator may change the setting, nobody else (ruling P22, SITE step 5)", async () => {
     const deps = makeDeps();
     const { h, reads, log, notes } = setup(deps);
     // the site's admin: global ADMINISTER, no ADMINISTER_PROJECTS on the project (the 5.11.0 log line)
-    expect(await h.getSettings!({ payload: { locale: "en-US" }, context: settingsCtx(CAROL) })).toEqual({ ready: true, independentApproval: true, allowDemoRuns: true, canChange: true });
+    expect(await h.getSettings!({ payload: { locale: "en-US" }, context: settingsCtx(CAROL) })).toEqual({ ...TOGGLES_ON, canChange: true });
     expect(await h.saveSettings!({ payload: { locale: "en-US", independentApproval: false }, context: settingsCtx(CAROL) })).toEqual({ ok: true, setting: "independentApproval", on: false });
     expect((await deps.store.getSettings("10000")).independentApproval).toBe(false);
     // a project admin who is no Jira administrator
@@ -428,6 +436,63 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
     expect(log.entries).toEqual([
       { event: "project_admin_denied", fields: { ...fields, reason: "not_granted", answer: "ADMINISTER_PROJECTS=false ADMINISTER=false" } },
     ]);
+  });
+
+  test("getSettings with Confluence connected lists the user's spaces as the user, and names the chosen one (plan 3, Task 3; ruling F25)", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ spaces: [QA, OPS] }) });
+    await deps.store.updateSettings("10000", { confluenceSpaceId: OPS.id });
+    const { h } = setup(deps);
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toEqual({
+      ready: true, independentApproval: true, allowDemoRuns: true, canChange: true, confluence: "connected", space: { ...OPS, visible: true }, spaces: [QA, OPS],
+    });
+    expect(deps.search.searched).toEqual([{ kind: "spaces", query: "", limit: 0 }]);
+    // without Confluence nothing is listed
+    const off = makeDeps();
+    expect(await setup(off).h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toMatchObject({ confluence: "not_connected", spaces: null });
+    expect(off.search.searched).toEqual([]);
+  });
+
+  test("getSettings: spaces that cannot be read leave the toggles usable and are logged; a missing consent passes on", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ failSpaces: true }) });
+    const { h, log } = setup(deps);
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toMatchObject({ ready: true, canChange: true, confluence: "connected", spaces: null });
+    expect(log.entries.map((e) => e.event)).toEqual(["spaces_unreadable"]);
+    deps.search.listSpaces = async () => {
+      throw new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key");
+    };
+    await expect(h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).rejects.toBeInstanceOf(NeedsAuthenticationError);
+  });
+
+  test("saveSettings: the Confluence space, alone, by a project admin, among the spaces the admin may view; null clears it (ruling F6)", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ spaces: [QA, OPS] }) });
+    const { h, reads } = setup(deps);
+    for (const payload of [
+      { confluenceSpaceId: 7 }, { confluenceSpaceId: "" }, { confluenceSpaceId: "x".repeat(65) }, { confluenceSpaceId: "a b" }, { confluenceSpaceId: undefined },
+      { confluenceSpaceId: "4259844", independentApproval: true }, { confluenceSpaceId: null, allowDemoRuns: false },
+    ]) {
+      expect(await h.saveSettings!({ payload, context: settingsCtx(ALICE) }), JSON.stringify(payload)).toEqual(INVALID_INPUT);
+    }
+    expect(reads).toEqual([]);
+    expect(deps.search.searched).toEqual([]);
+    // not an admin: refused before the spaces are listed
+    expect(await h.saveSettings!({ payload: { confluenceSpaceId: OPS.id }, context: settingsCtx(BOB) })).toEqual({ ok: false, reason: "not_permitted" });
+    expect(deps.search.searched).toEqual([]);
+    expect(await h.saveSettings!({ payload: { confluenceSpaceId: "9999999" }, context: settingsCtx(ALICE) })).toEqual({ ok: false, reason: "space_not_visible" });
+    expect(await h.saveSettings!({ payload: { confluenceSpaceId: OPS.id, projectId: "99999" }, context: settingsCtx(ALICE) })).toEqual({ ok: true, setting: "confluenceSpaceId", spaceId: OPS.id });
+    expect(await deps.store.getSettings("10000")).toEqual({ projectId: "10000", independentApproval: true, allowDemoRuns: true, confluenceSpaceId: OPS.id });
+    expect((await deps.store.getSettings("99999")).confluenceSpaceId).toBeNull();
+    expect(deps.search.searched.map((x) => x.kind)).toEqual(["spaces", "spaces"]);
+    expect(await h.saveSettings!({ payload: { confluenceSpaceId: null }, context: settingsCtx(CAROL) })).toEqual({ ok: true, setting: "confluenceSpaceId", spaceId: null });
+    expect((await deps.store.getSettings("10000")).confluenceSpaceId).toBeNull();
+    // the spaces cannot be read: refused as such, and logged
+    deps.search.listSpaces = async () => {
+      throw new Error("Confluence spaces: HTTP 500");
+    };
+    expect(await h.saveSettings!({ payload: { confluenceSpaceId: OPS.id }, context: settingsCtx(ALICE) })).toEqual({ ok: false, reason: "spaces_unreadable" });
+    // Confluence not connected
+    const off = makeDeps({ search: fakeSearch({ spaces: [QA] }) });
+    expect(await setup(off).h.saveSettings!({ payload: { confluenceSpaceId: QA.id }, context: settingsCtx(ALICE) })).toEqual({ ok: false, reason: "confluence_not_connected" });
+    expect(off.search.searched).toEqual([]);
   });
 
   test("a context without an account type is read anyway: the documentation marks the field optional", async () => {

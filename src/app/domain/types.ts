@@ -51,8 +51,31 @@ export interface Run {
   objectsTotal: number | null;
   /** A RunErrorCode (domain/messages.ts) when the run failed; the two texts are what the panel shows. */
   errorCode: string | null; errorEn: string; errorDe: string;
-  recordAttachmentId: string | null; recordPageId: string | null;
+  /**
+   * The run's acceptance record: the attachment id of the last Markdown file, and (plan 3, Task 3) the
+   * id and the link of its Confluence page, the link as Confluence wrote it (never built from the title,
+   * whose characters Confluence rewrites in the link), and what the last record job says about the page.
+   */
+  recordAttachmentId: string | null; recordPageId: string | null; recordPageUrl: string | null; recordNotice: RecordPageNotice;
 }
+
+/**
+ * What the run's last record job says about the Confluence page (plan 3, Task 3; rulings F4 and F9),
+ * which the panel shows with the record. "": the page was written in full, or no page was to be written
+ * (Confluence not connected, or no space chosen for the work item's project). `page_pending`: a record
+ * job is writing the page now (the panel waits for it). `confluence_failed`: Confluence refused the page
+ * or could not be reached. `link_failed`: the page was written, the work item's link to it was not.
+ * `page_too_large`: even the shortest page is over the request budget, so none was written.
+ * `page_without_excerpts` and `page_findings_only`: the page was written shortened (recordPage.ts levels).
+ */
+export type RecordPageNotice =
+  | ""
+  | "page_pending"
+  | "confluence_failed"
+  | "link_failed"
+  | "page_too_large"
+  | "page_without_excerpts"
+  | "page_findings_only";
 
 /** One entry of the audit's `objects`, UNKNOWN inventory entries included; `fails`/`reviews`/`infos` count findings. */
 export interface ObjectRow {
@@ -74,12 +97,12 @@ export interface GateState {
 }
 /**
  * A project's settings. `independentApproval` (plan 2, Task 13) and `allowDemoRuns` (final fix wave,
- * I1: the user's decision, on by default) are the settings page's two toggles; the Confluence space is
- * plan 3's.
+ * I1: the user's decision, on by default) are the settings page's two toggles; `confluenceSpaceId`
+ * (plan 3, Task 3) is the Confluence space (its v2 id) the record pages go to, or null for none.
  */
 export interface Settings { projectId: string; independentApproval: boolean; allowDemoRuns: boolean; confluenceSpaceId: string | null }
-/** What the settings page's toggles change: each setter writes only its own column (ruling P24). */
-export type SettingsPatch = Partial<Pick<Settings, "independentApproval" | "allowDemoRuns">>;
+/** What the settings page changes: each setter writes only its own column (ruling P24; the space since plan 3, Task 3, ruling F6). */
+export type SettingsPatch = Partial<Pick<Settings, "independentApproval" | "allowDemoRuns" | "confluenceSpaceId">>;
 export interface Actor { accountId: string; canEdit: boolean; canTransition: boolean }
 export interface IssueRef { id: string; key: string; projectId: string }
 export interface AttachmentInfo { id: string; filename: string; size: number; created: string }

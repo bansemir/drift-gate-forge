@@ -19,12 +19,16 @@
 // Storage format (checked against the live documentation on 2026-11-23; the build record names the
 // pages): XML with Confluence's `ac:` and `ri:` elements. Every text the page writes, the app's own
 // included, goes through xmlEscape; every code excerpt through cdata (ruling F3). Both replace the code
-// points XML 1.0 forbids with U+FFFD and leave out the bidirectional controls, as the Markdown record
-// does, so that no archive can make the page unwritable or reorder what a reader sees. The elements are
-// h2, h3, h4, p, ul, li, table, tbody, tr, th, td, strong, em, code, a (documentation links from the
-// engine's catalog), the status macro (colour and title), the code macro (a CDATA plain-text body, no
-// language: ABAP is not among the code macro's documented languages for Confluence Cloud) and the user
-// mention `<ac:link><ri:user ri:account-id="..."/></ac:link>`.
+// points XML 1.0 forbids with U+FFFD, so that no archive can make the page unwritable. Outside code the
+// bidirectional controls are left out, as the Markdown record does, so that no archive can reorder what
+// a reader sees; inside code each one is shown as a visible marker such as <U+202E> (plan 3, Task 3,
+// ruling P3-3, amending F3: an acceptance gate must show a hidden Trojan Source control to the person
+// who decides), and the method section says so. The elements are h2, h3, h4, p, ul, li, table, tbody,
+// tr, th, td, strong, em, code, a (documentation links from the engine's catalog), the status macro
+// (colour and title), the code macro (a CDATA plain-text body; its `language` is the style's: none by
+// default, as ABAP is not among the code macro's documented languages for Confluence Cloud) and the
+// person: by default the user mention `<ac:link><ri:user ri:account-id="..."/></ac:link>`, or by the
+// style the profile macro or the account id as text (PageStyle; the dev-only render probe tries each).
 //
 // Size (ruling F4): Confluence refuses a page create or update whose request is over 5 MB (413). The
 // page is budgeted as that request: the UTF-8 bytes of the write's JSON body (pageRequestBytes), at
@@ -33,12 +37,12 @@
 // there is no page, and buildRecordPage says so. The Markdown record attached to the work item always
 // holds everything; the shortened page says where to find it.
 import { DOC_REFERENCES, REPORT_TEXTS } from "../../engine";
-import type { Finding, Language, ObjectAudit, WaveAudit } from "../../engine";
+import type { Finding, Language, ObjectAudit, ObjectVerdict, WaveAudit } from "../../engine";
 import { agentChange } from "./agentViews";
 import { buildRecordModel, fillTemplate, withoutBidiControls } from "./record";
 import type { RecordModel, RecordNotice, RecordOptions, RecordPart, RecordTexts } from "./record";
 import { jsonBytes } from "./storageFit";
-import type { Decision, GateStatus, ObjectResult, Run } from "./types";
+import type { Decision, DecisionKind, GateStatus, ObjectResult, Run } from "./types";
 
 /**
  * The most bytes a write of the record page may take as its request, as pageRequestBytes counts them:
@@ -69,6 +73,14 @@ function xmlChars(s: string): string {
   return withoutBidiControls(s).replace(XML_FORBIDDEN, REPLACEMENT);
 }
 
+/** The bidirectional controls withoutBidiControls leaves out (U+202A to U+202E, U+2066 to U+2069). */
+const BIDI_CONTROLS = /[\u202a-\u202e\u2066-\u2069]/g;
+
+/** `s` with each bidirectional control as a visible marker `<U+XXXX>` and each code point XML forbids as U+FFFD: the text of a code body. */
+function codeChars(s: string): string {
+  return s.replace(BIDI_CONTROLS, (c) => `<U+${c.codePointAt(0)!.toString(16).toUpperCase()}>`).replace(XML_FORBIDDEN, REPLACEMENT);
+}
+
 const ENTITIES: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
 
 /**
@@ -81,12 +93,13 @@ export function xmlEscape(s: string): string {
 }
 
 /**
- * `s` as one or more CDATA sections, which a parser reads back as `s` with what XML cannot carry
- * replaced as xmlEscape replaces it (and line ends as XML reads them): every `]]>` is split between two
- * sections, so that nothing in `s` can end its section.
+ * `s` as one or more CDATA sections, which a parser reads back as `s` with each code point XML forbids
+ * replaced by U+FFFD, each bidirectional control shown as a visible marker such as `<U+202E>` (ruling
+ * P3-3, amending F3: in code it is shown, not left out) and line ends as XML reads them: every `]]>`
+ * is split between two sections, so that nothing in `s` can end its section.
  */
 export function cdata(s: string): string {
-  return `<![CDATA[${xmlChars(s).replace(/\]\]>/g, "]]]]><![CDATA[>")}]]>`;
+  return `<![CDATA[${codeChars(s).replace(/\]\]>/g, "]]]]><![CDATA[>")}]]>`;
 }
 
 /** `s` on one line for a page title: XML's cleaning, and each tab or line break a space. */
@@ -104,6 +117,16 @@ export function recordTitle(run: Pick<Run, "id" | "issueKey" | "config">): strin
   return ["Drift Gate record", run.issueKey, run.config.wave_name, run.id.slice(0, 8)].map(titleText).join(" \u2014 ");
 }
 
+/**
+ * How the page writes two things the live documentation leaves open, which the dev-only render probe
+ * tries on the site (plan 3, Task 3): the code macro's `language` (none, `abap` or `text`) and the
+ * person of a decision and of the run's start (`mention`: the user mention; `profile`: the profile
+ * macro; `text`: the account id as text).
+ */
+export interface PageStyle { codeLanguage: "abap" | "text" | null; person: "mention" | "profile" | "text" }
+/** The record job's style. */
+export const PAGE_STYLE: PageStyle = Object.freeze({ codeLanguage: null, person: "mention" });
+
 /** How much of the findings a page holds: all, all but the code excerpts, or rule, severity and location only. */
 export type RecordPageLevel = "full" | "without_excerpts" | "findings_only";
 const LEVELS: readonly RecordPageLevel[] = ["full", "without_excerpts", "findings_only"];
@@ -115,26 +138,50 @@ export type RecordPage =
 
 /**
  * The record of `run` as a Confluence page in `lang` (`de` German, anything else English), with its
- * gate computed as buildRecordMarkdown computes it (`options`, ruling F1). The body is the first of the
- * levels full, without_excerpts and findings_only whose write fits MAX_PAGE_REQUEST_BYTES
- * (pageRequestBytes); `level` says which, so that the caller can tell the reader. If none fits: no page.
+ * gate computed as buildRecordMarkdown computes it (`options`, ruling F1), written in `style`. The body
+ * is the first of the levels full, without_excerpts and findings_only whose write fits
+ * MAX_PAGE_REQUEST_BYTES (pageRequestBytes); `level` says which, so that the caller can tell the
+ * reader. If none fits: no page.
  */
-export function buildRecordPage(run: Run, objects: readonly ObjectResult[], decisions: readonly Decision[], lang: Language, options: RecordOptions): RecordPage {
+export function buildRecordPage(
+  run: Run, objects: readonly ObjectResult[], decisions: readonly Decision[], lang: Language, options: RecordOptions, style: PageStyle = PAGE_STYLE,
+): RecordPage {
   const model = buildRecordModel(run, objects, decisions, lang, options);
   const title = recordTitle(run);
   for (const level of LEVELS) {
-    const body = renderPage(model, level);
+    const body = renderPage(model, level, style);
     if (pageRequestBytes(title, body) <= MAX_PAGE_REQUEST_BYTES) return { ok: true, title, body, level };
   }
   return { ok: false, title, reason: "page_too_large" };
 }
 
+/**
+ * The record page at `level` whatever its size: the dev-only render probe's way to write a page near
+ * Confluence's request limit (plan 3, Task 3, ruling F4's site check). The record job uses
+ * buildRecordPage, which keeps to the budget.
+ */
+export function renderRecordPageAt(
+  run: Run, objects: readonly ObjectResult[], decisions: readonly Decision[], lang: Language, options: RecordOptions, level: RecordPageLevel, style: PageStyle = PAGE_STYLE,
+): { title: string; body: string } {
+  return { title: recordTitle(run), body: renderPage(buildRecordModel(run, objects, decisions, lang, options), level, style) };
+}
+
 // ---- storage-format pieces -----------------------------------------------------------------------------
 
 const DASH = "\u2014";
-const GATE_COLOURS: Readonly<Record<GateStatus, string>> = { none: "Grey", blocked: "Red", cleared: "Green" };
-const VERDICT_COLOURS: Readonly<Record<string, string>> = { pass: "Green", review: "Yellow", fail: "Red" };
-const DECISION_COLOURS: Readonly<Record<string, string>> = { approved: "Green", rejected: "Red" };
+/** A status macro's colour (the documented values). */
+type Colour = "Grey" | "Red" | "Yellow" | "Green" | "Blue";
+const GATE_COLOURS: Readonly<Record<GateStatus, Colour>> = { none: "Grey", blocked: "Red", cleared: "Green" };
+const VERDICT_COLOURS: Readonly<Record<ObjectVerdict, Colour>> = { pass: "Green", review: "Yellow", fail: "Red" };
+const DECISION_COLOURS: Readonly<Record<DecisionKind, Colour>> = { approved: "Green", rejected: "Red" };
+
+/**
+ * The colour `colours` has for `key`, or Grey for a key outside the type, a prototype key such as
+ * `constructor` included (ruling P3-3: only the documented constants reach the body).
+ */
+function colourOf(colours: Readonly<Record<string, Colour>>, key: unknown): Colour {
+  return typeof key === "string" && Object.hasOwn(colours, key) ? colours[key]! : "Grey";
+}
 
 /** A value as page text: escaped, or a dash when it is empty. */
 const valueXml = (v: string): string => (v === "" ? DASH : xmlEscape(v));
@@ -147,17 +194,25 @@ const table = (headers: readonly string[], rows: readonly (readonly string[])[])
   `<table><tbody><tr>${headers.map((h) => `<th>${xmlEscape(h)}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 
 /** A status lozenge (the status macro: `colour` one of Grey, Red, Yellow, Green and Blue; `title` its word). */
-function status(colour: string, title: string): string {
+function status(colour: Colour, title: string): string {
   return `<ac:structured-macro ac:name="status"><ac:parameter ac:name="colour">${colour}</ac:parameter><ac:parameter ac:name="title">${valueXml(title)}</ac:parameter></ac:structured-macro>`;
 }
 
-/** A code block (the code macro) whose body is `excerpt`, as CDATA. */
-const codeBlock = (excerpt: string): string => `<ac:structured-macro ac:name="code"><ac:plain-text-body>${cdata(excerpt)}</ac:plain-text-body></ac:structured-macro>`;
+/** A code block (the code macro) whose body is `excerpt`, as CDATA, with the style's language parameter (none for null). */
+function codeBlock(excerpt: string, style: PageStyle): string {
+  const language = style.codeLanguage === null ? "" : `<ac:parameter ac:name="language">${xmlEscape(style.codeLanguage)}</ac:parameter>`;
+  return `<ac:structured-macro ac:name="code">${language}<ac:plain-text-body>${cdata(excerpt)}</ac:plain-text-body></ac:structured-macro>`;
+}
 
-/** The person with `accountId`, as a mention; a dash for none. */
-const mention = (accountId: string): string => (accountId === "" ? DASH : `<ac:link><ri:user ri:account-id="${xmlEscape(accountId)}"/></ac:link>`);
+/** The person with `accountId` in the style: a mention, a profile macro, or the account id as text; a dash for none. */
+function person(accountId: string, style: PageStyle): string {
+  if (accountId === "") return DASH;
+  const user = `<ri:user ri:account-id="${xmlEscape(accountId)}"/>`;
+  if (style.person === "profile") return `<ac:structured-macro ac:name="profile"><ac:parameter ac:name="user">${user}</ac:parameter></ac:structured-macro>`;
+  return style.person === "text" ? xmlEscape(accountId) : `<ac:link>${user}</ac:link>`;
+}
 
-const partXml = (p: RecordPart): string => ("text" in p ? xmlEscape(p.text) : p.account === true ? mention(p.value) : valueXml(p.value));
+const partXml = (p: RecordPart, style: PageStyle): string => ("text" in p ? xmlEscape(p.text) : p.account === true ? person(p.value, style) : valueXml(p.value));
 
 /** The label `labels` has for `key`, or the key itself when it is outside the type (a stored value is shown, never hidden), escaped. */
 function label(labels: Readonly<Record<string, string>>, key: string): string {
@@ -185,25 +240,26 @@ function engineText(key: string, lang: Language): string {
 
 // ---- the sections ------------------------------------------------------------------------------------
 
-/** The page's body for `model` at `level`, in the order of the plan's brief with ruling F2's sections. */
-function renderPage(m: RecordModel, level: RecordPageLevel): string {
+/** The page's body for `model` at `level` in `style`, in the order of the plan's brief with ruling F2's sections. */
+function renderPage(m: RecordModel, level: RecordPageLevel, style: PageStyle): string {
   const x = m.texts;
   const p = x.page;
   const out: string[] = [h2(p.summary)];
   for (const n of m.notices) out.push(noticeXml(n));
-  out.push(`<p>${status(GATE_COLOURS[m.gate.status], m.gateLine.status)} ${xmlEscape(m.gateLine.reason)} ${xmlEscape(m.gateLine.counts)}</p>`);
-  if (m.report !== null) out.push(summaryOf(m.report, x));
+  out.push(`<p>${status(colourOf(GATE_COLOURS, m.gate.status), m.gateLine.status)} ${xmlEscape(m.gateLine.reason)} ${xmlEscape(m.gateLine.counts)}</p>`);
+  if (m.report !== null) out.push(summaryOf(m.report, m.lang, x));
 
   out.push(h2(x.decisionsHeading), para(x.decisionsNote));
   out.push(
     m.decisions.length === 0
       ? para(x.noDecisions)
       : table(
-        x.columns,
+        // the person cell names the person: "Person"; as the account id it is the shared header (ruling P3-3)
+        style.person === "text" ? x.columns : p.decisionColumns,
         m.decisions.map((d) => [
-          partXml(d.object),
-          status(d.kind === null ? "Grey" : DECISION_COLOURS[d.kind]!, "text" in d.decision ? d.decision.text : d.decision.value),
-          mention(d.accountId),
+          partXml(d.object, style),
+          status(d.kind === null ? "Grey" : colourOf(DECISION_COLOURS, d.kind), "text" in d.decision ? d.decision.text : d.decision.value),
+          person(d.accountId, style),
           valueXml(d.decidedAt),
           valueXml(d.comment),
           d.notes.length === 0 ? DASH : xmlEscape(d.notes.join("; ")),
@@ -213,7 +269,7 @@ function renderPage(m: RecordModel, level: RecordPageLevel): string {
 
   if (m.report !== null) {
     out.push(h2(p.objects), objectsOf(m.report, x));
-    out.push(h2(p.findings), findingsOf(m.report, m.lang, x, level));
+    out.push(h2(p.findings), findingsOf(m.report, m.lang, x, level, style));
     out.push(h2(p.formatDrift), formatDriftOf(m.report, m.lang, x));
     out.push(h2(p.notAudited), notAuditedOf(m.report, m.lang, x));
     out.push(h2(p.policy), policyOf(m.report, x));
@@ -223,11 +279,11 @@ function renderPage(m: RecordModel, level: RecordPageLevel): string {
     out.push(para(x.noReport));
   }
 
-  // the app's honesty boundary, then the engine report's methodology (the heuristic disclaimer and the Art. 4 sentence), then the trademark line
+  // the app's honesty boundary and the code marker's line, then the engine report's methodology (the heuristic disclaimer and the Art. 4 sentence), then the trademark line
   const methodology = m.report === null ? [] : ["disclaimer_heuristic", "disclaimer_art4"].map((k) => para(engineText(k, m.lang)));
-  out.push(h2(p.method), para(x.intro), ...methodology, para(x.trademark));
+  out.push(h2(p.method), para(x.intro), para(p.bidiMarker), ...methodology, para(x.trademark));
 
-  const lines = m.runLines.map((line) => line.map(partXml).join(""));
+  const lines = m.runLines.map((line) => line.map((part) => partXml(part, style)).join(""));
   if (m.report !== null) lines.push(`${xmlEscape(p.auditTime)}: ${valueXml(m.report.footer.timestamp_utc)}`);
   out.push(h2(p.data), list(lines));
   out.push(h3(x.hashesHeading), table(x.hashColumns, m.hashes.map((h) => [xmlEscape(h.label), valueXml(h.file), valueXml(h.sha256)])));
@@ -239,14 +295,23 @@ function renderPage(m: RecordModel, level: RecordPageLevel): string {
   return out.join("");
 }
 
-/** The executive summary: the wave verdict and the declared producer, then the wave statistics. */
-function summaryOf(report: WaveAudit, x: RecordTexts): string {
+/** A verdict's lozenge: its colour and word, or a grey lozenge with the stored value for a verdict outside the type. */
+function verdictLozenge(verdict: string, x: RecordTexts): string {
+  return status(colourOf(VERDICT_COLOURS, verdict), Object.hasOwn(x.page.verdict, verdict) ? x.page.verdict[verdict as ObjectVerdict] : verdict);
+}
+
+/**
+ * The executive summary: the wave verdict with the engine's qualifier (its `verdict_qualifier_prefix`
+ * by key, then the page's method heading, as the engine's report points to its methodology; ruling
+ * P3-3) and the declared producer, then the wave statistics.
+ */
+function summaryOf(report: WaveAudit, lang: Language, x: RecordTexts): string {
   const p = x.page;
-  const verdict = status(VERDICT_COLOURS[report.wave_verdict] ?? "Grey", Object.hasOwn(p.verdict, report.wave_verdict) ? p.verdict[report.wave_verdict] : report.wave_verdict);
+  const qualifier = `(<em>${xmlEscape(engineText("verdict_qualifier_prefix", lang))} ${xmlEscape(p.method)}</em>)`;
   const producer = report.producer_declared === "" ? DASH : label(p.producers, report.producer_declared);
   const stats = report.stats;
   const rows = (Object.keys(p.stats) as (keyof WaveAudit["stats"])[]).map((k) => [xmlEscape(p.stats[k]), xmlEscape(String(stats[k]))]);
-  return list([`${xmlEscape(p.waveVerdict)}: ${verdict}`, `${xmlEscape(p.producer)}: ${producer}`]) + table(p.statColumns, rows);
+  return list([`${xmlEscape(p.waveVerdict)}: ${verdictLozenge(report.wave_verdict, x)} ${qualifier}`, `${xmlEscape(p.producer)}: ${producer}`]) + table(p.statColumns, rows);
 }
 
 /** The verdict overview: type, name, change, verdict (a status lozenge) and the finding counts of every object. */
@@ -257,8 +322,7 @@ function objectsOf(report: WaveAudit, x: RecordTexts): string {
     p.objectColumns,
     report.objects.map((o) => {
       const count = (s: Finding["severity"]): number => o.findings.filter((f) => f.severity === s).length;
-      const verdict = status(VERDICT_COLOURS[o.verdict] ?? "Grey", Object.hasOwn(p.verdict, o.verdict) ? p.verdict[o.verdict] : o.verdict);
-      return [valueXml(o.obj_type), valueXml(o.obj_name), label(p.change, agentChange(o.obj_type, o.change)), verdict, `${count("fail")}/${count("review")}/${count("info")}`];
+      return [valueXml(o.obj_type), valueXml(o.obj_name), label(p.change, agentChange(o.obj_type, o.change)), verdictLozenge(o.verdict, x), `${count("fail")}/${count("review")}/${count("info")}`];
     }),
   );
 }
@@ -277,7 +341,7 @@ function locationOf(f: Finding, x: RecordTexts): string {
 }
 
 /** One finding in full: rule and title, severity, derived marker, match confidence, location, detail, both excerpts (or the line that points to the Markdown record), documentation. */
-function findingXml(f: Finding, lang: Language, x: RecordTexts, excerpts: boolean): string {
+function findingXml(f: Finding, lang: Language, x: RecordTexts, excerpts: boolean, style: PageStyle): string {
   const p = x.page;
   const items = [`${xmlEscape(p.severityLabel)}: <strong>${label(p.severity, f.severity)}</strong>`];
   if (f.derived_rule) items.push(`<em>${xmlEscape(p.derived)}</em>`);
@@ -289,7 +353,7 @@ function findingXml(f: Finding, lang: Language, x: RecordTexts, excerpts: boolea
   if (detail) out.push(para(detail));
   for (const [side, excerpt] of [[x.before, f.evidence.old_excerpt], [x.after, f.evidence.new_excerpt]] as const) {
     if (!excerpt) continue;
-    out.push(excerpts ? `<p><strong>${xmlEscape(side)}:</strong></p>${codeBlock(excerpt)}` : `<p><strong>${xmlEscape(side)}:</strong> ${xmlEscape(p.excerptLeftOut)}</p>`);
+    out.push(excerpts ? `<p><strong>${xmlEscape(side)}:</strong></p>${codeBlock(excerpt, style)}` : `<p><strong>${xmlEscape(side)}:</strong> ${xmlEscape(p.excerptLeftOut)}</p>`);
   }
   if (f.anchors.length > 0) {
     out.push(`<p>${xmlEscape(p.docs)}:</p>`, list(f.anchors.map((key) => {
@@ -303,7 +367,7 @@ function findingXml(f: Finding, lang: Language, x: RecordTexts, excerpts: boolea
 }
 
 /** The findings of every object that has findings, INFO included (as the engine's renderFindings), at `level`. */
-function findingsOf(report: WaveAudit, lang: Language, x: RecordTexts, level: RecordPageLevel): string {
+function findingsOf(report: WaveAudit, lang: Language, x: RecordTexts, level: RecordPageLevel, style: PageStyle): string {
   const p = x.page;
   const withFindings = report.objects.filter((o) => o.findings.length > 0);
   if (withFindings.length === 0) return para(p.noFindings);
@@ -311,7 +375,7 @@ function findingsOf(report: WaveAudit, lang: Language, x: RecordTexts, level: Re
     const rows = withFindings.flatMap((o) => o.findings.map((f) => [valueXml(objectName(o)), valueXml(f.rule_id), label(p.severity, f.severity), locationOf(f, x) || DASH]));
     return noticeXml(p.findingsOnly) + table(p.findingColumns, rows);
   }
-  const body = withFindings.map((o) => h3(objectName(o)) + o.findings.map((f) => findingXml(f, lang, x, level === "full")).join("")).join("");
+  const body = withFindings.map((o) => h3(objectName(o)) + o.findings.map((f) => findingXml(f, lang, x, level === "full", style)).join("")).join("");
   return level === "full" ? body : noticeXml(p.withoutExcerpts) + body;
 }
 

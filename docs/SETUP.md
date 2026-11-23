@@ -24,7 +24,7 @@ Jira's navigation calls a project a "space". The app's own texts say "project". 
 2. Choose your Jira site and confirm the installation.
    - The app declares six permissions: `read:jira-work` and `write:jira-work` for Jira, and `read:space:confluence`, `read:page:confluence`, `write:page:confluence` and `search:confluence` for Confluence. The consent screen may also list `offline_access`.
    - Confluence is optional. The app works with Jira alone, and uses the four Confluence permissions only once Confluence is connected to it.
-   - It reads work items and their attachments. It writes to work items in two ways only: a gate status property (`aiGate`) and the acceptance record, a Markdown file it attaches.
+   - It reads work items and their attachments. It writes to work items in three ways only: a gate status property (`aiGate`), the acceptance record, a Markdown file it attaches, and, with Confluence, a link to the record's Confluence page.
    - Expected: the installation finishes without an error.
 3. Open any work item in the space you want to use.
 4. Look for the panel titled "Drift Gate" on the work item. The first time, it may not be shown yet. Select the apps button under the work item's title ("View app actions") and choose "Drift Gate".
@@ -131,7 +131,17 @@ What the panel tells you about your pair:
 
 ## Connect Confluence (optional)
 
-Not part of this version. The acceptance record is attached to the work item as a Markdown file instead.
+The acceptance record is always attached to the work item as a Markdown file. With Confluence, the app also writes it as a Confluence page:
+
+1. A site admin connects Confluence to the app's installation.
+2. A project admin opens Space settings > Apps > "Drift Gate" and chooses a space under "Confluence space for the acceptance record". The list holds the spaces that person may view.
+   - Expected: "Saved: records go to the Confluence space ...".
+3. On a work item with a finished run, select "Attach the acceptance record".
+   - Expected: the record section shows the attached file and "Record page in Confluence:" with a link to the page. The work item links to the page.
+4. Attach the record again after further decisions.
+   - Expected: the same page, with a new version in its page history.
+
+Without a chosen space, the panel says "No Confluence space is chosen for this project, so the record is the Markdown file alone."
 
 ## Use the tools from an MCP client (optional)
 
@@ -146,7 +156,8 @@ The app stores:
 - Findings, including the code excerpts in their evidence: whole statements and, for one rule (`DR-HYG-002`, test classes shrunk or removed), a complete test-class include. Very long excerpts are shortened for storage, and the panel says so.
 - Run metadata: the work item, who started the run and when, the wave name, the declared producer, the names of both attachments, the SHA-256 hashes of both archives, the verdicts, the engine and rule-catalog versions, and the error text of a failed run.
 - Decisions: the account id of the person, approve or reject, the time, the comment and whether it was a self-approval.
-- Per project: the two settings, "Independent approval" and "Allow demo runs".
+- Per project: the two settings, "Independent approval" and "Allow demo runs", and the Confluence space chosen for the record pages, if any.
+- For a run's record: the id of the last attached file, and with Confluence the id and link of the record page and whether the last record job could write it.
 
 The app does not store the archives. It reads them from the work item's attachments for the run and keeps only their names, attachment ids and hashes.
 
@@ -155,6 +166,9 @@ On the work item itself, Jira stores what the app writes there:
 - The issue property `aiGate`: the gate status, the reason, the counts of FAIL objects, rejected and open reviews, the wave verdict, the run, whether the run is a demo run (`isDemo`) or on two identical archives (`identicalInputs`), and when it was written.
 - Jira indexes it for search: `aiGateStatus`, `aiGateReason`, `aiGateFails`, `aiGateRejected`, `aiGateOpenReviews`, `aiGateDemo`, `aiGateIdentical`. Example: `aiGateStatus = "blocked" AND aiGateDemo = "false"`.
 - The acceptance record, when someone attaches it: a Markdown file among the work item's attachments.
+- With Confluence and a space chosen: a link to the record's Confluence page (a remote link titled like the page, under "Drift Gate record").
+
+In Confluence, with a space chosen, the app writes one page per run into that space: the record with the findings, their code excerpts, the decisions and the people who made them. Everyone who may read the space can read the page and its excerpts. Choose a space whose readers may see the code.
 
 ## Known limits
 
@@ -202,6 +216,17 @@ The acceptance record:
 - It is a snapshot from the moment it was attached. Attach a new one after further decisions.
 - Only a file the app attached is a record. A file a person attaches under the same name is not one.
 - Its last part is the engine's report, which quotes text from the archives. Treat it as untrusted text: raw HTML in it shows in a viewer that renders HTML.
+
+The record page in Confluence:
+
+- The Markdown file is the complete record. The page is written in addition, and only while Confluence is connected and the project has a space. Without a space, the record is the Markdown file alone, and the panel says so.
+- The app writes the page as the app. In a space with default access that works. In a space with restricted access, give the app permission to add pages there; otherwise the panel says "The Confluence page could not be written." and the Markdown file is still attached.
+- The page belongs to the space: its editors can change it. Its page history is the record's trail; every new record of the run is a new version of the same page.
+- A record that does not fit a page of Confluence's size limit is written shortened, without the code excerpts or with the findings as rule, severity and location only. The panel says which. If even that does not fit, no page is written.
+- In code excerpts on the page, an invisible bidirectional control character is shown as a visible marker such as `<U+202E>`, so that it cannot make code read differently from how it runs. Elsewhere on the page such characters are left out.
+- Changing the project's space does not move pages already written. The next record of a run that has a page updates that page where it is.
+- The space list holds at most the first 1,000 spaces a person may view. A space beyond them cannot be chosen.
+- A page deleted in Confluence is written again as a new page on the next record. The app deletes nothing in Confluence.
 
 People and permissions:
 

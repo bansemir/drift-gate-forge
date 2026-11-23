@@ -13,7 +13,8 @@ import { runCostJob, timedStore, type CostEnv } from "../../src/app/forge/costJo
 import { ForgeJiraGateway, type UploadVariant } from "../../src/app/adapters/jiraGateway";
 import { denyAllAccess, denyAllSearch, makeForgeDeps } from "../../src/app/forge/deps";
 import { ForgeConfluenceGateway } from "../../src/app/adapters/confluenceGateway";
-import { DIAG_ATTACH_TEXT, runDiag, type DiagContext, type DiagEnv } from "../../src/app/forge/diag";
+import { DIAG_ATTACH_TEXT, runDiag, type DiagConfluence, type DiagContext, type DiagEnv } from "../../src/app/forge/diag";
+import { MAX_PAGE_REQUEST_BYTES } from "../../src/app/domain/recordPage";
 import type { Run } from "../../src/app/domain/types";
 import type { Deps } from "../../src/app/ports";
 import { fakeConfluence, makeDeps, type TestDeps } from "../../src/app/testing/fakes";
@@ -29,7 +30,7 @@ function queuedRun(deps: Deps, over: Partial<Run> = {}): Run {
     startedBy: "acct-dev", startedAt: deps.clock.now(), claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
     oldAttachmentId: null, newAttachmentId: null, oldName: "o.zip", newName: "n.zip", sha256Old: "", sha256New: "", identicalInputs: false,
     catalogVersion: "c", engineVersion: "e", waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "",
-    recordAttachmentId: null, recordPageId: null, ...over,
+    recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "", ...over,
   };
 }
 
@@ -38,11 +39,11 @@ describe("queue, clock, ids", () => {
     const pushed: { body: JobBody }[] = [];
     const q = new ForgeJobQueue({ push: async (e) => void pushed.push(e) });
     await q.enqueueRun("r1");
-    await q.enqueueRecord("r1", "de", "job-1");
+    await q.enqueueRecord("r1", "de", "job-1", "10000");
     await q.enqueueCost("cost-1", "wave400");
     expect(pushed).toEqual([
       { body: { kind: "run", runId: "r1" } },
-      { body: { kind: "record", runId: "r1", lang: "de", jobId: "job-1" } },
+      { body: { kind: "record", runId: "r1", lang: "de", jobId: "job-1", projectId: "10000" } },
       { body: { kind: "cost", runId: "cost-1", shape: "wave400" } },
     ]);
   });
@@ -112,12 +113,28 @@ describe("the consumer", () => {
     await deps.store.createRun(queuedRun(deps, { id: "r1", issueId: "10001" }));
     const job = makeRunJob(() => deps);
     await job({ body: { kind: "run", runId: "r1" }, queueName: "drift-gate-jobs", jobId: "j", eventId: "e" });
-    const record: JobBody = { kind: "record", runId: "r1", lang: "de", jobId: "job-7" };
+    const record: JobBody = { kind: "record", runId: "r1", lang: "de", jobId: "job-7", projectId: "10000" };
     await job({ body: record, queueName: "drift-gate-jobs", jobId: "j2", eventId: "e2" });
     await job({ body: record, queueName: "drift-gate-jobs", jobId: "j2", eventId: "e2", retryContext: { retryCount: 1, retryReason: "x", retryData: null } });
     expect(deps.jira.attached.map((a) => [a.issueId, a.filename])).toEqual([["10001", "drift-gate-record-r1.md"]]);
     expect(deps.jira.attached[0]!.text).toContain("## Entscheidungen");
     expect((await deps.store.getRun("r1"))!.recordAttachmentId).toBe(deps.jira.attached[0]!.id);
+  });
+
+  test("a record job applies the settings of the project its event names, and the run's project for an event without one (plan 3, Task 3, ruling F10)", async () => {
+    const deps = makeDeps();
+    await deps.store.createRun(queuedRun(deps, { id: "r1", issueId: "10001", projectId: "10000", isDemo: true, demoStep: 1 }));
+    const job = makeRunJob(() => deps);
+    await job({ body: { kind: "run", runId: "r1" }, queueName: "drift-gate-jobs", jobId: "j", eventId: "e" });
+    await deps.store.updateSettings("20000", { allowDemoRuns: false });
+    await job({ body: { kind: "record", runId: "r1", lang: "en", jobId: "job-1", projectId: "20000" }, queueName: "drift-gate-jobs", jobId: "j2", eventId: "e2" });
+    expect(deps.jira.attached.at(-1)!.text).toContain("demo runs are switched off for this project");
+    await job({ body: { kind: "record", runId: "r1", lang: "en", jobId: "job-2" } as unknown as JobBody, queueName: "drift-gate-jobs", jobId: "j3", eventId: "e3" });
+    expect(deps.jira.attached.at(-1)!.text).not.toContain("demo runs are switched off for this project");
+    // a project that is not a string counts as none
+    await job({ body: { kind: "record", runId: "r1", lang: "en", jobId: "job-3", projectId: 20000 } as unknown as JobBody, queueName: "drift-gate-jobs", jobId: "j4", eventId: "e4" });
+    expect(deps.jira.attached).toHaveLength(3);
+    expect(deps.jira.attached.at(-1)!.text).not.toContain("demo runs are switched off for this project");
   });
 
   test("a record job without a language or a job id, an unknown kind and a body without a run id are dropped without an exception", async () => {
@@ -196,6 +213,7 @@ describe("diag (ruling F28)", () => {
         connected: () => deps.confluence.connected(),
         createPage: (spaceId, title, body) => deps.confluence.createPage(spaceId, title, body),
         updatePage: (pageId, title, body, message) => deps.confluence.updatePage(pageId, title, body, message),
+        findPageByTitle: (spaceId, title) => deps.confluence.findPageByTitle(spaceId, title),
         spaceAsApp: async (space) => {
           spaceReads.push(space);
           return space === null || space === "DGR" || space === "98306" ? { id: "98306", key: "DGR", name: "Drift Gate records" } : null;
@@ -237,7 +255,7 @@ describe("diag (ruling F28)", () => {
     const off = { ok: false, error: "diag is available in the development environment only, with DRIFT_GATE_DEV_CHECKS=on" };
     const checks = [
       "storeContract", "queue", "run", "cost", "sizeProbe", "readProbe", "varcharProbe", "migrations", "cleanup", "actor", "mirror", "attach", "forgeMirror", "projectAdmin",
-      "contexts", "confluenceProbe",
+      "contexts", "confluenceProbe", "pageRenderProbe",
     ];
     for (const environmentType of ["PRODUCTION", "STAGING", "development", undefined]) {
       for (const check of checks) expect(await runDiag({ check, shape: "demo", runId: "r" }, { ...DEV, environmentType }, e)).toEqual(off);
@@ -535,6 +553,112 @@ describe("diag (ruling F28)", () => {
     }
     expect(e.spaceReads).toEqual([]);
     expect(deps.confluence.created).toEqual([]);
+  });
+});
+
+describe("diag pageRenderProbe (plan 3, Task 3: the record page on the site)", () => {
+  /** The diag environment of the describe above, rebuilt here: the deps' Confluence with the space DGR = 98306, an actor who may edit. */
+  function probeEnv(deps: TestDeps, canEdit = true): DiagEnv {
+    return {
+      confluence: (): DiagConfluence => ({
+        connected: () => deps.confluence.connected(),
+        createPage: (spaceId, title, body) => deps.confluence.createPage(spaceId, title, body),
+        updatePage: (pageId, title, body, message) => deps.confluence.updatePage(pageId, title, body, message),
+        findPageByTitle: (spaceId, title) => deps.confluence.findPageByTitle(spaceId, title),
+        spaceAsApp: async (space) => (space === "DGR" || space === "98306" ? { id: "98306", key: "DGR", name: "Drift Gate records" } : null),
+      }),
+      actor: async (context: DiagContext) => ({ accountId: String(context.accountId ?? ""), canEdit, canTransition: true }),
+      deps: () => deps,
+      variables: () => ({ DRIFT_GATE_DEV_CHECKS: "on" }),
+    } as unknown as DiagEnv;
+  }
+
+  test("writes one page built by buildRecordPage from the synthetic fixture into the given space, as the app; the same variant again updates it", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }) });
+    const first = await runDiag({ check: "pageRenderProbe", space: "DGR", language: "abap" }, DEV, probeEnv(deps));
+    expect(first).toMatchObject({
+      ok: true, action: "created", space: { id: "98306", key: "DGR" }, style: { codeLanguage: "abap", person: "mention" }, level: "full",
+      page: { id: "90001", url: "https://example.atlassian.net/wiki/spaces/QA/pages/90001" },
+    });
+    const page = deps.confluence.created[0]!;
+    expect(page.spaceId).toBe("98306");
+    expect((first as { title: string }).title).toBe(page.title);
+    expect(page.title).toMatch(/^Drift Gate record \u2014 CCR-1 \u2014 Render probe abap mention: <&> "q" \u00fc\u00df \u2014 /);
+    const body = page.storageBody;
+    // the fixture: an excerpt holding the CDATA end marker, a bidi control (shown as its marker), umlauts and quotes
+    expect(body).toContain("]]]]><![CDATA[>");
+    expect(body).toContain("<U+202E>");
+    expect(body).toContain("Gr\u00fc\u00dfe");
+    expect(body).toContain("&quot;");
+    // every lozenge: the gate BLOCKED, the verdicts FAIL, REVIEW and PASS, the decisions APPROVED and REJECTED
+    for (const [colour, title] of [["Red", "BLOCKED"], ["Red", "FAIL"], ["Yellow", "REVIEW"], ["Green", "PASS"], ["Green", "APPROVED"], ["Red", "REJECTED"]]) {
+      expect(body, title).toContain(`<ac:parameter ac:name="colour">${colour}</ac:parameter><ac:parameter ac:name="title">${title}</ac:parameter>`);
+    }
+    // a decision with a mention of the person who ran the probe; the code blocks with the probe's language
+    expect(body).toContain('<ac:link><ri:user ri:account-id="acct-dev"/></ac:link>');
+    expect(body).toContain('<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">abap</ac:parameter><ac:plain-text-body>');
+    expect((first as { requestBytes: number }).requestBytes).toBeGreaterThan(body.length);
+    const again = await runDiag({ check: "pageRenderProbe", space: "98306", language: "abap" }, DEV, probeEnv(deps));
+    expect(again).toMatchObject({ ok: true, action: "updated", page: { id: "90001" } });
+    expect(deps.confluence.created).toHaveLength(1);
+    expect(deps.confluence.updated.map((u) => [u.pageId, u.version, u.title])).toEqual([["90001", 2, page.title]]);
+    // nothing else: no attachment, no link, no run
+    expect([deps.jira.attached, deps.jira.linked, deps.jira.mirrored]).toEqual([[], [], []]);
+    expect(await deps.store.latestRunForIssue("10001")).toBeNull();
+  });
+
+  test("the variants: code language text or none, the person as a profile macro or as the account id; each its own page", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }) });
+    const e = probeEnv(deps);
+    await runDiag({ check: "pageRenderProbe", space: "DGR", language: "text" }, DEV, e);
+    await runDiag({ check: "pageRenderProbe", space: "DGR", language: "none" }, DEV, e);
+    await runDiag({ check: "pageRenderProbe", space: "DGR", language: "none", person: "profile" }, DEV, e);
+    await runDiag({ check: "pageRenderProbe", space: "DGR", person: "text" }, DEV, e);
+    const [text, none, profile, plain] = deps.confluence.created.map((c) => c.storageBody);
+    expect(new Set(deps.confluence.created.map((c) => c.title)).size).toBe(4);
+    expect(text).toContain('<ac:parameter ac:name="language">text</ac:parameter>');
+    expect(none).not.toContain('ac:name="language"');
+    expect(profile).toContain('<ac:structured-macro ac:name="profile"><ac:parameter ac:name="user"><ri:user ri:account-id="acct-dev"/></ac:parameter></ac:structured-macro>');
+    expect(plain).not.toContain("ri:user");
+    expect(plain).not.toContain('ac:name="language"');
+  });
+
+  test("the size probe writes one full page of about the requested request bytes, without the budget's fallback", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }) });
+    const r = (await runDiag({ check: "pageRenderProbe", space: "DGR", targetBytes: 600_000 }, DEV, probeEnv(deps))) as { requestBytes: number; level: string; title: string };
+    expect(r).toMatchObject({ ok: true, action: "created", level: "full", targetBytes: 600_000 });
+    expect(Math.abs(r.requestBytes - 600_000)).toBeLessThan(2_000);
+    expect(r.title).toContain("Size probe 600000");
+    // over the record job's budget too: the probe writes it in full, so that the site shows Confluence's own limit
+    const big = (await runDiag({ check: "pageRenderProbe", space: "DGR", targetBytes: 4_900_000 }, DEV, probeEnv(deps))) as { requestBytes: number; level: string };
+    expect(big.level).toBe("full");
+    expect(big.requestBytes).toBeGreaterThan(MAX_PAGE_REQUEST_BYTES);
+  });
+
+  test("refused: no space or a space that is not found, a language, person or size outside the list, and a user who may not edit", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }) });
+    const e = probeEnv(deps);
+    const bad = [
+      [{}, "space must be a Confluence space id or key"], [{ space: "a/b" }, "space must be a Confluence space id or key"],
+      [{ space: "DGR", language: "java" }, "language must be abap, text or none"], [{ space: "DGR", person: "name" }, "person must be mention, profile or text"],
+      [{ space: "DGR", targetBytes: 99_999 }, "targetBytes must be a whole number from 100000 to 6000000"],
+      [{ space: "DGR", targetBytes: 6_000_001 }, "targetBytes must be a whole number from 100000 to 6000000"],
+      [{ space: "DGR", targetBytes: "1e6" }, "targetBytes must be a whole number from 100000 to 6000000"],
+    ] as const;
+    for (const [payload, error] of bad) expect(await runDiag({ check: "pageRenderProbe", ...payload }, DEV, e), JSON.stringify(payload)).toEqual({ ok: false, error });
+    expect(await runDiag({ check: "pageRenderProbe", space: "NOPE" }, DEV, e)).toEqual({ ok: false, error: "the space NOPE was not found" });
+    expect(await runDiag({ check: "pageRenderProbe", space: "DGR" }, DEV, probeEnv(deps, false))).toEqual({ ok: false, reason: "not_permitted" });
+    expect(deps.confluence.created).toEqual([]);
+  });
+
+  test("a write that Confluence refuses is reported with its status", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }) });
+    deps.confluence.createPage = async () => {
+      throw Object.assign(new Error("Confluence page in space 98306: HTTP 413 too large"), { status: 413 });
+    };
+    expect(await runDiag({ check: "pageRenderProbe", space: "DGR", targetBytes: 5_500_000 }, DEV, probeEnv(deps))).toMatchObject({
+      ok: false, action: "create", error: { status: 413, message: "Confluence page in space 98306: HTTP 413 too large" },
+    });
   });
 });
 

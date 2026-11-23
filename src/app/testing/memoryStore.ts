@@ -6,7 +6,7 @@
 import type { ObjType } from "../../engine";
 import { objectKey } from "../domain/gate";
 import type { AuditHeader, Decision, ObjectResult, ObjectRow, Run, RunStatus, Settings, SettingsPatch } from "../domain/types";
-import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry, Store } from "../ports";
+import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry, RecordPatch, Store } from "../ports";
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const isActive = (status: RunStatus): boolean => status === "queued" || status === "running";
@@ -102,11 +102,13 @@ export class MemoryStore implements Store {
     return true;
   }
 
-  async setRunRecord(id: string, patch: { recordAttachmentId?: string; recordPageId?: string }): Promise<void> {
+  async setRunRecord(id: string, patch: RecordPatch): Promise<void> {
     const run = this.runs.get(id);
     if (!run) return;
     if (patch.recordAttachmentId !== undefined) run.recordAttachmentId = patch.recordAttachmentId;
     if (patch.recordPageId !== undefined) run.recordPageId = patch.recordPageId;
+    if (patch.recordPageUrl !== undefined) run.recordPageUrl = patch.recordPageUrl;
+    if (patch.recordNotice !== undefined) run.recordNotice = patch.recordNotice;
   }
 
   async claimRecordJob(id: string, jobId: string): Promise<boolean> {
@@ -174,11 +176,22 @@ export class MemoryStore implements Store {
     return s ? copy(s) : { projectId, independentApproval: true, allowDemoRuns: true, confluenceSpaceId: null };
   }
 
-  /** Changes only the patched settings (the Forge SQL store's one upsert, ruling P24). */
+  /** Changes only the patched settings (the Forge SQL store's one upsert, ruling P24); a space of null clears it. */
   async updateSettings(projectId: string, patch: SettingsPatch): Promise<void> {
     const s = this.settingsOf(projectId);
-    if (typeof patch.independentApproval === "boolean") s.independentApproval = patch.independentApproval;
-    if (typeof patch.allowDemoRuns === "boolean") s.allowDemoRuns = patch.allowDemoRuns;
-    if (typeof patch.independentApproval === "boolean" || typeof patch.allowDemoRuns === "boolean") this.settings.set(projectId, s);
+    let changed = false;
+    if (typeof patch.independentApproval === "boolean") {
+      s.independentApproval = patch.independentApproval;
+      changed = true;
+    }
+    if (typeof patch.allowDemoRuns === "boolean") {
+      s.allowDemoRuns = patch.allowDemoRuns;
+      changed = true;
+    }
+    if (typeof patch.confluenceSpaceId === "string" || patch.confluenceSpaceId === null) {
+      s.confluenceSpaceId = patch.confluenceSpaceId;
+      changed = true;
+    }
+    if (changed) this.settings.set(projectId, s);
   }
 }

@@ -138,6 +138,10 @@ export interface RecordPageTexts {
   profile: string; droppedColumns: string[]; droppedNote: string; noDropped: string;
   auditTime: string; warnings: string; noWarnings: string;
   withoutExcerpts: NoticeText; excerptLeftOut: string; findingsOnly: NoticeText; findingColumns: string[];
+  /** The decisions table's header when the person cell names the person (a mention), not the account id (plan 3, Task 3, ruling P3-3). */
+  decisionColumns: string[];
+  /** The method section's line on the visible marker of a bidirectional control in code (ruling P3-3, amending F3). */
+  bidiMarker: string;
 }
 
 /** Every text of the record in one language: the Markdown record's and the page's, and in `page` what only the page says. No markup. */
@@ -252,6 +256,10 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
           "are in the Markdown record attached to the work item.",
       },
       findingColumns: ["Object", "Rule", "Severity", "Location"],
+      decisionColumns: ["Object", "Decision", "Person", "Time (UTC)", "Comment", "Note"],
+      bidiMarker:
+        "In code excerpts, an invisible bidirectional control character, which can make code read differently from how it runs, is shown " +
+        "as a visible marker such as <U+202E>. Elsewhere on this page such characters are left out.",
     },
   },
   de: {
@@ -361,6 +369,10 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
           "die vollst\u00e4ndigen Befunde stehen im Markdown-Protokoll am Vorgang.",
       },
       findingColumns: ["Objekt", "Regel", "Schweregrad", "Fundstelle"],
+      decisionColumns: ["Objekt", "Entscheidung", "Person", "Zeit (UTC)", "Kommentar", "Hinweis"],
+      bidiMarker:
+        "In Code-Ausz\u00fcgen ist ein unsichtbares bidirektionales Steuerzeichen, mit dem Code anders gelesen werden kann, als er ausgef\u00fchrt " +
+        "wird, als sichtbare Markierung wie <U+202E> dargestellt. Sonst sind solche Zeichen auf dieser Seite weggelassen.",
     },
   },
 };

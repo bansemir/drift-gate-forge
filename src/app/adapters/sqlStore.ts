@@ -34,8 +34,8 @@ import { createHash } from "node:crypto";
 import { sql, type UpdateQueryResponse } from "@forge/sql";
 import type { ObjectAudit, ObjectChange, ObjectVerdict, ObjType } from "../../engine";
 import { objectKey } from "../domain/gate";
-import type { AuditHeader, Decision, DecisionKind, ObjectResult, ObjectRow, Run, RunStatus, Settings, SettingsPatch } from "../domain/types";
-import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry, Store } from "../ports";
+import type { AuditHeader, Decision, DecisionKind, ObjectResult, ObjectRow, RecordPageNotice, Run, RunStatus, Settings, SettingsPatch } from "../domain/types";
+import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry, RecordPatch, Store } from "../ports";
 import { applyMigrationsOnce } from "../forge/migrations";
 
 /** A value bound to a `?` (Forge SQL sends the parameters as JSON). */
@@ -148,6 +148,8 @@ interface RunRow {
   sha256_old: string; sha256_new: string; identical_inputs: number | string; catalog_version: string; engine_version: string;
   wave_verdict: string | null; objects_total: number | string | null; error_code: string | null; error_en: string; error_de: string;
   record_attachment_id: string | null; record_page_id: string | null;
+  /** Since plan 3, Task 3's migrations; a row read before them carries neither (undefined, mapped as null and ""). */
+  record_page_url?: string | null; record_notice?: string | null;
 }
 interface ObjectRowRow {
   run_id: string; seq: number | string; obj_type: string; obj_name: string; change_kind: string; verdict: string;
@@ -170,7 +172,7 @@ const RUN_READ_COLUMNS = [
   "run_id", "issue_id", "issue_key", "project_id", "status", "is_demo", "demo_step", "started_by", "started_at", "claimed_at",
   "finished_at", "config", "old_attachment_id", "new_attachment_id", "old_name", "new_name", "sha256_old", "sha256_new",
   "identical_inputs", "catalog_version", "engine_version", "wave_verdict", "objects_total", "error_code", "error_en", "error_de",
-  "record_attachment_id", "record_page_id",
+  "record_attachment_id", "record_page_id", "record_page_url", "record_notice",
 ] as const;
 /** The columns createRun writes: those read, and the header. */
 const RUN_COLUMNS = [...RUN_READ_COLUMNS, "audit_header"] as const;
@@ -184,14 +186,18 @@ export const GET_RUN_HEADER_SQL = "SELECT audit_header FROM runs WHERE run_id = 
 export const LIST_OBJECT_ROWS_SQL = `SELECT ${ROW_COLUMNS} FROM object_results WHERE run_id = ? ORDER BY seq, obj_key`;
 const DECISION_COLUMNS = "decision_id, run_id, obj_type, obj_name, decision, account_id, decided_at, comment, self_approval";
 
-/** ready()'s probe: the column of the last migration (migrations.ts v010_runs_objects_total). */
-export const READY_PROBE = "SELECT objects_total FROM runs LIMIT 1";
+/** ready()'s probe: the column of the last migration (migrations.ts v012_runs_record_page_url, plan 3, Task 3). */
+export const READY_PROBE = "SELECT record_page_url FROM runs LIMIT 1";
 
 const flag = (v: number | string): boolean => Number(v) !== 0;
 /** A project without saved settings: both toggles on, no Confluence space. */
 const DEFAULT_SETTINGS: Settings = { projectId: "", independentApproval: true, allowDemoRuns: true, confluenceSpaceId: null };
 /** The settings page's toggles and their columns (updateSettings writes only the patched ones). */
 const SETTINGS_TOGGLES = [["independentApproval", "independent_approval"], ["allowDemoRuns", "allow_demo_runs"]] as const satisfies readonly (readonly [keyof SettingsPatch, string])[];
+/** The record fields of a run and their columns, in the order setRunRecord binds them (plan 3, Task 3 adds the page's link and the notice). */
+const RECORD_FIELDS = [
+  ["recordAttachmentId", "record_attachment_id"], ["recordPageId", "record_page_id"], ["recordPageUrl", "record_page_url"], ["recordNotice", "record_notice"],
+] as const satisfies readonly (readonly [keyof RecordPatch, string])[];
 const bit = (b: boolean): number => (b ? 1 : 0);
 const int = (v: number | string): number => Number(v);
 const isActive = (status: RunStatus): boolean => status === "queued" || status === "running";
@@ -214,7 +220,8 @@ function runOf(r: RunRow): Run {
     waveVerdict: r.wave_verdict as ObjectVerdict | null, auditHeader: null,
     objectsTotal: r.objects_total === null || r.objects_total === undefined ? null : Number(r.objects_total),
     errorCode: r.error_code, errorEn: r.error_en, errorDe: r.error_de,
-    recordAttachmentId: r.record_attachment_id, recordPageId: r.record_page_id,
+    recordAttachmentId: r.record_attachment_id, recordPageId: r.record_page_id, recordPageUrl: r.record_page_url ?? null,
+    recordNotice: (r.record_notice ?? "") as RecordPageNotice,
   };
 }
 
@@ -364,8 +371,8 @@ export class SqlStore implements Store {
   }
 
   /**
-   * True when the schema is there: the column of the last migration (`runs.record_job_id`, plan 2,
-   * Task 13; before it the table `settings`) can be read, and the runner applies the migrations in
+   * True when the schema is there: the column of the last migration (READY_PROBE; `runs.record_page_url`
+   * since plan 3, Task 3) can be read, and the runner applies the migrations in
    * order, so every earlier one is there too. When it cannot ("table doesn't exist", or "unknown
    * column" on an installation whose last migration is not applied yet), the migrations are applied
    * once (idempotent by name, at most one run at a time in this process) and the answer is whether
@@ -388,7 +395,7 @@ export class SqlStore implements Store {
       run.id, run.issueId, run.issueKey, run.projectId, run.status, bit(run.isDemo), run.demoStep, run.startedBy, run.startedAt,
       run.claimedAt, run.finishedAt, JSON.stringify(run.config), run.oldAttachmentId, run.newAttachmentId, run.oldName, run.newName,
       run.sha256Old, run.sha256New, bit(run.identicalInputs), run.catalogVersion, run.engineVersion, run.waveVerdict,
-      run.objectsTotal, run.errorCode, run.errorEn, run.errorDe, run.recordAttachmentId, run.recordPageId,
+      run.objectsTotal, run.errorCode, run.errorEn, run.errorDe, run.recordAttachmentId, run.recordPageId, run.recordPageUrl, run.recordNotice,
       run.auditHeader === null ? null : JSON.stringify(run.auditHeader), isActive(run.status) ? run.issueId : null,
     ];
     const statement = `INSERT INTO runs (${RUN_COLUMNS.join(", ")}, active_issue_id) VALUES (${values.map(() => "?").join(", ")})`;
@@ -453,11 +460,16 @@ export class SqlStore implements Store {
     );
   }
 
-  async setRunRecord(id: string, patch: { recordAttachmentId?: string; recordPageId?: string }): Promise<void> {
-    if (patch.recordAttachmentId === undefined && patch.recordPageId === undefined) return;
+  /**
+   * One COALESCE update of every record field: a field the patch does not name is bound as NULL and
+   * keeps its value. The notice "" is not NULL, so it is written (it clears an earlier notice). Sent
+   * once more after a transport failure (the same values again change nothing more).
+   */
+  async setRunRecord(id: string, patch: RecordPatch): Promise<void> {
+    if (RECORD_FIELDS.every(([key]) => patch[key] === undefined)) return;
     await this.write(
-      "UPDATE runs SET record_attachment_id = COALESCE(?, record_attachment_id), record_page_id = COALESCE(?, record_page_id) WHERE run_id = ?",
-      [patch.recordAttachmentId ?? null, patch.recordPageId ?? null, id],
+      `UPDATE runs SET ${RECORD_FIELDS.map(([, column]) => `${column} = COALESCE(?, ${column})`).join(", ")} WHERE run_id = ?`,
+      [...RECORD_FIELDS.map(([key]) => patch[key] ?? null), id],
       true,
     );
   }
@@ -571,16 +583,21 @@ export class SqlStore implements Store {
   /**
    * One upsert (ruling P24): a new row takes the patched values and the defaults for the rest; an
    * existing row changes only the patched columns, so that a toggle written at the same time as the
-   * other one, or plan 3's Confluence space, is never overwritten. A patch without a value writes nothing.
+   * other one, or the Confluence space (plan 3, Task 3, ruling F6; null clears it), is never
+   * overwritten. A patch without a value writes nothing.
    */
   async updateSettings(projectId: string, patch: SettingsPatch): Promise<void> {
-    const set = SETTINGS_TOGGLES.filter(([key]) => typeof patch[key] === "boolean");
+    const set: string[] = SETTINGS_TOGGLES.filter(([key]) => typeof patch[key] === "boolean").map(([, column]) => column);
+    const space = typeof patch.confluenceSpaceId === "string" || patch.confluenceSpaceId === null;
+    if (space) set.push("confluence_space_id");
     if (set.length === 0) return;
-    const values: SqlValue[] = [projectId, ...SETTINGS_TOGGLES.map(([key]) => bit(patch[key] ?? DEFAULT_SETTINGS[key]))];
+    const values: SqlValue[] = [
+      projectId, ...SETTINGS_TOGGLES.map(([key]) => bit(patch[key] ?? DEFAULT_SETTINGS[key])), space ? (patch.confluenceSpaceId ?? null) : null,
+    ];
     await this.write(
       `INSERT INTO settings (project_id, ${SETTINGS_TOGGLES.map(([, column]) => column).join(", ")}, confluence_space_id) ` +
-        `VALUES (?, ${SETTINGS_TOGGLES.map(() => "?").join(", ")}, NULL) ON DUPLICATE KEY UPDATE ` +
-        set.map(([, column]) => `${column} = VALUES(${column})`).join(", "),
+        `VALUES (?, ${SETTINGS_TOGGLES.map(() => "?").join(", ")}, ?) ON DUPLICATE KEY UPDATE ` +
+        set.map((column) => `${column} = VALUES(${column})`).join(", "),
       values,
       true,
     );

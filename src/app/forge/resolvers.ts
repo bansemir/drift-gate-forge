@@ -18,12 +18,17 @@
 // - diag -> the dev-only checks (diag.ts; ruling F28: always defined, refused outside DEVELOPMENT).
 // The project settings page (plan 2, Task 13) shares this resolver function; its context names the
 // project only (`context.extension.project.id`), never a work item:
-// - getSettings {locale} -> getSettingsPage's state for the context's project.
-// - saveSettings {locale, and exactly one of independentApproval: boolean, allowDemoRuns: boolean} ->
-//   setIndependentApproval's or setAllowDemoRuns' result (the second since the final fix wave, I1): the
-//   project is the context's, never the payload's, and only a user who may administer it in Jira, read
-//   as the user (projectAdminFor: ADMINISTER_PROJECTS on it or the global ADMINISTER, ruling P22), may
-//   change it. Each writes only its own setting (ruling P24).
+// - getSettings {locale} -> getSettingsPage's state for the context's project; while Confluence is
+//   connected, with the spaces the user may view, listed as the user (plan 3, Task 3; rulings F6 and
+//   F25). Spaces that cannot be read are logged (`spaces_unreadable`) and leave the toggles usable; a
+//   missing consent passes on, so that the platform asks for it.
+// - saveSettings {locale, and exactly one of independentApproval: boolean, allowDemoRuns: boolean,
+//   confluenceSpaceId: a space id or null} -> setIndependentApproval's, setAllowDemoRuns' (since the
+//   final fix wave, I1) or setConfluenceSpace's (plan 3, Task 3) result: the project is the context's,
+//   never the payload's, and only a user who may administer it in Jira, read as the user
+//   (projectAdminFor: ADMINISTER_PROJECTS on it or the global ADMINISTER, ruling P22), may change it.
+//   Each writes only its own setting (ruling P24). A space must be among the spaces the admin may view,
+//   listed as the user after the admin check (ruling F6): the record job then writes there as the app.
 //
 // An error of a use case (the store or Jira cannot be reached) is logged (`resolver_failed`, ruling F18)
 // and passed on, so that the panel's invoke fails; a missing consent passes unlogged, as the platform
@@ -36,14 +41,14 @@ import { ForgeUserSearch } from "../adapters/userSearch";
 import { consoleLog } from "../adapters/system";
 import { buildWaveConfig, MAX_OBJ_NAME } from "../domain/inputs";
 import type { Actor, DecisionKind, IssueRef } from "../domain/types";
-import type { Deps, Logger } from "../ports";
+import type { Deps, Logger, SpaceInfo } from "../ports";
 import { errorFields } from "../usecases/common";
 import { decide } from "../usecases/decide";
 import { getObjectDetail } from "../usecases/objectDetail";
 import { getPanelState } from "../usecases/panel";
 import { startDemoRun, startRun } from "../usecases/startRun";
 import { requestRecord } from "../usecases/record";
-import { getSettingsPage, setAllowDemoRuns, setIndependentApproval } from "../usecases/settings";
+import { getSettingsPage, setAllowDemoRuns, setConfluenceSpace, setIndependentApproval } from "../usecases/settings";
 import { actorFor, contextOf, idOf, issueFromContext, languageOf, projectAdminFor, projectFromContext, type ResolverContext } from "./context";
 import { makeForgeDeps } from "./deps";
 import { devChecksOn } from "./devChecks";
@@ -91,6 +96,27 @@ const objTypeOf = (v: unknown): ObjType | null => (typeof v === "string" && Obje
 /** An object name: a string of at most MAX_OBJ_NAME code points; the empty name is the wave-level acknowledgement's. */
 const objNameOf = (v: unknown): string | null => (typeof v === "string" && v.length <= 4 * MAX_OBJ_NAME && Array.from(v).length <= MAX_OBJ_NAME ? v : null);
 const decisionOf = (v: unknown): DecisionKind | null => (v === "approved" || v === "rejected" ? v : null);
+/** The settings a saveSettings payload may name; it names exactly one of them. */
+const SETTING_FIELDS = ["independentApproval", "allowDemoRuns", "confluenceSpaceId"] as const;
+/** A Confluence space id as the settings page sends it (the v2 API's ids are digits; the column holds 64 characters), or undefined for anything else; null clears the space. */
+const spaceIdOf = (v: unknown): string | null | undefined => (v === null ? null : typeof v === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : undefined);
+
+/**
+ * The spaces the invocation's user may view (UserSearch.listSpaces, as the user), for the settings
+ * page and the space check (plan 3, Task 3; ruling F6). Null while Confluence is not connected (nothing
+ * is requested then) and when they cannot be read, which is logged (`spaces_unreadable`, ruling F18); a
+ * missing consent passes on, so that the platform asks the user to allow access.
+ */
+async function visibleSpaces(deps: Deps, log: Logger): Promise<SpaceInfo[] | null> {
+  if (!deps.confluence.connected()) return null;
+  try {
+    return await deps.search.listSpaces();
+  } catch (err) {
+    if (err instanceof NeedsAuthenticationError) throw err;
+    log.error("spaces_unreadable", errorFields(err));
+    return null;
+  }
+}
 
 /** The project of the context; a context without one is an error of the invocation, not of the user's input. */
 function requireProject(context: ResolverContext): string {
@@ -178,19 +204,29 @@ export function resolverHandlers(env: ResolverEnv = forgeResolverEnv()): Record<
 
     getSettings: guarded("getSettings", async (_p, c) => {
       const projectId = requireProject(c);
-      return getSettingsPage(env.deps(), await env.projectAdmin(c), projectId);
+      const admin = await env.projectAdmin(c);
+      const deps = env.deps();
+      return getSettingsPage(deps, admin, projectId, await visibleSpaces(deps, env.log));
     }),
 
     saveSettings: guarded("saveSettings", async (p, c) => {
       const projectId = requireProject(c);
-      const independent = typeof p.independentApproval === "boolean" ? p.independentApproval : null;
-      const demo = typeof p.allowDemoRuns === "boolean" ? p.allowDemoRuns : null;
-      // exactly one setting per call: each toggle saves only its own
-      if ((independent === null) === (demo === null) || ("independentApproval" in p && "allowDemoRuns" in p)) return INVALID_INPUT;
+      // exactly one setting per call: each saves only its own
+      const named = SETTING_FIELDS.filter((k) => k in p);
+      if (named.length !== 1) return INVALID_INPUT;
+      if (named[0] === "confluenceSpaceId") {
+        const spaceId = spaceIdOf(p.confluenceSpaceId);
+        if (spaceId === undefined) return INVALID_INPUT;
+        const admin = await env.projectAdmin(c);
+        const deps = env.deps();
+        // the spaces are listed as the user, and only for an admin who chose a space (ruling F6)
+        const visible = admin && spaceId !== null ? await visibleSpaces(deps, env.log) : null;
+        return setConfluenceSpace(deps, admin, projectId, spaceId, visible);
+      }
+      const on = named[0] === "independentApproval" ? p.independentApproval : p.allowDemoRuns;
+      if (typeof on !== "boolean") return INVALID_INPUT;
       const admin = await env.projectAdmin(c);
-      return independent !== null
-        ? setIndependentApproval(env.deps(), admin, projectId, independent)
-        : setAllowDemoRuns(env.deps(), admin, projectId, demo!);
+      return named[0] === "independentApproval" ? setIndependentApproval(env.deps(), admin, projectId, on) : setAllowDemoRuns(env.deps(), admin, projectId, on);
     }),
 
     // Development only (ruling F28): always defined, refuses outside DEVELOPMENT or without DRIFT_GATE_DEV_CHECKS=on (diag.ts, M14).

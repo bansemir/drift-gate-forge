@@ -5,13 +5,14 @@ import {
 } from "../../src/app/domain/record";
 import { fitHeaderForStorage } from "../../src/app/domain/storageFit";
 import type { Decision, ObjectResult, Run, Settings } from "../../src/app/domain/types";
-import { fakeJira, makeDeps, type TestDeps } from "../../src/app/testing/fakes";
+import { PAGE_REQUEST_RESERVE, recordTitle } from "../../src/app/domain/recordPage";
+import { fakeConfluence, fakeJira, fakeSearch, makeDeps, type TestDeps } from "../../src/app/testing/fakes";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
 import { decide } from "../../src/app/usecases/decide";
 import { executeRun } from "../../src/app/usecases/executeRun";
 import { getPanelState } from "../../src/app/usecases/panel";
 import { buildRecordMarkdown, exportRecord, requestRecord } from "../../src/app/usecases/record";
-import { getSettingsPage, setAllowDemoRuns, setIndependentApproval } from "../../src/app/usecases/settings";
+import { getSettingsPage, setAllowDemoRuns, setConfluenceSpace, setIndependentApproval } from "../../src/app/usecases/settings";
 import { startDemoRun, startRun } from "../../src/app/usecases/startRun";
 import { defaultWaveConfig, renderMarkdown } from "../../src/engine";
 import { recordFileName } from "../../src/frontend/panel/view";
@@ -253,9 +254,10 @@ describe("requestRecord (ruling F10)", () => {
     const { deps, runId } = await demoDone();
     expect(await requestRecord(deps, bob, issue, runId, "de")).toEqual({ ok: true });
     expect(await requestRecord(deps, { ...bob, canTransition: false }, issue, runId, "en")).toEqual({ ok: true });
+    // the work item's project from the context travels with the job (ruling F10)
     expect(deps.queue.records).toEqual([
-      { runId, lang: "de", jobId: expect.stringMatching(/^[0-9a-f]{32}$/) },
-      { runId, lang: "en", jobId: expect.stringMatching(/^[0-9a-f]{32}$/) },
+      { runId, lang: "de", jobId: expect.stringMatching(/^[0-9a-f]{32}$/), projectId: "10000" },
+      { runId, lang: "en", jobId: expect.stringMatching(/^[0-9a-f]{32}$/), projectId: "10000" },
     ]);
     expect(deps.queue.records[0]!.jobId).not.toBe(deps.queue.records[1]!.jobId);
   });
@@ -370,8 +372,12 @@ describe("the project settings", () => {
     expect(await getSettings("10000")).toEqual({ projectId: "10000", independentApproval: false, allowDemoRuns: true, confluenceSpaceId: "SPACE" });
     expect(await setAllowDemoRuns(deps, true, "10000", false)).toEqual({ ok: true, setting: "allowDemoRuns", on: false });
     expect(await getSettings("10000")).toEqual({ projectId: "10000", independentApproval: false, allowDemoRuns: false, confluenceSpaceId: "SPACE" });
-    expect(await getSettingsPage(deps, false, "10000")).toEqual({ ready: true, independentApproval: false, allowDemoRuns: false, canChange: false });
-    expect(await getSettingsPage(deps, true, "10001")).toEqual({ ready: true, independentApproval: true, allowDemoRuns: true, canChange: true });
+    // Confluence is not connected here: the page shows the saved space by its id only and lists none (plan 3, Task 3)
+    const noConfluence = { confluence: "not_connected", spaces: null };
+    expect(await getSettingsPage(deps, false, "10000")).toEqual({
+      ready: true, independentApproval: false, allowDemoRuns: false, canChange: false, ...noConfluence, space: { id: "SPACE", key: "", name: "", visible: false },
+    });
+    expect(await getSettingsPage(deps, true, "10001")).toEqual({ ready: true, independentApproval: true, allowDemoRuns: true, canChange: true, ...noConfluence, space: null });
   });
 
   test("independent approval off lets the person who started a run decide, marked as self-approval in the panel and the record; on, refused", async () => {
@@ -415,7 +421,7 @@ function baseRun(over: Partial<Run> = {}): Run {
       policy_result: { profile_name: "default", dropped: [] },
       footer: { app_version: "e", rule_catalog_version: "c", input_sha256_old: "a".repeat(64), input_sha256_new: "a".repeat(64), timestamp_utc: "t", serializer_warnings_en: [], serializer_warnings_de: [] },
     },
-    objectsTotal: 1, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, ...over,
+    objectsTotal: 1, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "", ...over,
   };
 }
 
@@ -496,5 +502,291 @@ describe("the record's own text (final fix wave)", () => {
     );
     expect(await exportRecord(deps, runId, "de", "job-c")).toBe("attached");
     expect(appPart(deps.jira.attached.at(-1)!.text, "de")).toContain("**Abgel\u00f6st:**");
+  });
+});
+
+// ---- plan 3, Task 3: the Confluence record page ------------------------------------------------------
+
+// The brief's three tests, on the setter of ruling F6 (the space must be one the admin can see) and the
+// fakes of ruling F8 (the user's spaces are fakeSearch's; Jira records each link); then ruling F9's flow
+// (attach first, then the page: create, or update; a page whose id was never stored is found by its
+// title; a deleted page is created again; the link; the notice, which every record job writes), F4's
+// levels and F10 (the record job uses the work item's project from the event).
+
+const QA = { id: "s1", key: "QA", name: "QA" };
+const OPS = { id: "s2", key: "OPS", name: "Ops" };
+
+/** Ports with Confluence connected and a user who may view QA and OPS. */
+function confluenceDeps(over: Parameters<typeof fakeConfluence>[0] = {}): TestDeps {
+  return makeDeps({ confluence: fakeConfluence({ connected: true, ...over }), search: fakeSearch({ spaces: [QA, OPS] }) });
+}
+
+async function chooseSpace(deps: TestDeps, spaceId: string, projectId = "10000"): Promise<void> {
+  expect(await setConfluenceSpace(deps, true, projectId, spaceId, await deps.search.listSpaces())).toEqual({ ok: true, setting: "confluenceSpaceId", spaceId });
+}
+
+describe("the record page in Confluence (plan 3, Task 3)", () => {
+  test("with a space configured the record becomes a page, and a second export updates it", async () => {
+    const deps = confluenceDeps();
+    await chooseSpace(deps, "s1");
+    const runId = ((await startDemoRun(deps, alice, issue)) as { runId: string }).runId;
+    await executeRun(deps, runId);
+    expect(await exportRecord(deps, runId, "en")).toBe("attached");
+    expect(deps.confluence.created).toHaveLength(1);
+    const page = deps.confluence.created[0]!;
+    expect(page.spaceId).toBe("s1");
+    expect(page.title).toBe(`Drift Gate record \u2014 SAP-1 \u2014 ${defaultWaveConfig().wave_name} \u2014 ${runId.slice(0, 8)}`);
+    expect(page.storageBody).toContain("<h2>Decisions</h2>");
+    expect(deps.jira.linked.at(-1)).toMatchObject({ issueId: "10001", globalId: `drift-gate-record-${runId}`, url: page.url, title: page.title });
+    expect(await deps.store.getRun(runId)).toMatchObject({ recordPageId: page.id, recordPageUrl: page.url, recordNotice: "" });
+    expect(deps.jira.attached).toHaveLength(1);
+    expect((await deps.store.getRun(runId))!.recordAttachmentId).toBe(deps.jira.attached[0]!.id);
+    expect(await exportRecord(deps, runId, "en")).toBe("attached");
+    expect(deps.confluence.created).toHaveLength(1);
+    expect(deps.confluence.updated).toHaveLength(1);
+    expect(deps.confluence.updated[0]).toMatchObject({ pageId: page.id, title: page.title, version: 2 });
+    // one link per run: the second write updates it by its global id
+    expect(deps.jira.linked.map((l) => l.globalId)).toEqual([`drift-gate-record-${runId}`, `drift-gate-record-${runId}`]);
+    expect(deps.jira.attached).toHaveLength(2);
+    expect(await deps.store.getRun(runId)).toMatchObject({ recordPageId: page.id, recordAttachmentId: deps.jira.attached[1]!.id, recordNotice: "" });
+  });
+
+  test("a failing space falls back to the attachment and says so", async () => {
+    const deps = confluenceDeps({ failCreate: true });
+    await chooseSpace(deps, "s1");
+    const runId = ((await startDemoRun(deps, alice, issue)) as { runId: string }).runId;
+    await executeRun(deps, runId);
+    expect(await exportRecord(deps, runId, "en")).toBe("attached");
+    const run = (await deps.store.getRun(runId))!;
+    expect(run).toMatchObject({ recordPageId: null, recordPageUrl: null, recordNotice: "confluence_failed" });
+    expect(run.recordAttachmentId).not.toBeNull();
+    expect(deps.jira.linked).toEqual([]);
+    expect(deps.log.entries.map((e) => e.event)).toContain("record_page_failed");
+    expect(deps.log.entries.find((e) => e.event === "record_page_failed")!.fields).toMatchObject({ runId, spaceId: "s1" });
+  });
+
+  test("without Confluence nothing is attempted there, even with a space saved; connected without a space neither", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: false }) });
+    await deps.store.updateSettings("10000", { confluenceSpaceId: "s1" });
+    const runId = ((await startDemoRun(deps, alice, issue)) as { runId: string }).runId;
+    await executeRun(deps, runId);
+    await exportRecord(deps, runId, "en");
+    expect(deps.confluence.created).toEqual([]);
+    expect(deps.confluence.updated).toEqual([]);
+    expect(deps.jira.linked).toEqual([]);
+    expect((await deps.store.getRun(runId))!.recordNotice).toBe("");
+    expect(deps.jira.attached).toHaveLength(1);
+
+    const none = confluenceDeps();
+    const other = ((await startDemoRun(none, alice, issue)) as { runId: string }).runId;
+    await executeRun(none, other);
+    await exportRecord(none, other, "en");
+    expect([none.confluence.created, none.confluence.updated, none.jira.linked]).toEqual([[], [], []]);
+    expect(await none.store.getRun(other)).toMatchObject({ recordPageId: null, recordNotice: "" });
+  });
+
+  test("while the page is written the run holds the new attachment and the notice page_pending, so the panel waits for the page (F9)", async () => {
+    const deps = confluenceDeps();
+    await chooseSpace(deps, "s1");
+    const { runId } = await demoDone(1, deps);
+    const seen: unknown[] = [];
+    const create = deps.confluence.createPage.bind(deps.confluence);
+    deps.confluence.createPage = async (spaceId, title, body) => {
+      const r = (await deps.store.getRun(runId))!;
+      seen.push({ attachment: r.recordAttachmentId, notice: r.recordNotice });
+      return create(spaceId, title, body);
+    };
+    await exportRecord(deps, runId, "en");
+    expect(seen).toEqual([{ attachment: deps.jira.attached[0]!.id, notice: "page_pending" }]);
+    expect((await deps.store.getRun(runId))!.recordNotice).toBe("");
+  });
+
+  test("a page of the record's title that the run does not know (its id was never stored) is found and updated, not duplicated (F9)", async () => {
+    const deps = confluenceDeps();
+    await chooseSpace(deps, "s1");
+    const { runId } = await demoDone(1, deps);
+    const s = await stored(deps, runId);
+    const title = recordTitle(s.run);
+    const lost = await deps.confluence.createPage("s1", title, "<p>an earlier write</p>");
+    await exportRecord(deps, runId, "en");
+    expect(deps.confluence.created).toHaveLength(1);
+    expect(deps.confluence.updated).toEqual([expect.objectContaining({ pageId: lost.id, title, version: 2 })]);
+    expect(await deps.store.getRun(runId)).toMatchObject({ recordPageId: lost.id, recordPageUrl: lost.url, recordNotice: "" });
+  });
+
+  test("a page deleted in Confluence is written again as a new page, and the run links the new one (F9)", async () => {
+    const deps = confluenceDeps();
+    await chooseSpace(deps, "s1");
+    const { runId } = await demoDone(1, deps);
+    await exportRecord(deps, runId, "en");
+    const first = deps.confluence.created[0]!;
+    deps.confluence.remove(first.id);
+    await exportRecord(deps, runId, "en");
+    expect(deps.confluence.created).toHaveLength(2);
+    const second = deps.confluence.created[1]!;
+    expect(second.id).not.toBe(first.id);
+    expect(await deps.store.getRun(runId)).toMatchObject({ recordPageId: second.id, recordPageUrl: second.url, recordNotice: "" });
+    expect(deps.jira.linked.at(-1)).toMatchObject({ url: second.url, globalId: `drift-gate-record-${runId}` });
+  });
+
+  test("an update that fails for another reason is not retried as a create: the old page stays linked, the notice says it failed", async () => {
+    const deps = confluenceDeps();
+    await chooseSpace(deps, "s1");
+    const { runId } = await demoDone(1, deps);
+    await exportRecord(deps, runId, "en");
+    const page = deps.confluence.created[0]!;
+    deps.confluence.updatePage = async () => {
+      throw Object.assign(new Error("Confluence update of page: HTTP 409 approval required"), { status: 409 });
+    };
+    await exportRecord(deps, runId, "en");
+    expect(deps.confluence.created).toHaveLength(1);
+    expect(await deps.store.getRun(runId)).toMatchObject({ recordPageId: page.id, recordPageUrl: page.url, recordNotice: "confluence_failed" });
+  });
+
+  test("a link that cannot be written keeps the page and says so; the next success clears the notice", async () => {
+    const deps = confluenceDeps();
+    await chooseSpace(deps, "s1");
+    const { runId } = await demoDone(1, deps);
+    const link = deps.jira.linkRecord.bind(deps.jira);
+    deps.jira.linkRecord = async () => {
+      throw new Error("Jira remote link of 10001: HTTP 403 no Link issues permission");
+    };
+    await exportRecord(deps, runId, "en");
+    const page = deps.confluence.created[0]!;
+    expect(await deps.store.getRun(runId)).toMatchObject({ recordPageId: page.id, recordPageUrl: page.url, recordNotice: "link_failed" });
+    expect(deps.log.entries.map((e) => e.event)).toContain("record_remote_link_failed");
+    deps.jira.linkRecord = link;
+    await exportRecord(deps, runId, "en");
+    expect((await deps.store.getRun(runId))!.recordNotice).toBe("");
+  });
+
+  test("a page over the budget is written shortened and says so; one that fits no level is not written (F4)", async () => {
+    const deps = confluenceDeps();
+    await chooseSpace(deps, "s1");
+    const { runId } = await demoDone(1, deps);
+    // excerpts heavy in umlauts and quotes: few characters, many request bytes
+    const heavy = "\u00e4\"".repeat(600_000);
+    const rows = await deps.store.listObjectRows(runId);
+    const target = rows.find((r) => r.verdict === "fail")!;
+    const o = (await deps.store.getObjectResult(runId, target.objType, target.objName))!;
+    const findings = o.audit.findings.map((f) => ({ ...f, evidence: { ...f.evidence, old_excerpt: heavy, new_excerpt: heavy } }));
+    await deps.store.replaceObjectResults(runId, [{ ...o, audit: { ...o.audit, findings } }]);
+    await exportRecord(deps, runId, "en");
+    expect(deps.confluence.created).toHaveLength(1);
+    expect(deps.confluence.created[0]!.storageBody).not.toContain(heavy.slice(0, 100));
+    expect((await deps.store.getRun(runId))!.recordNotice).toBe("page_without_excerpts");
+
+    const big = confluenceDeps();
+    await chooseSpace(big, "s1");
+    const other = (await demoDone(1, big)).runId;
+    const header = (await big.store.getRunHeader(other))!;
+    const warnings = ["\u00fc\"".repeat(1_000_000)];
+    big.store.getRunHeader = async () => ({ ...header, footer: { ...header.footer, serializer_warnings_en: warnings, serializer_warnings_de: warnings } });
+    expect(await exportRecord(big, other, "en")).toBe("attached");
+    expect(big.confluence.created).toEqual([]);
+    expect(big.jira.linked).toEqual([]);
+    expect(await big.store.getRun(other)).toMatchObject({ recordPageId: null, recordNotice: "page_too_large" });
+    expect(big.log.entries.map((e) => e.event)).toContain("record_page_too_large");
+  });
+
+  test("the version message stays within the budget's reserve", async () => {
+    const deps = confluenceDeps();
+    await chooseSpace(deps, "s1");
+    const { runId } = await demoDone(1, deps);
+    await exportRecord(deps, runId, "en");
+    await exportRecord(deps, runId, "de");
+    const message = deps.confluence.updated[0]!.message;
+    expect(message).toContain(runId.slice(0, 8));
+    expect(new TextEncoder().encode(JSON.stringify({ id: "1".repeat(20), status: "current", version: { number: 99999, message } })).length)
+      .toBeLessThan(PAGE_REQUEST_RESERVE / 2);
+  });
+
+  test("a store that cannot take the page link logs it and answers failed; the page is in Confluence", async () => {
+    const deps = confluenceDeps();
+    await chooseSpace(deps, "s1");
+    const { runId } = await demoDone(1, deps);
+    const set = deps.store.setRunRecord.bind(deps.store);
+    deps.store.setRunRecord = async (id, patch) => {
+      if (patch.recordPageId !== undefined) throw new Error("Forge SQL is not reachable");
+      return set(id, patch);
+    };
+    expect(await exportRecord(deps, runId, "en")).toBe("failed");
+    expect(deps.confluence.created).toHaveLength(1);
+    expect(deps.log.entries.at(-1)).toMatchObject({ event: "record_page_link_failed", fields: { runId, pageId: deps.confluence.created[0]!.id } });
+  });
+});
+
+describe("the record job uses the work item's project from the event (ruling F10, carried P34)", () => {
+  test("a work item moved into a project with demo runs off gets a BLOCKED record and page, in that project's space", async () => {
+    const deps = confluenceDeps();
+    await chooseSpace(deps, "s1", "10000");
+    await chooseSpace(deps, "s2", "20000");
+    const { runId } = await demoDone(2, deps);
+    for (const o of (await getPanelState(deps, bob, issue)).objects.filter((x) => x.verdict === "review")) {
+      await decide(deps, bob, issue, { runId, objType: o.objType, objName: o.objName, decision: "approved", comment: "" });
+    }
+    expect(await setAllowDemoRuns(deps, true, "20000", false)).toMatchObject({ ok: true });
+    const moved = { ...issue, projectId: "20000" };
+    expect(await requestRecord(deps, alice, moved, runId, "en")).toEqual({ ok: true });
+    const job = deps.queue.records.at(-1)!;
+    expect(job).toEqual({ runId, lang: "en", jobId: expect.stringMatching(/^[0-9a-f]{32}$/), projectId: "20000" });
+    expect(await exportRecord(deps, runId, job.lang, job.jobId, job.projectId)).toBe("attached");
+    expect(appPart(deps.jira.attached.at(-1)!.text)).toContain("**BLOCKED.** The run is a demo run, and demo runs are switched off for this project.");
+    expect(deps.confluence.created[0]!.spaceId).toBe("s2");
+    expect(deps.confluence.created[0]!.storageBody).toContain('<ac:parameter ac:name="title">BLOCKED</ac:parameter>');
+    // an event without a project (queued before this version) uses the run's project: demo runs allowed there, CLEARED, its space
+    expect(await exportRecord(deps, runId, "en", "job-old")).toBe("attached");
+    expect(appPart(deps.jira.attached.at(-1)!.text)).toContain("**CLEARED.**");
+    expect(deps.confluence.updated.at(-1)!.storageBody).toContain('<ac:parameter ac:name="title">CLEARED</ac:parameter>');
+  });
+});
+
+describe("the Confluence space setting (plan 3, Task 3; ruling F6)", () => {
+  test("only a project admin; a space the admin may view is saved and keeps both toggles; null clears it", async () => {
+    const deps = confluenceDeps();
+    let reads = 0;
+    const getSettings = deps.store.getSettings.bind(deps.store);
+    deps.store.getSettings = async (p) => ((reads += 1), getSettings(p));
+    const visible = [QA, OPS];
+    expect(await setConfluenceSpace(deps, false, "10000", "s1", visible)).toEqual({ ok: false, reason: "not_permitted" });
+    expect(await setConfluenceSpace(deps, false, "10000", null, visible)).toEqual({ ok: false, reason: "not_permitted" });
+    expect(reads).toBe(0);
+    await setIndependentApproval(deps, true, "10000", false);
+    expect(await setConfluenceSpace(deps, true, "10000", "s2", visible)).toEqual({ ok: true, setting: "confluenceSpaceId", spaceId: "s2" });
+    expect(await getSettings("10000")).toEqual({ projectId: "10000", independentApproval: false, allowDemoRuns: true, confluenceSpaceId: "s2" });
+    await setAllowDemoRuns(deps, true, "10000", false);
+    expect((await getSettings("10000")).confluenceSpaceId).toBe("s2");
+    expect(await setConfluenceSpace(deps, true, "10000", null, null)).toEqual({ ok: true, setting: "confluenceSpaceId", spaceId: null });
+    expect(await getSettings("10000")).toEqual({ projectId: "10000", independentApproval: false, allowDemoRuns: false, confluenceSpaceId: null });
+  });
+
+  test("refused, and nothing written: a space the admin may not view, while Confluence is not connected, or when the spaces could not be read", async () => {
+    const deps = confluenceDeps();
+    await chooseSpace(deps, "s1");
+    expect(await setConfluenceSpace(deps, true, "10000", "s9", [QA, OPS])).toEqual({ ok: false, reason: "space_not_visible" });
+    expect(await setConfluenceSpace(deps, true, "10000", "s2", [QA])).toEqual({ ok: false, reason: "space_not_visible" });
+    expect(await setConfluenceSpace(deps, true, "10000", "s2", null)).toEqual({ ok: false, reason: "spaces_unreadable" });
+    expect((await deps.store.getSettings("10000")).confluenceSpaceId).toBe("s1");
+    const off = makeDeps();
+    expect(await setConfluenceSpace(off, true, "10000", "s1", [QA])).toEqual({ ok: false, reason: "confluence_not_connected" });
+    expect((await off.store.getSettings("10000")).confluenceSpaceId).toBeNull();
+    // clearing needs neither Confluence nor the list
+    await off.store.updateSettings("10000", { confluenceSpaceId: "s1" });
+    expect(await setConfluenceSpace(off, true, "10000", null, null)).toMatchObject({ ok: true, spaceId: null });
+    expect((await off.store.getSettings("10000")).confluenceSpaceId).toBeNull();
+  });
+
+  test("the settings page: whether Confluence is connected (the backend's), the chosen space by name, or by id when the user cannot see it, and the user's spaces", async () => {
+    const deps = confluenceDeps();
+    expect(await getSettingsPage(deps, true, "10000", [QA, OPS])).toEqual({
+      ready: true, independentApproval: true, allowDemoRuns: true, canChange: true, confluence: "connected", space: null, spaces: [QA, OPS],
+    });
+    await chooseSpace(deps, "s2");
+    expect(await getSettingsPage(deps, false, "10000", [QA, OPS])).toMatchObject({ canChange: false, space: { ...OPS, visible: true }, spaces: [QA, OPS] });
+    expect(await getSettingsPage(deps, true, "10000", [QA])).toMatchObject({ space: { id: "s2", key: "", name: "", visible: false }, spaces: [QA] });
+    // the spaces could not be read: none to choose from, the saved one by its id
+    expect(await getSettingsPage(deps, true, "10000", null)).toMatchObject({ confluence: "connected", space: { id: "s2", visible: false }, spaces: null });
+    // not connected: no list, whatever the resolver passed
+    expect(await getSettingsPage(makeDeps(), true, "10000", [QA])).toMatchObject({ confluence: "not_connected", spaces: null, space: null });
   });
 });

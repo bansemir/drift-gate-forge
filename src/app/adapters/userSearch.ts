@@ -6,7 +6,9 @@
 //
 // - listSpaces: `GET /wiki/api/v2/spaces?status=current&sort=name&limit=250` (read:space:confluence;
 //   "only spaces that the user has permission to view"), following the answer's `_links.next` cursor
-//   up to MAX_SPACES spaces.
+//   up to MAX_SPACES spaces and at most MAX_SPACE_REQUESTS requests (plan 3, Task 3: a page filtered
+//   by permissions can come back empty and still name a next one). A space beyond either bound is not
+//   listed, so the settings page cannot offer it and setConfluenceSpace refuses it (ruling F6).
 // - searchPages: `GET /wiki/rest/api/search?cql=...&limit=...` (v1, the only CQL search; classic scope
 //   search:confluence). Each result's content id, title, link (made absolute with the answer's
 //   `_links.base`) and lastModified.
@@ -30,6 +32,12 @@ const jiraAsUser: JiraRequest = (path, init) => api.asUser().requestJira(path, i
 export const MAX_SPACES = 1000;
 /** The page size of listSpaces (the v2 API's maximum). */
 const SPACES_PAGE = 250;
+/**
+ * The most requests one listSpaces makes: twice the four full pages MAX_SPACES needs, so that pages a
+ * permission filter left short still reach the bound, and a chain of empty pages that each name a next
+ * one ends (the Task 1 review's minor).
+ */
+export const MAX_SPACE_REQUESTS = 8;
 /** The most hits one search returns, whatever the caller asks for. */
 export const MAX_HITS = 25;
 /** At most this many characters of a product's error text go into an error message. */
@@ -102,7 +110,9 @@ export class ForgeUserSearch implements UserSearch {
   async listSpaces(): Promise<SpaceInfo[]> {
     const spaces: SpaceInfo[] = [];
     let cursor: string | null = null;
+    let requests = 0;
     do {
+      requests += 1;
       const path = cursor === null
         ? route`/wiki/api/v2/spaces?status=current&sort=name&limit=${SPACES_PAGE}`
         : route`/wiki/api/v2/spaces?status=current&sort=name&limit=${SPACES_PAGE}&cursor=${cursor}`;
@@ -115,7 +125,7 @@ export class ForgeUserSearch implements UserSearch {
         if (sp && spaces.length < MAX_SPACES) spaces.push(sp);
       }
       cursor = nextCursor(body);
-    } while (cursor !== null && spaces.length < MAX_SPACES);
+    } while (cursor !== null && spaces.length < MAX_SPACES && requests < MAX_SPACE_REQUESTS);
     return spaces;
   }
 

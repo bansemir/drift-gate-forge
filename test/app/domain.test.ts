@@ -37,7 +37,7 @@ const run = (over: Partial<Run> = {}): Run => ({
   oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip",
   sha256Old: "a".repeat(64), sha256New: "b".repeat(64), identicalInputs: false,
   catalogVersion: "2026-08-17.1", engineVersion: "0.1.0", waveVerdict: "review", auditHeader: null, objectsTotal: ROWS_GIVEN,
-  errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, ...over,
+  errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "", ...over,
 });
 const row = (objName: string, verdict: ObjectRow["verdict"]): ObjectRow => ({
   runId: "r1", seq: 0, objType: "CLAS", objName, change: "changed", verdict,

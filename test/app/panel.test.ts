@@ -216,7 +216,7 @@ describe("panel state", () => {
       ready: false, gate: { status: "none", reason: "no_run", runId: null, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 },
       run: null, stats: null, objects: [], attachments: [], waveAck: null, serializerWarnings: { en: [], de: [] },
       can: { start: false, decide: false, record: false }, independentApproval: true, demoRunsAllowed: true, notices: ["setting_up"],
-      confluence: "not_connected",
+      confluence: "not_connected", confluenceSpace: false,
     });
   });
 
@@ -259,7 +259,7 @@ describe("panel state", () => {
     expect(p.stats).toEqual((await deps.store.getRunHeader(runId))!.stats);
     expect(Object.keys(p.run!).sort()).toEqual([
       "catalogVersion", "demoStep", "engineVersion", "errorCode", "errorDe", "errorEn", "finishedAt", "id", "isDemo", "newName", "oldName",
-      "producer", "recordAttachmentId", "recordPageId", "startedAt", "startedBy", "status", "waveName", "waveVerdict",
+      "producer", "recordAttachmentId", "recordNotice", "recordPageId", "recordPageUrl", "startedAt", "startedBy", "status", "waveName", "waveVerdict",
     ]);
     expect(p.run).toMatchObject({ id: runId, status: "done", isDemo: true, demoStep: 1, startedBy: "alice", waveVerdict: "fail", finishedAt: stored.finishedAt });
     // the configuration's two typed values (plan 2, Task 10): the demo's are defaultWaveConfig()'s

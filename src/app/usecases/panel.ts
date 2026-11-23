@@ -38,12 +38,13 @@ export interface WaveAckView { decision: DecisionKind | null; decidedBy: string 
 /**
  * The run fields the panel shows. `demoStep` beyond the brief: the panel offers demo step 2 after step 1 (ruling F4a).
  * `waveName` and `producer` (plan 2, Task 10): the configuration's two typed values, which the panel shows with
- * the run; the producer as declared, never verified.
+ * the run; the producer as declared, never verified. `recordPageUrl` and `recordNotice` (plan 3, Task 3): the
+ * record page's link and what the last record job says about the page.
  */
 export type PanelRun = Pick<
   Run,
   | "id" | "status" | "isDemo" | "demoStep" | "startedBy" | "startedAt" | "finishedAt" | "oldName" | "newName" | "waveVerdict" | "errorCode"
-  | "errorEn" | "errorDe" | "recordAttachmentId" | "recordPageId" | "catalogVersion" | "engineVersion"
+  | "errorEn" | "errorDe" | "recordAttachmentId" | "recordPageId" | "recordPageUrl" | "recordNotice" | "catalogVersion" | "engineVersion"
 > & { waveName: string; producer: Producer };
 
 export interface PanelState {
@@ -83,6 +84,12 @@ export interface PanelState {
    * record is the Markdown attachment alone.
    */
   confluence: ConfluenceState;
+  /**
+   * Whether the work item's project has a Confluence space for the record page (plan 3, Task 3; ruling
+   * F21: while Confluence is connected and no space is chosen, the panel says that the record is the
+   * Markdown file alone). False in the setting-up state, which reads no settings.
+   */
+  confluenceSpace: boolean;
 }
 
 /** Whether Confluence is connected to the app's installation. */
@@ -145,6 +152,7 @@ export async function getPanelState(deps: Deps, actor: Actor, issue: IssueRef): 
     demoRunsAllowed: settings.allowDemoRuns,
     notices,
     confluence,
+    confluenceSpace: settings.confluenceSpaceId !== null && settings.confluenceSpaceId !== "",
   };
 }
 
@@ -154,7 +162,7 @@ function settingUp(confluence: ConfluenceState): PanelState {
     // nothing was read: independent approval shows its default (on), and nobody may act until the store is there
     can: { start: false, decide: false, record: false }, independentApproval: true, demoRunsAllowed: true, notices: ["setting_up"],
     // not read from the store or Jira: the installation's contexts
-    confluence,
+    confluence, confluenceSpace: false,
   };
 }
 
@@ -173,6 +181,7 @@ function panelRun(run: Run): PanelRun {
     id: run.id, status: run.status, isDemo: run.isDemo, demoStep: run.demoStep, startedBy: run.startedBy, startedAt: run.startedAt,
     finishedAt: run.finishedAt, oldName: run.oldName, newName: run.newName, waveVerdict: run.waveVerdict, errorCode: run.errorCode,
     errorEn: run.errorEn, errorDe: run.errorDe, recordAttachmentId: run.recordAttachmentId, recordPageId: run.recordPageId,
+    recordPageUrl: run.recordPageUrl, recordNotice: run.recordNotice,
     catalogVersion: run.catalogVersion, engineVersion: run.engineVersion, waveName: run.config.wave_name, producer: run.config.producer,
   };
 }

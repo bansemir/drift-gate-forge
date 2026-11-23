@@ -7,7 +7,7 @@ import type { APIResponse, RequestInit } from "@forge/api";
 import { NeedsAuthenticationError } from "@forge/api";
 import { describe, expect, test } from "vitest";
 import { contextsOf, describeInstallation, ForgeConfluenceGateway, type ConfluenceRequest } from "../../src/app/adapters/confluenceGateway";
-import { ForgeUserSearch, MAX_HITS, MAX_SPACES } from "../../src/app/adapters/userSearch";
+import { ForgeUserSearch, MAX_HITS, MAX_SPACE_REQUESTS, MAX_SPACES } from "../../src/app/adapters/userSearch";
 import type { JiraRequest } from "../../src/app/adapters/jiraGateway";
 import { fakeLog } from "../../src/app/testing/fakes";
 import { isConfluenceNotConnected } from "../../src/app/domain/products";
@@ -99,6 +99,18 @@ describe("ForgeConfluenceGateway (as the app)", () => {
     expect(gone.calls).toHaveLength(1);
     const noVersion = scripted(json({ id: "65601" }));
     await expect(new ForgeConfluenceGateway({ request: noVersion.request }).updatePage("65601", "t", "b", "m")).rejects.toThrow("names no version");
+  });
+
+  test("updatePage of a page that is not current (trashed, archived) writes nothing and throws as for a missing page, status 404 (plan 3, Task 3)", async () => {
+    // Confluence's PUT of a trashed page would restore it without its new body (v2 reference, Update page): the record job creates a new page instead
+    for (const status of ["trashed", "archived", "deleted", "draft"]) {
+      const { calls, request } = scripted(json({ ...PAGE, status, version: { number: 3 } }));
+      await expect(new ForgeConfluenceGateway({ request }).updatePage("65601", "t", "b", "m"), status).rejects.toMatchObject({ status: 404 });
+      expect(calls.map((c) => c.method), status).toEqual(["GET"]);
+    }
+    const current = scripted(json({ ...PAGE, status: "current", version: { number: 3 } }), json(PAGE));
+    await new ForgeConfluenceGateway({ request: current.request }).updatePage("65601", "t", "b", "m");
+    expect(current.calls.map((c) => c.method)).toEqual(["GET", "PUT"]);
   });
 
   test("findPageByTitle asks for the space's current pages of that title and takes the exact title only", async () => {
@@ -194,6 +206,19 @@ describe("ForgeUserSearch (as the user)", () => {
     expect(await new ForgeUserSearch(request, request).listSpaces()).toHaveLength(MAX_SPACES);
     expect(calls).toHaveLength(4);
     await expect(new ForgeUserSearch(scripted(text("no", 403)).request).listSpaces()).rejects.toThrow("Confluence spaces: HTTP 403 no");
+  });
+
+  test("listSpaces makes at most MAX_SPACE_REQUESTS requests, also when Confluence answers empty pages that each name a next one (Task 1 review, minor)", async () => {
+    let n = 0;
+    const calls: string[] = [];
+    const request: ConfluenceRequest = async (path) => {
+      calls.push(path.value);
+      n += 1;
+      return json({ results: [], _links: { next: `/wiki/api/v2/spaces?cursor=empty${n}` } }) as unknown as APIResponse;
+    };
+    expect(await new ForgeUserSearch(request, request).listSpaces()).toEqual([]);
+    expect(calls).toHaveLength(MAX_SPACE_REQUESTS);
+    expect(MAX_SPACE_REQUESTS).toBe(8);
   });
 
   test("searchPages sends the CQL encoded with a bounded limit and reads id, title, link and time", async () => {

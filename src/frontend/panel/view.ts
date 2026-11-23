@@ -10,7 +10,7 @@
 import type { DecideRefusal } from "../../app/domain/decisions";
 import type { DemoStartRefusal, StartRefusal } from "../../app/domain/inputs";
 import type { RunErrorCode } from "../../app/domain/messages";
-import type { AttachmentInfo, DecisionKind, GateReason, GateState, GateStatus, RunStatus } from "../../app/domain/types";
+import type { AttachmentInfo, DecisionKind, GateReason, GateState, GateStatus, RecordPageNotice, RunStatus } from "../../app/domain/types";
 import type { DocLink, ObjectDetail } from "../../app/usecases/objectDetail";
 import type { Notice, ObjectView, PanelRun, PanelState } from "../../app/usecases/panel";
 import type { Finding, FindingSeverity, ObjectChange, ObjectVerdict, Producer } from "../../engine";
@@ -369,22 +369,60 @@ export const recordRefusalKey = (reason: unknown): string => (reason === "not_pe
 /**
  * The line the record section shows about Confluence (plan 3, Task 1; ruling F21): the not-connected
  * text while the backend says Confluence is not connected (ruling F25), next to the record and not
- * among the notices at the top; none once it is connected. A value outside the type counts as not
- * connected, as the record is then the Markdown file alone.
+ * among the notices at the top; once it is connected, the no-space text while the work item's project
+ * has no space (plan 3, Task 3), else none. A value outside the type counts as not connected, as the
+ * record is then the Markdown file alone.
  */
-export const recordConfluenceKey = (state: Pick<PanelState, "confluence">): string | null =>
-  state.confluence === "connected" ? null : "notice.confluence_not_connected";
+export const recordConfluenceKey = (state: Pick<PanelState, "confluence" | "confluenceSpace">): string | null =>
+  state.confluence !== "connected" ? "notice.confluence_not_connected" : state.confluenceSpace === true ? null : "notice.confluence_no_space";
+
+/**
+ * Every notice a record job leaves on the run (domain/types.ts RecordPageNotice; plan 3, Task 3) with
+ * the key of its line in the record section: "" (the page was written in full, or none was to be) has
+ * none. A Record over the union, so that the compiler reports a missing one.
+ */
+export const RECORD_NOTICES: Readonly<Record<RecordPageNotice, string | null>> = {
+  "": null,
+  page_pending: "record.page_pending",
+  confluence_failed: "notice.confluence_failed",
+  link_failed: "notice.confluence_link_failed",
+  page_too_large: "notice.page_too_large",
+  page_without_excerpts: "notice.page_without_excerpts",
+  page_findings_only: "notice.page_findings_only",
+};
+
+/** The key of the run's record notice, or null for none and for a notice outside the type (it is informational). */
+export const recordNoticeKey = (run: Pick<PanelRun, "recordNotice">): string | null =>
+  has(RECORD_NOTICES, run.recordNotice) ? RECORD_NOTICES[run.recordNotice] : null;
+
+/** Whether a record notice says that something failed (shown as a warning) rather than how the page was written. */
+export const recordNoticeIsWarning = (run: Pick<PanelRun, "recordNotice">): boolean =>
+  run.recordNotice === "confluence_failed" || run.recordNotice === "link_failed" || run.recordNotice === "page_too_large";
+
+/**
+ * The record page's link as the panel may open it: the link Confluence answered (stored, never built
+ * from the title, plan 3, Task 1's site check) when it is an `https://` link or a path on the site;
+ * null for none and for anything else, so that a stored value can never be a script or another
+ * scheme's link.
+ */
+export function recordPageLink(run: Pick<PanelRun, "recordPageUrl">): string | null {
+  const url = run.recordPageUrl;
+  if (typeof url !== "string") return null;
+  return url.startsWith("https://") || (url.startsWith("/") && !url.startsWith("//")) ? url : null;
+}
 
 /** While a record is awaited: the attachment id the run held when it was asked for, and the polls made since. */
 export interface RecordWait { before: string | null; polls: number }
 
 /**
- * What the panel does next while a record is awaited, given the run's attachment id now: `arrived`
- * once the run holds an id other than the one before (a new file), `gave_up` after RECORD_MAX_POLLS
- * polls, `poll` otherwise.
+ * What the panel does next while a record is awaited, given the run now: `arrived` once the run holds
+ * an attachment id other than the one before (a new file) and no record page is being written (plan 3,
+ * Task 3, ruling F9: the notice `page_pending`), `gave_up` after RECORD_MAX_POLLS polls, `poll`
+ * otherwise.
  */
-export function recordWaitStep(wait: RecordWait, current: string | null): "arrived" | "gave_up" | "poll" {
-  if (current !== null && current !== wait.before) return "arrived";
+export function recordWaitStep(wait: RecordWait, run: Pick<PanelRun, "recordAttachmentId" | "recordNotice"> | null): "arrived" | "gave_up" | "poll" {
+  const current = run?.recordAttachmentId ?? null;
+  if (current !== null && current !== wait.before && run?.recordNotice !== "page_pending") return "arrived";
   if (wait.polls >= RECORD_MAX_POLLS) return "gave_up";
   return "poll";
 }

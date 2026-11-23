@@ -91,7 +91,7 @@ async function createQueued(
     ...fields,
     startedAt: now, claimedAt: null, finishedAt: null, sha256Old: "", sha256New: "", identicalInputs: false,
     catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null, objectsTotal: null,
-    errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
+    errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "",
   };
   const created = await deps.store.createRun(run);
   if (!created.ok) return created;

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { DEMO_NEW, DEMO_OLD } from "../../src/app/demo/demoWave";
-import type { GateState } from "../../src/app/domain/types";
+import type { GateState, RecordPageNotice } from "../../src/app/domain/types";
 import { fakeJira, makeDeps } from "../../src/app/testing/fakes";
 import { decide } from "../../src/app/usecases/decide";
 import { executeRun } from "../../src/app/usecases/executeRun";
@@ -15,6 +15,7 @@ import {
   attachmentLabel, attachmentPath, browsePath, decideArea, inputValue, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive,
   independentApprovalLine, locationText, notCompared, objectSubline, phaseOf, RECORD_MAX_POLLS, recordRefusalKey, recordWaitStep, refusalKey, runErrorText,
   readOnPress, recordConfluenceKey, runLines, shownNotices, startOnPress, startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally, waveAckArea,
+  RECORD_NOTICES, recordNoticeKey, recordPageLink,
 } from "../../src/frontend/panel/view";
 import { listFiles } from "../helpers/files";
 import { STALE_RUN_MS } from "../../src/app/domain/inputs";
@@ -316,8 +317,9 @@ describe("text fields (SITE step 4 of plan 2, Task 10: a controlled field lost k
         }
       }
     }
-    // the wave name, the decision comment, the acknowledgement comment and (plan 3, Task 1) the dev-only Confluence probe's space
-    expect(found).toBe(4);
+    // the wave name, the decision comment, the acknowledgement comment, (plan 3, Task 1) the dev-only Confluence probe's space and
+    // (plan 3, Task 3) the dev-only size probe's request bytes
+    expect(found).toBe(5);
   });
 
   test("the start form's state is updated functionally, so quick events never undo each other", () => {
@@ -351,14 +353,22 @@ describe("text fields (SITE step 4 of plan 2, Task 10: a controlled field lost k
 });
 
 describe("the acceptance record (plan 2, Task 13)", () => {
-  test("the wait for a record ends when the run holds another attachment id, or after RECORD_MAX_POLLS polls", () => {
+  test("the wait for a record ends when the run holds another attachment id and no page is being written, or after RECORD_MAX_POLLS polls", () => {
+    const at = (recordAttachmentId: string | null, recordNotice: RecordPageNotice = "") => ({ recordAttachmentId, recordNotice });
     expect(recordWaitStep({ before: null, polls: 0 }, null)).toBe("poll");
-    expect(recordWaitStep({ before: null, polls: 0 }, "30001")).toBe("arrived");
+    expect(recordWaitStep({ before: null, polls: 0 }, at(null))).toBe("poll");
+    expect(recordWaitStep({ before: null, polls: 0 }, at("30001"))).toBe("arrived");
     // a new record replaces the link of the earlier one
-    expect(recordWaitStep({ before: "30001", polls: 3 }, "30001")).toBe("poll");
-    expect(recordWaitStep({ before: "30001", polls: 3 }, "30002")).toBe("arrived");
-    expect(recordWaitStep({ before: "30001", polls: RECORD_MAX_POLLS }, "30001")).toBe("gave_up");
-    expect(recordWaitStep({ before: null, polls: RECORD_MAX_POLLS }, "30002")).toBe("arrived");
+    expect(recordWaitStep({ before: "30001", polls: 3 }, at("30001"))).toBe("poll");
+    expect(recordWaitStep({ before: "30001", polls: 3 }, at("30002"))).toBe("arrived");
+    expect(recordWaitStep({ before: "30001", polls: RECORD_MAX_POLLS }, at("30001"))).toBe("gave_up");
+    expect(recordWaitStep({ before: null, polls: RECORD_MAX_POLLS }, at("30002"))).toBe("arrived");
+    // plan 3, Task 3 (ruling F9): the file is there, the page is being written: wait for the page too
+    expect(recordWaitStep({ before: "30001", polls: 3 }, at("30002", "page_pending"))).toBe("poll");
+    expect(recordWaitStep({ before: "30001", polls: RECORD_MAX_POLLS }, at("30002", "page_pending"))).toBe("gave_up");
+    for (const notice of ["confluence_failed", "link_failed", "page_too_large", "page_without_excerpts"] as const) {
+      expect(recordWaitStep({ before: "30001", polls: 3 }, at("30002", notice)), notice).toBe("arrived");
+    }
   });
 
   test("the attachment link is Jira's content path on the site, its id encoded; a refusal names its text", () => {
@@ -384,10 +394,11 @@ describe("the acceptance record (plan 2, Task 13)", () => {
 // notices at the top; the record's hint names the page; "instead" is gone, as the Markdown file is
 // always attached.
 describe("Confluence and the acceptance record (plan 3, Task 1)", () => {
-  test("the record section names the missing Confluence only while it is not connected; an unknown value counts as not connected", () => {
-    expect(recordConfluenceKey({ confluence: "not_connected" })).toBe("notice.confluence_not_connected");
-    expect(recordConfluenceKey({ confluence: "connected" })).toBeNull();
-    expect(recordConfluenceKey({ confluence: "later" as PanelState["confluence"] })).toBe("notice.confluence_not_connected");
+  test("the record section names the missing Confluence while it is not connected, and the missing space once it is (Task 3, F21); an unknown value counts as not connected", () => {
+    expect(recordConfluenceKey({ confluence: "not_connected", confluenceSpace: true })).toBe("notice.confluence_not_connected");
+    expect(recordConfluenceKey({ confluence: "connected", confluenceSpace: true })).toBeNull();
+    expect(recordConfluenceKey({ confluence: "connected", confluenceSpace: false })).toBe("notice.confluence_no_space");
+    expect(recordConfluenceKey({ confluence: "later" as PanelState["confluence"], confluenceSpace: true })).toBe("notice.confluence_not_connected");
   });
 
   test("the not-connected line is no top notice: the notices and their list stay as they were", async () => {
@@ -406,10 +417,57 @@ describe("Confluence and the acceptance record (plan 3, Task 1)", () => {
     expect(de["record.hint"]).toMatch(/Confluence-Seite/);
   });
 
+  test("the record page (Task 3): the run's notice has a text in both languages, \"\" none; an unknown notice shows none", () => {
+    expect(recordNoticeKey({ recordNotice: "" })).toBeNull();
+    expect(recordNoticeKey({ recordNotice: "confluence_failed" })).toBe("notice.confluence_failed");
+    expect(recordNoticeKey({ recordNotice: "page_pending" })).toBe("record.page_pending");
+    expect(recordNoticeKey({ recordNotice: "later" as never })).toBeNull();
+    for (const [code, key] of Object.entries(RECORD_NOTICES)) {
+      if (key === null) {
+        expect(code).toBe("");
+        continue;
+      }
+      expect((en[key] ?? "").trim(), key).not.toBe("");
+      expect((de[key] ?? "").trim(), key).not.toBe("");
+    }
+    expect(Object.keys(RECORD_NOTICES).sort()).toEqual(["", "confluence_failed", "link_failed", "page_findings_only", "page_pending", "page_too_large", "page_without_excerpts"]);
+    // the brief's text, with the panel's word for the record in German (Task 1, deviation 2)
+    expect(en["notice.confluence_failed"]).toBe(
+      "The Confluence page could not be written. Check that the space exists and that the app may create pages there. The Markdown record is attached.",
+    );
+    expect(de["notice.confluence_failed"]).toBe(
+      "Die Confluence-Seite konnte nicht geschrieben werden. Pr\u00fcfe, ob der Bereich existiert und die App dort Seiten anlegen darf. Das Markdown-Protokoll ist angeh\u00e4ngt.",
+    );
+  });
+
+  test("the record page's link: Confluence's own https link or a site path, nothing else", () => {
+    const link = "https://one-atlas-ctzy.atlassian.net/wiki/spaces/DGR/pages/4325377/Drift+Gate+record+%E2%80%94+GEC-1";
+    expect(recordPageLink({ recordPageUrl: link })).toBe(link);
+    expect(recordPageLink({ recordPageUrl: "/wiki/spaces/DGR/pages/4325377" })).toBe("/wiki/spaces/DGR/pages/4325377");
+    for (const bad of [null, "", "javascript:alert(1)", "//evil.example/x", "http://x.atlassian.net/wiki", "data:text/html,x", " https://x", "wiki/x"]) {
+      expect(recordPageLink({ recordPageUrl: bad }), String(bad)).toBeNull();
+    }
+  });
+
+  test("the panel state says whether the work item's project has a space (Task 3); the run carries the page's link and the notice", async () => {
+    const { state } = await demoState();
+    expect(state.confluenceSpace).toBe(false);
+    expect(state.run).toMatchObject({ recordPageId: null, recordPageUrl: null, recordNotice: "" });
+    const deps = makeDeps();
+    await deps.store.updateSettings("10000", { confluenceSpaceId: "4259844" });
+    expect((await getPanelState(deps, alice, { id: "10001", key: "CCR-1", projectId: "10000" })).confluenceSpace).toBe(true);
+    // the setting-up state reads no settings
+    deps.store.ready = async () => false;
+    expect((await getPanelState(deps, alice, { id: "10001", key: "CCR-1", projectId: "10000" })).confluenceSpace).toBe(false);
+  });
+
   test("the panel shows the line in the record section, keyed by the view's function", () => {
     const src = readFileSync(join("src", "frontend", "panel", "index.tsx"), "utf8");
     const section = src.slice(src.indexOf("function RecordSection"), src.indexOf("interface WaveAckProps"));
     expect(section).toMatch(/recordConfluenceKey\(/);
+    // plan 3, Task 3: the page's link and the run's notice, through the view's functions
+    expect(section).toMatch(/recordPageLink\(/);
+    expect(section).toMatch(/recordNoticeKey\(/);
     expect(src.slice(0, src.indexOf("function RecordSection"))).not.toMatch(/confluence_not_connected/);
   });
 });

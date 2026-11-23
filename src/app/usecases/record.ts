@@ -5,12 +5,23 @@
 // record (domain/record.ts, ruling F9) and attaches it. A record is a snapshot of the run, its
 // decisions and the people who made them at the moment it is written; asking again attaches a new
 // file. A redelivered job attaches nothing (ruling F23). No Forge import (test/app/layering.test.ts).
+//
+// Plan 3, Task 3 (spec 5.7; preflight rulings F4, F9, F10): the Markdown file is always attached. In
+// addition, when Confluence is connected and the work item's project has a space, the record job writes
+// the record as a Confluence page there, as the app (domain/recordPage.ts), and links the work item to
+// it. One page per run: the first record creates it, every later record of the run writes a new version
+// of it, whose history is the audit trail. The Confluence part never fails the job: what it did is the
+// run's `recordNotice` (domain/types.ts RecordPageNotice), which the panel shows with the record. The
+// project whose settings apply (the demo rule of ruling P23, the space) is the work item's, as the
+// request's context named it, carried in the job (ruling F10; the run's own project for a job queued
+// before the job carried one).
 import type { Language } from "../../engine";
 import { effectiveRun } from "../domain/gate";
 import { buildRecordMarkdown, checkRecord, recordFilename } from "../domain/record";
-import type { RecordRefusal } from "../domain/record";
-import type { Actor, IssueRef, ObjectResult } from "../domain/types";
-import type { Deps } from "../ports";
+import type { RecordOptions, RecordRefusal } from "../domain/record";
+import { buildRecordPage } from "../domain/recordPage";
+import type { Actor, Decision, IssueRef, ObjectResult, RecordPageNotice, Run } from "../domain/types";
+import type { Deps, PageRef } from "../ports";
 import { errorFields } from "./common";
 
 export { buildRecordMarkdown, recordFilename } from "../domain/record";
@@ -22,8 +33,10 @@ export type RecordRequestResult = { ok: true } | { ok: false; reason: RecordRefu
  * does not exist or belongs to another work item (the work item is the Forge context's, never the
  * payload's), then as the domain's checkRecord decides on the run as effectiveRun sees it: the reader
  * must be allowed to edit the work item, the run must be its current run, and done. Otherwise one
- * record job is enqueued with a new job id from `deps.ids` and `lang`, the reader's language. Throws
- * when the store cannot be read or the job cannot be queued.
+ * record job is enqueued with a new job id from `deps.ids`, `lang`, the reader's language, and the
+ * work item's project as the context names it (plan 3, Task 3, ruling F10: the record applies that
+ * project's settings, also after the work item moved). Throws when the store cannot be read or the job
+ * cannot be queued.
  */
 export async function requestRecord(deps: Deps, actor: Actor, issue: IssueRef, runId: string, lang: Language): Promise<RecordRequestResult> {
   if (!actor.canEdit) return { ok: false, reason: "not_permitted" };
@@ -32,30 +45,44 @@ export async function requestRecord(deps: Deps, actor: Actor, issue: IssueRef, r
   const latest = await deps.store.latestRunForIssue(issue.id);
   const check = checkRecord(actor, effectiveRun(stored, deps.clock.now()), latest?.id ?? "");
   if (!check.ok) return check;
-  await deps.queue.enqueueRecord(stored.id, lang === "de" ? "de" : "en", deps.ids.next());
+  await deps.queue.enqueueRecord(stored.id, lang === "de" ? "de" : "en", deps.ids.next(), issue.projectId);
   return { ok: true };
 }
 
 /** `attached`: this call attached the record; `skipped`: it attached nothing (no such run, or a redelivered job); `failed`: see the log. */
 export type RecordResult = "attached" | "skipped" | "failed";
 
+/** The remote link's global id of the run's record page: one link per run, which every later write updates (plan 3, Task 3). */
+export const recordLinkId = (runId: string): string => `drift-gate-record-${runId}`;
+
 /**
  * The record job (the consumer's `record` event). Reads the run (through effectiveRun) and its header,
- * its object rows and then every object result one by one, its decisions, for a demo run the run's
- * project's settings (the gate's rules, final fix wave I1: the consumer knows no other project), and
- * the work item's latest run (final fix wave, M4: a newer run started since the request makes the
- * record say that its gate status is not the work item's); builds the record in `lang`;
+ * its object rows and then every object result one by one, its decisions, the settings of `projectId`
+ * (the work item's project from the request, ruling F10; the run's project when the job names none):
+ * its "Allow demo runs" is the gate's rule (final fix wave I1, ruling P23) and its space is where the
+ * page goes; and the work item's latest run (final fix wave, M4: a newer run started since the request
+ * makes the record say that its gate status is not the work item's). Builds the record in `lang`;
  * claims `jobId` for the run (Store.claimRecordJob, ruling F23: a redelivered event finds its own job
  * id and attaches nothing); attaches the record to the run's work item as recordFilename(run id), as
  * the app; and stores the new attachment's id as the run's record. Without `jobId` the job is a new
  * one (an id from `deps.ids`).
  *
+ * Then the Confluence page (plan 3, Task 3; ruling F9), when Confluence is connected and the project
+ * has a space: the attachment's id is stored with the notice `page_pending` (the panel waits for the
+ * page), then writeRecordPage writes the page and the work item's link to it, and the page's id, its
+ * link and the notice are stored. Otherwise the attachment's id is stored with the notice "", which
+ * clears an earlier record's notice.
+ *
  * The claim comes after the reads, so that a read that fails throws before anything is claimed and the
  * platform's redelivery tries again. Once claimed, a redelivery is skipped, so a failure of the upload
  * or of storing the attachment id is logged (ruling F18) and answered `failed`, never thrown: the
- * person asks for the record again (the panel says so when the link does not come).
+ * person asks for the record again (the panel says so when the link does not come). The Confluence part
+ * never throws either: its failures are logged and become the notice; only a store that cannot take the
+ * page's id answers `failed` (logged as `record_page_link_failed`; the page is in Confluence then).
  */
-export async function exportRecord(deps: Deps, runId: string, lang: Language, jobId: string = deps.ids.next()): Promise<RecordResult> {
+export async function exportRecord(
+  deps: Deps, runId: string, lang: Language, jobId: string = deps.ids.next(), projectId: string | null = null,
+): Promise<RecordResult> {
   const stored = await deps.store.getRun(runId);
   if (!stored) {
     deps.log.error("record_unknown_run", { runId });
@@ -71,10 +98,14 @@ export async function exportRecord(deps: Deps, runId: string, lang: Language, jo
     objects.push(o);
   }
   const decisions = await deps.store.listDecisions(run.id);
-  const demoRunsAllowed = !run.isDemo || (await deps.store.getSettings(run.projectId)).allowDemoRuns === true;
+  const settings = await deps.store.getSettings(projectId !== null && projectId !== "" ? projectId : run.projectId);
+  const demoRunsAllowed = !run.isDemo || settings.allowDemoRuns === true;
   const latest = await deps.store.latestRunForIssue(run.issueId);
   const superseded = latest !== null && latest.id !== run.id;
-  const text = buildRecordMarkdown(run, objects, decisions, lang, { rules: { demoRunsAllowed }, writtenAt: deps.clock.now(), superseded });
+  const options: RecordOptions = { rules: { demoRunsAllowed }, writtenAt: deps.clock.now(), superseded };
+  const text = buildRecordMarkdown(run, objects, decisions, lang, options);
+  // the page goes to the project's space, and only while Confluence is connected (the Jira-only app writes the Markdown file alone)
+  const spaceId = settings.confluenceSpaceId !== null && settings.confluenceSpaceId !== "" && deps.confluence.connected() ? settings.confluenceSpaceId : null;
   if (!(await deps.store.claimRecordJob(run.id, jobId))) return "skipped";
   let attachmentId: string;
   try {
@@ -84,11 +115,109 @@ export async function exportRecord(deps: Deps, runId: string, lang: Language, jo
     return "failed";
   }
   try {
-    await deps.store.setRunRecord(run.id, { recordAttachmentId: attachmentId });
+    await deps.store.setRunRecord(run.id, { recordAttachmentId: attachmentId, recordNotice: spaceId === null ? "" : "page_pending" });
   } catch (err) {
     // the file is on the work item, but the panel does not link it
     deps.log.error("record_link_failed", { runId: run.id, issueKey: run.issueKey, jobId, attachmentId, ...errorFields(err) });
     return "failed";
   }
+  if (spaceId === null) return "attached";
+  const page = await writeRecordPage(deps, { run, objects, decisions, lang, options, spaceId, jobId });
+  try {
+    await deps.store.setRunRecord(run.id, page.ref === null ? { recordNotice: page.notice } : { recordPageId: page.ref.id, recordPageUrl: page.ref.url, recordNotice: page.notice });
+  } catch (err) {
+    deps.log.error("record_page_link_failed", { runId: run.id, issueKey: run.issueKey, jobId, pageId: page.ref?.id ?? "", ...errorFields(err) });
+    return "failed";
+  }
   return "attached";
+}
+
+/** What the record job hands to writeRecordPage: the run as read (its stored page id included), what the record shows, and where. */
+interface PageJob {
+  run: Run; objects: readonly ObjectResult[]; decisions: readonly Decision[]; lang: Language; options: RecordOptions; spaceId: string; jobId: string;
+}
+
+/** The page written (null when none was) and the notice the run takes. */
+interface PageOutcome { ref: PageRef | null; notice: RecordPageNotice }
+
+/** The notice of a page written at its level: "" in full, else that it was shortened. */
+const LEVEL_NOTICE: Readonly<Record<"full" | "without_excerpts" | "findings_only", RecordPageNotice>> = {
+  full: "", without_excerpts: "page_without_excerpts", findings_only: "page_findings_only",
+};
+
+/**
+ * Writes the run's record page and links the work item to it (ruling F9); never throws. The page
+ * (buildRecordPage) is the first of its levels that fits the request budget (ruling F4); when none
+ * fits, nothing is written (`page_too_large`). The page is written by putRecordPage; when that fails,
+ * the run keeps the page it links (`confluence_failed`). Then the remote link with the global id
+ * recordLinkId(run), the page's title and its link as Confluence answered it; when that fails, the page
+ * stands (`link_failed`). Each failure is logged with the run, the space and the error (ruling F18).
+ */
+async function writeRecordPage(deps: Deps, job: PageJob): Promise<PageOutcome> {
+  const { run, spaceId, jobId } = job;
+  const at = { runId: run.id, issueKey: run.issueKey, jobId, spaceId };
+  let ref: PageRef;
+  let title: string;
+  let notice: RecordPageNotice;
+  try {
+    const page = buildRecordPage(run, job.objects, job.decisions, job.lang, job.options);
+    if (!page.ok) {
+      deps.log.error("record_page_too_large", at);
+      return { ref: null, notice: "page_too_large" };
+    }
+    title = page.title;
+    notice = LEVEL_NOTICE[page.level];
+    ref = await putRecordPage(deps, run, spaceId, page.title, page.body, versionMessage(run, deps.clock.now()));
+  } catch (err) {
+    deps.log.error("record_page_failed", { ...at, pageId: run.recordPageId ?? "", ...errorFields(err) });
+    return { ref: null, notice: "confluence_failed" };
+  }
+  try {
+    if (ref.url === "") throw new Error(`Confluence answered the page ${ref.id} without its link`);
+    await deps.jira.linkRecord(run.issueId, ref.url, title, recordLinkId(run.id));
+  } catch (err) {
+    deps.log.error("record_remote_link_failed", { ...at, pageId: ref.id, ...errorFields(err) });
+    return { ref, notice: "link_failed" };
+  }
+  return { ref, notice };
+}
+
+/** The message of a page version: which run's record, written when (well within the budget's PAGE_REQUEST_RESERVE). */
+const versionMessage = (run: Pick<Run, "id">, at: string): string => `Drift Gate record of run ${run.id.slice(0, 8)}, written ${at}`;
+
+/** The HTTP status an adapter's error carries (adapters/confluenceGateway.ts), or null. */
+function statusOf(err: unknown): number | null {
+  const status = typeof err === "object" && err !== null ? (err as { status?: unknown }).status : undefined;
+  return typeof status === "number" ? status : null;
+}
+
+/**
+ * Writes the page and answers it (ruling F9). A run that links a page updates it; a page that answers
+ * 404 (deleted, or no longer visible to the app) is created again, and any other failure of the update
+ * is thrown, so that the run keeps linking its page. A run without a page creates one in `spaceId`.
+ * When the create fails, a current page of the same title in the space is looked up (titles are unique
+ * in a space: a page whose id was never stored, or another record job's) and updated; when there is
+ * none, or the lookup fails, the create's error is thrown.
+ */
+async function putRecordPage(deps: Deps, run: Run, spaceId: string, title: string, body: string, message: string): Promise<PageRef> {
+  if (run.recordPageId !== null && run.recordPageId !== "") {
+    try {
+      return await deps.confluence.updatePage(run.recordPageId, title, body, message);
+    } catch (err) {
+      if (statusOf(err) !== 404) throw err;
+      deps.log.error("record_page_gone", { runId: run.id, pageId: run.recordPageId, ...errorFields(err) });
+    }
+  }
+  try {
+    return await deps.confluence.createPage(spaceId, title, body);
+  } catch (createError) {
+    let found: PageRef | null = null;
+    try {
+      found = await deps.confluence.findPageByTitle(spaceId, title);
+    } catch {
+      throw createError;
+    }
+    if (found === null) throw createError;
+    return deps.confluence.updatePage(found.id, title, body, message);
+  }
 }

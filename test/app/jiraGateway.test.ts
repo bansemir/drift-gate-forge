@@ -34,6 +34,26 @@ const GATE: GateState = { status: "blocked", reason: "fail_objects", runId: "r1"
 const NO_MARKS = { isDemo: false, identicalInputs: false } as const;
 
 describe("ForgeJiraGateway (as the app)", () => {
+  test("linkRecord posts one remote link with the global id, the relationship, the page's title and link; 201 and 200 both succeed (plan 3, Task 3)", async () => {
+    const { calls, request } = scripted(json({ id: 10000, self: "s" }, 201), json({ id: 10000, self: "s" }, 200));
+    const g = new ForgeJiraGateway({ request });
+    const url = "https://x.atlassian.net/wiki/spaces/DGR/pages/4325377/Drift+Gate+record";
+    await g.linkRecord("10001", url, "Drift Gate record \u2014 GEC-1", "drift-gate-record-r1");
+    await g.linkRecord("10001", url, "Drift Gate record \u2014 GEC-1", "drift-gate-record-r1");
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.path).toBe("/rest/api/3/issue/10001/remotelink");
+    expect(calls[0]!.init).toMatchObject({ method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" } });
+    expect(JSON.parse(String(calls[0]!.init!.body))).toEqual({
+      globalId: "drift-gate-record-r1", relationship: "Drift Gate record", object: { url, title: "Drift Gate record \u2014 GEC-1" },
+    });
+  });
+
+  test("linkRecord throws with Jira's status and text on any other status (no Link issues permission, a work item the app cannot see)", async () => {
+    await expect(new ForgeJiraGateway({ request: scripted(json({ errorMessages: ["No Link Issue Permission for issue '10001'."] }, 403)).request })
+      .linkRecord("10001", "https://x/p", "T", "g")).rejects.toThrow(/Jira remote link of 10001: HTTP 403 .*No Link Issue Permission/);
+    await expect(new ForgeJiraGateway({ request: scripted(empty(404)).request }).linkRecord("10001", "https://x/p", "T", "g")).rejects.toThrow(/HTTP 404/);
+  });
+
   test("listAttachments reads the issue's attachment field and maps every well-formed entry", async () => {
     const { calls, request } = scripted(json({
       id: "10001", key: "CCR-1",

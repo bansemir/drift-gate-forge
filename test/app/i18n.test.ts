@@ -158,6 +158,14 @@ describe("the record and the settings page (plan 2, Task 13; ruling F26)", () =>
     "settings.title", "settings.heading", "settings.intro", "settings.independent_label", "settings.independent_default", "settings.independent_on",
     "settings.independent_off", "settings.independent_demo", "settings.effect", "settings.saved_on", "settings.saved_off", "settings.not_admin",
     "settings.loading", "settings.unavailable", "settings.save_failed", "notice.setting_up", "action.reload", "panel.honesty", "panel.trademark",
+    // plan 3, Task 3: the record page and the space
+    "notice.confluence_no_space", "notice.confluence_failed", "notice.confluence_link_failed", "notice.page_too_large", "notice.page_without_excerpts",
+    "notice.page_findings_only", "record.page", "record.page_open", "record.page_pending", "settings.space_label", "settings.space_none", "settings.space_help",
+    "settings.space_hidden", "settings.spaces_unreadable", "settings.space_not_visible", "settings.space_not_connected", "settings.space_saved",
+    "settings.space_saved_none",
+    // the developer controls' render and size probes, named in DevControls.tsx's RENDER_PROBES
+    "panel.dev.renderAbap", "panel.dev.renderText", "panel.dev.renderNone", "panel.dev.renderProfile", "panel.dev.renderPlain", "panel.dev.sizeBytes",
+    "panel.dev.sizeProbe",
   ];
 
   test.each(KEYS)("%s has a text in both languages", (k) => {
@@ -203,6 +211,18 @@ describe("the record and the settings page (plan 2, Task 13; ruling F26)", () =>
     expect(de["settings.demo_label"]).toBe("Demol\u00e4ufe erlauben");
     expect(en["settings.demo_off"]).toMatch(/never clears the gate/);
     expect(de["settings.demo_off"]).toMatch(/gibt das Gate nie frei/);
+  });
+
+  test("the space's texts say what the page holds and who can change it, that the app needs page permission, and that the file is always attached (ruling F21)", () => {
+    expect(en["settings.space_help"]).toMatch(/code excerpts/);
+    expect(en["settings.space_help"]).toMatch(/editors can change the page, whose history is the record's trail/);
+    expect(en["settings.space_help"]).toMatch(/restricted access the app needs permission to add pages/);
+    expect(en["settings.space_help"]).toMatch(/The Markdown file is always attached\./);
+    expect(de["settings.space_help"]).toMatch(/Code-Ausz\u00fcge/);
+    expect(en["notice.confluence_no_space"]).toMatch(/Markdown file alone/);
+    expect(en["settings.space_saved"]).toContain("{space}");
+    expect(de["settings.space_saved"]).toContain("{space}");
+    expect(en["settings.space_hidden"]).toContain("{id}");
   });
 
   test("the record's polls outlast a slow record job", () => {

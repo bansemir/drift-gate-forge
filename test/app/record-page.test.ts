@@ -3,8 +3,8 @@ import { SaxesParser } from "saxes";
 import { describe, expect, test } from "vitest";
 import { buildRecordMarkdown, buildRecordModel } from "../../src/app/domain/record";
 import type { RecordOptions } from "../../src/app/domain/record";
-import { buildRecordPage, cdata, MAX_PAGE_REQUEST_BYTES, pageRequestBytes, recordTitle, xmlEscape } from "../../src/app/domain/recordPage";
-import type { RecordPage } from "../../src/app/domain/recordPage";
+import { buildRecordPage, cdata, MAX_PAGE_REQUEST_BYTES, PAGE_STYLE, pageRequestBytes, recordTitle, xmlEscape } from "../../src/app/domain/recordPage";
+import type { PageStyle, RecordPage } from "../../src/app/domain/recordPage";
 import { fitHeaderForStorage } from "../../src/app/domain/storageFit";
 import type { Decision, ObjectResult, Run } from "../../src/app/domain/types";
 import { decide } from "../../src/app/usecases/decide";
@@ -47,7 +47,7 @@ const run: Run = {
   config: { ...defaultWaveConfig(), wave_name: "Wave <3> & co" }, oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip",
   sha256Old: audit.footer.input_sha256_old, sha256New: audit.footer.input_sha256_new, identicalInputs: false, catalogVersion: "2026-08-17.1",
   engineVersion: "0.1.0", waveVerdict: audit.wave_verdict, auditHeader: headerOf(audit), objectsTotal: audit.objects.length,
-  errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
+  errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "",
 };
 const objects = resultsOf(run.id, audit.objects);
 const decision: Decision = {
@@ -58,8 +58,10 @@ const decision: Decision = {
 // ---- helpers ---------------------------------------------------------------------------------------
 
 /** The page, which must exist. */
-function pageOf(r: Run, o: readonly ObjectResult[], d: readonly Decision[], lang: Language, options: RecordOptions = ALLOWED): Extract<RecordPage, { ok: true }> {
-  const page = buildRecordPage(r, o, d, lang, options);
+function pageOf(
+  r: Run, o: readonly ObjectResult[], d: readonly Decision[], lang: Language, options: RecordOptions = ALLOWED, style: PageStyle = PAGE_STYLE,
+): Extract<RecordPage, { ok: true }> {
+  const page = buildRecordPage(r, o, d, lang, options, style);
   if (!page.ok) throw new Error(`no page: ${page.reason}`);
   return page;
 }
@@ -157,10 +159,21 @@ function parse(body: string): Parsed {
   return out;
 }
 
-/** What XML can carry of `s`: what the record page promises to write (F3), and what a parser reads back. */
+/** The bidirectional controls (the record's withoutBidiControls). */
+const BIDI = /[\u202a-\u202e\u2066-\u2069]/g;
+
+/** What XML can carry of `s` as page text: what the record page promises to write (F3), and what a parser reads back. */
 function xmlReadable(s: string): string {
+  return xmlChars(s.replace(BIDI, ""));
+}
+
+/** What a code body reads back as: XML's replacements, and each bidirectional control as its visible marker (ruling P3-3, amending F3). */
+function codeReadable(s: string): string {
+  return xmlChars(s.replace(BIDI, (c) => `<U+${c.codePointAt(0)!.toString(16).toUpperCase()}>`));
+}
+
+function xmlChars(s: string): string {
   return s
-    .replace(/[\u202a-\u202e\u2066-\u2069]/g, "")
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd")
     .replace(/\r\n?/g, "\n");
 }
@@ -249,10 +262,11 @@ describe("XML safety (F3)", () => {
     expect(cdata("x]]>y")).toBe("<![CDATA[x]]]]><![CDATA[>y]]>");
     expect(cdata("")).toBe("<![CDATA[]]>");
     expect(cdata("]]>]]>")).toBe("<![CDATA[]]]]><![CDATA[>]]]]><![CDATA[>]]>");
-    expect(cdata(`a${CONTROL}<&\u202e`)).toBe("<![CDATA[a\ufffd<&]]>");
-    for (const s of ["x]]>y", "]]>]]>", "ends with ]]", "]]", "]", "a]]]>b", `IF a < b. "]]>${CONTROL}`, "\ud800]]>\udfff"]) {
+    // a bidirectional control in code is shown, not hidden: a visible marker (ruling P3-3, amending F3)
+    expect(cdata(`a${CONTROL}<&\u202e`)).toBe("<![CDATA[a\ufffd<&<U+202E>]]>");
+    for (const s of ["x]]>y", "]]>]]>", "ends with ]]", "]]", "]", "a]]]>b", `IF a < b. "]]>${CONTROL}`, "\ud800]]>\udfff", "x\u2067y]]>\u2069"]) {
       const p = parse(`<ac:structured-macro ac:name="code"><ac:plain-text-body>${cdata(s)}</ac:plain-text-body></ac:structured-macro>`);
-      expect(p.codeBodies, s).toEqual([xmlReadable(s)]);
+      expect(p.codeBodies, s).toEqual([codeReadable(s)]);
     }
   });
 
@@ -264,7 +278,7 @@ describe("XML safety (F3)", () => {
   test("every code block reads back as its excerpt: nothing leaves its CDATA (round trip)", () => {
     const page = pageOf(run, objects, [], "en");
     const p = parse(page.body);
-    expect(p.codeBodies).toEqual(excerpts(objects).map(xmlReadable));
+    expect(p.codeBodies).toEqual(excerpts(objects).map(codeReadable));
     expect(p.codeBodies.length).toBe(3);
     // the excerpt with the control character reads back with U+FFFD in its place, and nothing else changed
     expect(p.codeBodies[0]).toBe("AUTHORITY-CHECK OBJECT 'Z<&\ufffd' ID 'ACTVT' FIELD '03'.");
@@ -422,7 +436,8 @@ describe("the page's content", () => {
     expect(de).toContain("Heuristik-Audit mit REVIEW-Eskalation");
     expect(de).toContain("Es ist kein Korrektheitsbeweis.");
     const app = (t: string): string => t.slice(0, t.indexOf("CLAS ZCL_PM_AUTH")); // the app's text, before any archive text
-    for (const t of [app(en), app(de), en.slice(en.indexOf("Method and limits")), de.slice(de.indexOf("Methode und Grenzen"))]) {
+    // the method section is the heading's last mention: the wave verdict's qualifier names it too (ruling P3-3)
+    for (const t of [app(en), app(de), en.slice(en.lastIndexOf("Method and limits")), de.slice(de.lastIndexOf("Methode und Grenzen"))]) {
       expect(t).not.toMatch(/guarantee|garantie|verified correct|nachweislich korrekt|ai-powered|ki-gest\u00fctzt/i);
       expect(t.replace(/not a proof of correctness|kein Korrektheitsbeweis|does not prove|beweist nicht/g, "")).not.toMatch(/proof|beweis/i);
     }
@@ -508,5 +523,88 @@ describe("the size budget (F4)", () => {
     const r = { ...run, auditHeader: { ...run.auditHeader!, footer: { ...run.auditHeader!.footer, serializer_warnings_en: warnings, serializer_warnings_de: warnings } } };
     const page = buildRecordPage(r, objects, [], "en", ALLOWED);
     expect(page).toEqual({ ok: false, title: recordTitle(run), reason: "page_too_large" });
+  });
+});
+
+// ---- ruling P3-3: Task 2's four minors, and the page's style (the render probe's variants) ---------------------
+
+describe("ruling P3-3 and the page's style (plan 3, Task 3)", () => {
+  test("the wave verdict carries the engine's qualifier, by key, pointing to the page's method section (minor 1)", () => {
+    for (const lang of ["en", "de"] as const) {
+      const x = buildRecordModel(run, objects, [decision], lang, ALLOWED).texts;
+      const body = pageOf(run, objects, [decision], lang).body;
+      const qualifier = `(<em>${xmlEscape(engineText("verdict_qualifier_prefix", lang))} ${xmlEscape(x.page.method)}</em>)`;
+      const verdict = body.indexOf(`${xmlEscape(x.page.waveVerdict)}: <ac:structured-macro ac:name="status">`);
+      expect(verdict, lang).toBeGreaterThan(0);
+      expect(body.indexOf(qualifier, verdict), lang).toBeGreaterThan(verdict);
+      expect(body.indexOf(qualifier, verdict), lang).toBeLessThan(body.indexOf("</li>", verdict));
+    }
+  });
+
+  test("the decisions table says Person over a mention, the shared header over a plain account id; the Markdown record is unchanged (minor 2)", () => {
+    const headers = (body: string): string[] => {
+      const table = body.slice(body.indexOf("<table>", body.indexOf("<h2>Decisions</h2>")));
+      return [...table.slice(0, table.indexOf("</tr>")).matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]!);
+    };
+    expect(headers(pageOf(run, objects, [decision], "en").body)).toEqual(["Object", "Decision", "Person", "Time (UTC)", "Comment", "Note"]);
+    expect(headers(pageOf(run, objects, [decision], "en", ALLOWED, { ...PAGE_STYLE, person: "profile" }).body)[2]).toBe("Person");
+    expect(headers(pageOf(run, objects, [decision], "en", ALLOWED, { ...PAGE_STYLE, person: "text" }).body)[2]).toBe("Person (account id)");
+    const de = pageOf(run, objects, [decision], "de").body;
+    const deTable = de.slice(de.indexOf("<table>", de.indexOf("<h2>Entscheidungen</h2>")));
+    expect([...deTable.slice(0, deTable.indexOf("</tr>")).matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1])).toEqual(["Objekt", "Entscheidung", "Person", "Zeit (UTC)", "Kommentar", "Hinweis"]);
+    expect(buildRecordMarkdown(run, objects, [decision], "en", ALLOWED)).toContain("| Object | Decision | Person (account id) | Time (UTC) | Comment | Note |");
+  });
+
+  test("a verdict or a decision outside its type, a prototype key included, is a grey lozenge with its stored word (minor 3)", () => {
+    for (const odd of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      const weird = objects.map((o) => ({ ...o, audit: { ...o.audit, verdict: odd as ObjectAudit["verdict"] } }));
+      const r = { ...run, auditHeader: { ...run.auditHeader!, wave_verdict: odd as WaveAudit["wave_verdict"] } };
+      const d = { ...decision, decision: odd as Decision["decision"] };
+      const p = parse(pageOf(r, weird, [d], "en").body);
+      const odds = p.macros.filter((m) => m.name === "status" && m.params.title === odd);
+      expect(odds.length, odd).toBe(3);
+      for (const m of odds) expect(m.params.colour, odd).toBe("Grey");
+    }
+  });
+
+  test("a bidirectional control in a code excerpt shows as a visible marker; outside code it is left out; the method section explains the marker (minor 4)", () => {
+    const rlo = "\u202e";
+    const tricky = objects.map((o) => ({
+      ...o,
+      audit: {
+        ...o.audit,
+        findings: o.audit.findings.map((f) => ({ ...f, detail_en: `detail ${rlo}x`, evidence: { ...f.evidence, old_excerpt: f.evidence.old_excerpt === "" ? "" : `IF x = 1. " ${rlo} } \u2066if (isAdmin)\u2069 {` } })),
+      },
+    }));
+    const page = pageOf(run, tricky, [], "en");
+    const p = parse(page.body);
+    expect(p.codeBodies.filter((c) => c.includes("<U+202E>"))).toHaveLength(2);
+    expect(p.codeBodies[0]).toBe('IF x = 1. " <U+202E> } <U+2066>if (isAdmin)<U+2069> {');
+    expect(p.text.replace(/<U\+[0-9A-F]{4}>/g, "")).not.toMatch(/[\u202a-\u202e\u2066-\u2069]/);
+    expect(p.text).toContain("detail x");
+    for (const lang of ["en", "de"] as const) {
+      const x = buildRecordModel(run, objects, [], lang, ALLOWED).texts;
+      const body = pageOf(run, objects, [], lang).body;
+      const method = parse(body.slice(body.indexOf(`<h2>${xmlEscape(x.page.method)}</h2>`), body.indexOf(`<h2>${xmlEscape(x.page.data)}</h2>`))).text;
+      expect(method, lang).toContain(x.page.bidiMarker);
+      expect(x.page.bidiMarker, lang).toContain("<U+202E>");
+    }
+  });
+
+  test("the style: the code macro's language (abap, text or none), the person as a mention, a profile macro or the account id as text", () => {
+    const codeParams = (style: PageStyle): Record<string, string>[] =>
+      parse(pageOf(run, objects, [decision], "en", ALLOWED, style).body).macros.filter((m) => m.name === "code").map((m) => m.params);
+    expect(PAGE_STYLE).toEqual({ codeLanguage: null, person: "mention" });
+    expect(codeParams(PAGE_STYLE)).toEqual([{}, {}, {}]);
+    expect(codeParams({ ...PAGE_STYLE, codeLanguage: "abap" })).toEqual([{ language: "abap" }, { language: "abap" }, { language: "abap" }]);
+    expect(codeParams({ ...PAGE_STYLE, codeLanguage: "text" })).toEqual([{ language: "text" }, { language: "text" }, { language: "text" }]);
+    const profile = pageOf(run, objects, [decision], "en", ALLOWED, { ...PAGE_STYLE, person: "profile" }).body;
+    expect(profile).toContain('<ac:structured-macro ac:name="profile"><ac:parameter ac:name="user"><ri:user ri:account-id="acc-bob"/></ac:parameter></ac:structured-macro>');
+    expect(profile).not.toContain("<ac:link>");
+    expect(parse(profile).mentions).toEqual(["acc-bob", "acc-alice"]);
+    const text = pageOf(run, objects, [decision], "en", ALLOWED, { ...PAGE_STYLE, person: "text" }).body;
+    expect(text).not.toContain("ri:user");
+    expect(parse(text).text).toContain("acc-bob");
+    expect(parse(text).text).toContain("by acc-alice");
   });
 });

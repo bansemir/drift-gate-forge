@@ -58,7 +58,7 @@ async function storedRun(deps: TestDeps, on: IssueRef, id: string, finishedAt: s
     config: { wave_name: "wave", producer: "unknown", target_release: "pce_2023", policy_profile: "default", language: "en" },
     oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip", sha256Old: "a".repeat(64), sha256New: "b".repeat(64),
     identicalInputs: false, catalogVersion: "c", engineVersion: "e", waveVerdict: worst(objects.map((o) => o.verdict)), auditHeader: null,
-    objectsTotal: objects.length, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, ...over,
+    objectsTotal: objects.length, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "", ...over,
   };
   await deps.store.createRun(run);
   await deps.store.replaceObjectResults(id, objects.map((o, seq) => objectResult(id, seq, o.objType, o.objName, o.verdict)));

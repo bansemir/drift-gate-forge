@@ -10,7 +10,7 @@
 // case or in a trailing blank are two objects (the Forge SQL store keys objects by a hash).
 import type { Language, ObjectVerdict, ObjType } from "../engine";
 import type {
-  AttachmentInfo, AuditHeader, Decision, DecisionKind, GateState, IssueRef, ObjectResult, ObjectRow, Run, Settings, SettingsPatch,
+  AttachmentInfo, AuditHeader, Decision, DecisionKind, GateState, IssueRef, ObjectResult, ObjectRow, RecordPageNotice, Run, Settings, SettingsPatch,
 } from "./domain/types";
 
 /** What finishRun writes over a running run; `objectsTotal` is the engine's object count of a done run (final fix wave, M16), else null. */
@@ -32,6 +32,13 @@ export interface HistoryEntry {
   runId: string; issueId: string; issueKey: string; finishedAt: string; isDemo: boolean; demoStep: Run["demoStep"]; verdict: ObjectVerdict;
   decision: DecisionKind | null; decidedBy: string | null; decidedAt: string | null; selfApproval: boolean;
 }
+
+/**
+ * What setRunRecord writes over a run's record fields (plan 3, Task 3 adds the page's link and the
+ * notice): each field the patch names, the others kept. The notice "" is a value like any other, so
+ * that a record job can clear an earlier notice.
+ */
+export interface RecordPatch { recordAttachmentId?: string; recordPageId?: string; recordPageUrl?: string; recordNotice?: RecordPageNotice }
 
 /** createRun's answer: stored, or refused because the issue already has an active run. */
 export type CreateRunResult = { ok: true } | { ok: false; reason: "run_in_progress" };
@@ -79,8 +86,12 @@ export interface Store {
    * AND COALESCE(claimed_at, started_at) < ?`.
    */
   failStaleRun(id: string, staleBeforeIso: string, patch: FailPatch): Promise<boolean>;
-  /** Sets the given record ids of the run and keeps the other one. */
-  setRunRecord(id: string, patch: { recordAttachmentId?: string; recordPageId?: string }): Promise<void>;
+  /**
+   * Sets the record fields the patch names and keeps the others (one statement: `UPDATE runs SET
+   * record_attachment_id = COALESCE(?, record_attachment_id), ... WHERE run_id = ?`). A run that does
+   * not exist is left alone.
+   */
+  setRunRecord(id: string, patch: RecordPatch): Promise<void>;
   /**
    * Records `jobId` as the run's record job (ruling F23; plan 2, Task 13); true when this call did.
    * False, and nothing changes, when the run already holds this job id (a redelivered record event,
@@ -113,8 +124,9 @@ export interface Store {
   getSettings(projectId: string): Promise<Settings>;
   /**
    * Writes the settings `patch` names and nothing else (ruling P24: one upsert that changes only the
-   * patched columns, so that two toggles changed at once never undo each other); a project without
-   * saved settings gets the defaults for the rest.
+   * patched columns, so that two settings changed at once never undo each other; the Confluence space
+   * since plan 3, Task 3, where null clears it); a project without saved settings gets the defaults for
+   * the rest. A patch that names nothing writes nothing.
    */
   updateSettings(projectId: string, patch: SettingsPatch): Promise<void>;
 }
@@ -131,10 +143,23 @@ export interface JiraGateway {
   mirrorGate(issueId: string, gate: GateState, marks: MirrorMarks): Promise<void>;
   /** Attaches a text file to the work item and returns the new attachment's id. */
   attachText(issueId: string, filename: string, text: string): Promise<string>;
+  /**
+   * Links the work item to a web page (plan 3, Task 3: the record's Confluence page) as a remote link
+   * with `title`, created or, when the work item has a remote link of this `globalId`, updated; throws
+   * when Jira refuses (for example without the "Link issues" permission) or cannot be reached.
+   */
+  linkRecord(issueId: string, url: string, title: string, globalId: string): Promise<void>;
 }
 
-/** The job queue. A record job carries its own `jobId` (ruling F23), so that a redelivered event is recognised (Store.claimRecordJob). */
-export interface JobQueue { enqueueRun(runId: string): Promise<void>; enqueueRecord(runId: string, lang: Language, jobId: string): Promise<void> }
+/**
+ * The job queue. A record job carries its own `jobId` (ruling F23), so that a redelivered event is
+ * recognised (Store.claimRecordJob), and the work item's project as the request's context named it
+ * (plan 3, Task 3, ruling F10), whose settings the record applies.
+ */
+export interface JobQueue {
+  enqueueRun(runId: string): Promise<void>;
+  enqueueRecord(runId: string, lang: Language, jobId: string, projectId: string): Promise<void>;
+}
 /** ISO 8601, UTC, milliseconds. */
 export interface Clock { now(): string }
 /** 32 lower-case hex characters. */

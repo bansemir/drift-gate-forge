@@ -67,7 +67,7 @@ function run(over: Partial<Run> = {}): Run {
     startedBy: "acct-a", startedAt: "2026-12-01T10:00:00.000Z", claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
     oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip", sha256Old: "", sha256New: "", identicalInputs: false,
     catalogVersion: "c", engineVersion: "e", waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "",
-    recordAttachmentId: null, recordPageId: null, ...over,
+    recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "", ...over,
   };
 }
 
@@ -92,6 +92,7 @@ describe("statements", () => {
     await s.finishRun("r1", { status: "done", finishedAt: "t", sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "pass", auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "" });
     await s.failStaleRun("r1", "t", { finishedAt: "t", errorCode: "run_interrupted", errorEn: "e", errorDe: "d" });
     await s.setRunRecord("r1", { recordAttachmentId: "9" });
+    await s.setRunRecord("r1", { recordPageId: "65538", recordPageUrl: "https://x.atlassian.net/wiki/spaces/QA/pages/65538/T", recordNotice: "" });
     await s.claimRecordJob("r1", "j1");
     await s.replaceObjectResults("r1", [result]);
     await s.listObjectRows("r1");
@@ -102,6 +103,7 @@ describe("statements", () => {
     await s.getSettings("p");
     await s.updateSettings("p", { independentApproval: true });
     await s.updateSettings("p", { allowDemoRuns: false, independentApproval: false });
+    await s.updateSettings("p", { confluenceSpaceId: "4259844" });
     expect(sql.calls.length).toBeGreaterThanOrEqual(20);
     for (const c of sql.calls) {
       expect(placeholders(c.statement), c.statement).toBe(c.params.length);
@@ -198,7 +200,7 @@ describe("rows", () => {
     started_at: "t0", claimed_at: "t1", finished_at: "t2", config: JSON.stringify(defaultWaveConfig()), old_attachment_id: null,
     new_attachment_id: null, old_name: "o", new_name: "n", sha256_old: "a", sha256_new: "a", identical_inputs: 1, catalog_version: "c",
     engine_version: "e", wave_verdict: "review", objects_total: "11", error_code: null, error_en: "", error_de: "",
-    record_attachment_id: "7", record_page_id: null,
+    record_attachment_id: "7", record_page_id: "65538", record_page_url: "https://x.atlassian.net/wiki/spaces/QA/pages/65538/T", record_notice: "link_failed",
   };
 
   test("a run row maps to the Run: flags from TINYINT (number or string), the demo step, the object count, JSON columns parsed, no header", async () => {
@@ -208,8 +210,12 @@ describe("rows", () => {
       id: "r1", issueId: "10001", issueKey: "SAP-1", projectId: "10000", status: "done", isDemo: true, demoStep: 2, startedBy: "a",
       startedAt: "t0", claimedAt: "t1", finishedAt: "t2", config: defaultWaveConfig(), oldAttachmentId: null, newAttachmentId: null,
       oldName: "o", newName: "n", sha256Old: "a", sha256New: "a", identicalInputs: true, catalogVersion: "c", engineVersion: "e",
-      waveVerdict: "review", auditHeader: null, objectsTotal: 11, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: "7", recordPageId: null,
+      waveVerdict: "review", auditHeader: null, objectsTotal: 11, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: "7", recordPageId: "65538",
+      recordPageUrl: "https://x.atlassian.net/wiki/spaces/QA/pages/65538/T", recordNotice: "link_failed",
     });
+    // a run stored before plan 3, Task 3's migrations reads with no page link and no notice
+    expect(await store(new FakeSql().on(/FROM runs WHERE run_id/, [{ ...row, record_page_url: null, record_notice: null }])).getRun("r1"))
+      .toMatchObject({ recordPageUrl: null, recordNotice: "" });
     expect(await store(new FakeSql()).getRun("r1")).toBeNull();
     expect(await store(new FakeSql().on(/FROM runs WHERE run_id/, [{ ...row, objects_total: null }])).getRun("r1")).toMatchObject({ objectsTotal: null });
     // the header is never read with a run (final fix wave, I2): neither getRun nor latestRunForIssue names the column
@@ -256,6 +262,35 @@ describe("rows", () => {
     expect(await store(sql).getSettings("p")).toEqual({ projectId: "p", independentApproval: false, allowDemoRuns: true, confluenceSpaceId: "S" });
   });
 
+  test("setRunRecord is one COALESCE update of the fields the patch names; the notice \"\" is written, an empty patch writes nothing (plan 3, Task 3)", async () => {
+    const sql = new FakeSql();
+    const s = store(sql);
+    await s.setRunRecord("r1", { recordAttachmentId: "9", recordNotice: "page_pending" });
+    await s.setRunRecord("r1", { recordPageId: "65538", recordPageUrl: "https://x/wiki/p", recordNotice: "" });
+    await s.setRunRecord("r1", {});
+    const statement =
+      "UPDATE runs SET record_attachment_id = COALESCE(?, record_attachment_id), record_page_id = COALESCE(?, record_page_id), " +
+      "record_page_url = COALESCE(?, record_page_url), record_notice = COALESCE(?, record_notice) WHERE run_id = ?";
+    expect(sql.calls).toEqual([
+      { kind: "update", statement, params: ["9", null, null, "page_pending", "r1"] },
+      { kind: "update", statement, params: [null, "65538", "https://x/wiki/p", "", "r1"] },
+    ]);
+  });
+
+  test("updateSettings writes the Confluence space alone: a new row with both toggles on, an existing row keeps them; null clears it (ruling F6)", async () => {
+    const sql = new FakeSql();
+    const s = store(sql);
+    await s.updateSettings("p", { confluenceSpaceId: "4259844" });
+    await s.updateSettings("p", { confluenceSpaceId: null });
+    await s.updateSettings("q", { independentApproval: false, confluenceSpaceId: "7" });
+    const into = "INSERT INTO settings (project_id, independent_approval, allow_demo_runs, confluence_space_id) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE ";
+    expect(sql.calls).toEqual([
+      { kind: "update", params: ["p", 1, 1, "4259844"], statement: `${into}confluence_space_id = VALUES(confluence_space_id)` },
+      { kind: "update", params: ["p", 1, 1, null], statement: `${into}confluence_space_id = VALUES(confluence_space_id)` },
+      { kind: "update", params: ["q", 0, 1, "7"], statement: `${into}independent_approval = VALUES(independent_approval), confluence_space_id = VALUES(confluence_space_id)` },
+    ]);
+  });
+
   test("updateSettings is one upsert that updates only the patched toggles (ruling P24); an empty patch writes nothing", async () => {
     const sql = new FakeSql();
     const s = store(sql);
@@ -264,13 +299,13 @@ describe("rows", () => {
     await s.updateSettings("r", {});
     expect(sql.calls).toEqual([
       {
-        kind: "update", params: ["p", 1, 0],
-        statement: "INSERT INTO settings (project_id, independent_approval, allow_demo_runs, confluence_space_id) VALUES (?, ?, ?, NULL) " +
+        kind: "update", params: ["p", 1, 0, null],
+        statement: "INSERT INTO settings (project_id, independent_approval, allow_demo_runs, confluence_space_id) VALUES (?, ?, ?, ?) " +
           "ON DUPLICATE KEY UPDATE allow_demo_runs = VALUES(allow_demo_runs)",
       },
       {
-        kind: "update", params: ["q", 0, 1],
-        statement: "INSERT INTO settings (project_id, independent_approval, allow_demo_runs, confluence_space_id) VALUES (?, ?, ?, NULL) " +
+        kind: "update", params: ["q", 0, 1, null],
+        statement: "INSERT INTO settings (project_id, independent_approval, allow_demo_runs, confluence_space_id) VALUES (?, ?, ?, ?) " +
           "ON DUPLICATE KEY UPDATE independent_approval = VALUES(independent_approval)",
       },
     ]);
@@ -341,16 +376,16 @@ describe("ready and the migrations", () => {
     };
     expect(await store(new FakeSql(), migrate).ready()).toBe(true);
     expect(migrated).toBe(0);
-    expect(READY_PROBE).toBe("SELECT objects_total FROM runs LIMIT 1");
-    const sql = new FakeSql().on(/^SELECT objects_total FROM runs LIMIT 1$/, missing());
+    expect(READY_PROBE).toBe("SELECT record_page_url FROM runs LIMIT 1");
+    const sql = new FakeSql().on(/^SELECT record_page_url FROM runs LIMIT 1$/, missing());
     expect(await store(sql, migrate).ready()).toBe(true);
     expect(migrated).toBe(1);
     expect(sql.calls.map((c) => c.statement)).toEqual([READY_PROBE, READY_PROBE]);
     // plan 2, Task 13: an installation whose schema predates the last migration has the tables but not the column
-    const older = new FakeSql().on(/^SELECT objects_total/, missingColumn());
+    const older = new FakeSql().on(/^SELECT record_page_url/, missingColumn());
     expect(await store(older, migrate).ready()).toBe(true);
     expect(migrated).toBe(2);
-    const still = new FakeSql().on(/^SELECT objects_total/, missingColumn(), true);
+    const still = new FakeSql().on(/^SELECT record_page_url/, missingColumn(), true);
     expect(await store(still, migrate).ready()).toBe(false);
   });
 
@@ -358,8 +393,8 @@ describe("ready and the migrations", () => {
     const failing = async () => {
       throw new Error("DDL limit");
     };
-    expect(await store(new FakeSql().on(/^SELECT objects_total/, missing(), true), failing).ready()).toBe(false);
-    await expect(store(new FakeSql().on(/^SELECT objects_total/, conflict())).ready()).rejects.toThrow();
+    expect(await store(new FakeSql().on(/^SELECT record_page_url/, missing(), true), failing).ready()).toBe(false);
+    await expect(store(new FakeSql().on(/^SELECT record_page_url/, conflict())).ready()).rejects.toThrow();
   });
 
   test("a missing column is read from its number, its code or its text", () => {
@@ -370,10 +405,10 @@ describe("ready and the migrations", () => {
     expect(isMissingColumn(conflict())).toBe(false);
   });
 
-  test("the migrations: the plan's names in order, each statement idempotent and single, objects_total last (ready() probes it)", () => {
+  test("the migrations: the plan's names in order, each statement idempotent and single, record_page_url last (ready() probes it)", () => {
     expect(MIGRATIONS.map(([n]) => n)).toEqual([
       "v001_runs", "v002_runs_issue_idx", "v003_object_results", "v004_object_results_key_idx", "v005_decisions", "v006_decisions_run_idx", "v007_settings",
-      "v008_runs_record_job", "v009_settings_allow_demo", "v010_runs_objects_total",
+      "v008_runs_record_job", "v009_settings_allow_demo", "v010_runs_objects_total", "v011_runs_record_notice", "v012_runs_record_page_url",
     ]);
     for (const [name, statement] of MIGRATIONS) {
       expect(statement, name).toMatch(/^(CREATE (TABLE|INDEX) IF NOT EXISTS |ALTER TABLE \w+ ADD COLUMN IF NOT EXISTS )/);
@@ -385,7 +420,10 @@ describe("ready and the migrations", () => {
     // the final fix wave: "Allow demo runs", on for every row (I1), and the engine's object count (M16), which ready() probes
     expect(MIGRATIONS[8]![1]).toBe("ALTER TABLE settings ADD COLUMN IF NOT EXISTS allow_demo_runs TINYINT NOT NULL DEFAULT 1");
     expect(MIGRATIONS[9]![1]).toBe("ALTER TABLE runs ADD COLUMN IF NOT EXISTS objects_total INT NULL");
-    expect(READY_PROBE).toContain("objects_total FROM runs");
+    // plan 3, Task 3 (rulings F7 and F9): the record notice, then the page's link as Confluence wrote it, which ready() probes
+    expect(MIGRATIONS[10]![1]).toBe("ALTER TABLE runs ADD COLUMN IF NOT EXISTS record_notice VARCHAR(32) NOT NULL DEFAULT ''");
+    expect(MIGRATIONS[11]![1]).toBe("ALTER TABLE runs ADD COLUMN IF NOT EXISTS record_page_url TEXT NULL");
+    expect(READY_PROBE).toContain("record_page_url FROM runs");
     const runs = MIGRATIONS[0]![1];
     expect(runs).toMatch(/demo_step TINYINT NULL/);
     expect(runs).toMatch(/active_issue_id VARCHAR\(32\) NULL, UNIQUE KEY uq_runs_active \(active_issue_id\)/);
@@ -402,7 +440,8 @@ function rowOfRun(r: Run): Record<string, unknown> {
     new_name: r.newName, sha256_old: r.sha256Old, sha256_new: r.sha256New, identical_inputs: r.identicalInputs ? 1 : 0,
     catalog_version: r.catalogVersion, engine_version: r.engineVersion, wave_verdict: r.waveVerdict, objects_total: r.objectsTotal,
     error_code: r.errorCode, error_en: r.errorEn,
-    error_de: r.errorDe, record_attachment_id: r.recordAttachmentId, record_page_id: r.recordPageId,
+    error_de: r.errorDe, record_attachment_id: r.recordAttachmentId, record_page_id: r.recordPageId, record_page_url: r.recordPageUrl,
+    record_notice: r.recordNotice,
   };
 }
 

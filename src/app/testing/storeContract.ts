@@ -17,7 +17,7 @@ import { MAX_OBJECT_BYTES, requestBytes } from "../domain/storageFit";
 import type { AuditHeader, Decision, ObjectResult, ObjectRow, Run, Settings } from "../domain/types";
 import type { Deps, FailPatch, FinishPatch, HistoryEntry, Store } from "../ports";
 import { exportRecord } from "../usecases/record";
-import { counterIds, fakeAccess, fakeConfluence, fakeJira, fakeLog, fakeQueue, fakeSearch, fixedClock, type FakeJira } from "./fakes";
+import { counterIds, fakeAccess, fakeConfluence, fakeJira, fakeLog, fakeQueue, fakeSearch, fixedClock, type FakeConfluence, type FakeJira } from "./fakes";
 
 export interface ContractResult { name: string; ok: boolean; error?: string }
 
@@ -86,7 +86,7 @@ function queued(c: Ctx, issueId: string, over: Partial<Run> = {}): Run {
     oldAttachmentId: "10100", newAttachmentId: "10101", oldName: "before.zip", newName: "after.zip",
     sha256Old: "", sha256New: "", identicalInputs: false, catalogVersion: "2026-08-17.1", engineVersion: "0.1.0",
     waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
-    ...over,
+    recordPageUrl: null, recordNotice: "", ...over,
   };
 }
 
@@ -199,13 +199,14 @@ const defaults = (projectId: string): Settings => ({ projectId, independentAppro
 /**
  * The ports of the record job over the store under test, with a Jira that keeps what is attached (the
  * record check of ruling F23: the job runs against the real store on the site, its upload does not),
- * a Confluence that is not connected and a user search that finds nothing (plan 3, Task 1).
+ * a Confluence that is not connected unless `connected` (then a fake that keeps its pages, plan 3,
+ * Task 3) and a user search that finds nothing (plan 3, Task 1).
  */
-function recordDeps(s: Store): Deps & { jira: FakeJira } {
+function recordDeps(s: Store, connected = false): Deps & { jira: FakeJira; confluence: FakeConfluence } {
   const none = new Uint8Array(0);
   return {
     store: s, jira: fakeJira(), queue: fakeQueue(), clock: fixedClock(at(5)), ids: counterIds(), demo: { old: none, new: none, fixed: none },
-    log: fakeLog(), access: fakeAccess(), confluence: fakeConfluence(), search: fakeSearch(),
+    log: fakeLog(), access: fakeAccess(), confluence: fakeConfluence({ connected }), search: fakeSearch(),
   };
 }
 
@@ -421,6 +422,42 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     await c.s.setRunRecord(run.id, { recordPageId: "65538" });
     await c.s.setRunRecord(run.id, { recordAttachmentId: "10301" });
     eq(await c.s.getRun(run.id), { ...run, recordAttachmentId: "10301", recordPageId: "65538" }, "the run after both record ids were set");
+  }],
+
+  ["the record page's link and the notice are stored, and the notice can be cleared (plan 3, Task 3)", async (c) => {
+    const run = done(c, c.id(), at(2));
+    await create(c, run);
+    eq(await c.s.getRun(run.id), run, "a new run has no page link and the notice \"\"");
+    await c.s.setRunRecord(run.id, { recordAttachmentId: "10300", recordNotice: "page_pending" });
+    eq(await c.s.getRun(run.id), { ...run, recordAttachmentId: "10300", recordNotice: "page_pending" }, "the run while its page is written");
+    // a long link, as Confluence writes a title with umlauts, quotes and a colon into it: a VARCHAR would cut it
+    const url = `https://example.atlassian.net/wiki/spaces/QA/pages/65538/${"Drift+Gate+record+%E2%80%94+".repeat(60)}${encodeURIComponent(INTL)}`;
+    await c.s.setRunRecord(run.id, { recordPageId: "65538", recordPageUrl: url, recordNotice: "link_failed" });
+    eq(await c.s.getRun(run.id), { ...run, recordAttachmentId: "10300", recordPageId: "65538", recordPageUrl: url, recordNotice: "link_failed" }, "the run after its page was written");
+    await c.s.setRunRecord(run.id, { recordNotice: "" });
+    eq(await c.s.getRun(run.id), { ...run, recordAttachmentId: "10300", recordPageId: "65538", recordPageUrl: url, recordNotice: "" }, "the run after the notice was cleared");
+    const latest = await c.s.latestRunForIssue(run.issueId);
+    eq(latest?.recordPageUrl, url, "the latest run's page link");
+  }],
+
+  ["a record job writes its page and stores the page's id, link and notice (plan 3, Task 3)", async (c) => {
+    const run = done(c, c.id(), at(2), { auditHeader: header() });
+    await create(c, run);
+    const name = c.obj("ZCL_PAGE");
+    await c.s.replaceObjectResults(run.id, [result(run.id, 0, "CLAS", name)]);
+    await c.s.updateSettings(c.project, { confluenceSpaceId: "4259844" });
+    const deps = recordDeps(c.s, true);
+    eq(await exportRecord(deps, run.id, "en", c.id(), c.project), "attached", "the record job with a space");
+    const page = deps.confluence.created[0];
+    ok(page !== undefined && page.spaceId === "4259844", "the record page was not created in the project's space");
+    const stored = await c.s.getRun(run.id);
+    eq(
+      { pageId: stored?.recordPageId, url: stored?.recordPageUrl, notice: stored?.recordNotice, attachment: stored?.recordAttachmentId },
+      { pageId: page!.id, url: page!.url, notice: "", attachment: deps.jira.attached[0]!.id },
+      "the run's record after the page",
+    );
+    eq(await exportRecord(deps, run.id, "en", c.id(), c.project), "attached", "the second record job");
+    eq([deps.confluence.created.length, deps.confluence.updated.length], [1, 1], "pages created and updated after the second record job");
   }],
 
   ["a record job is claimed once per job id (ruling F23)", async (c) => {
@@ -680,6 +717,21 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     eq(await c.s.getSettings(other), { ...defaults(other), allowDemoRuns: false }, "a new project's row from one toggle");
     const third = c.id();
     eq(await c.s.getSettings(third), defaults(third), "the settings of a project without a saved row");
+  }],
+
+  ["the Confluence space round-trips and leaves both toggles (plan 3, Task 3; ruling F6)", async (c) => {
+    const project = c.id();
+    await c.s.updateSettings(project, { confluenceSpaceId: "4259844" });
+    eq(await c.s.getSettings(project), { ...defaults(project), confluenceSpaceId: "4259844" }, "a new project's row from the space");
+    await c.s.updateSettings(project, { independentApproval: false });
+    await c.s.updateSettings(project, { allowDemoRuns: false });
+    eq(await c.s.getSettings(project), { projectId: project, independentApproval: false, allowDemoRuns: false, confluenceSpaceId: "4259844" }, "after both toggles");
+    await c.s.updateSettings(project, { confluenceSpaceId: "98765" });
+    eq(await c.s.getSettings(project), { projectId: project, independentApproval: false, allowDemoRuns: false, confluenceSpaceId: "98765" }, "after another space");
+    await c.s.updateSettings(project, { confluenceSpaceId: null });
+    eq(await c.s.getSettings(project), { projectId: project, independentApproval: false, allowDemoRuns: false, confluenceSpaceId: null }, "after the space was cleared");
+    await c.s.updateSettings(project, { independentApproval: true, confluenceSpaceId: "4259844" });
+    eq(await c.s.getSettings(project), { projectId: project, independentApproval: true, allowDemoRuns: false, confluenceSpaceId: "4259844" }, "a toggle and the space at once");
   }],
 ];
 

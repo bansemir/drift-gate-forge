@@ -38,7 +38,12 @@
 //   page once. It writes nothing else and deletes nothing, as no delete scope exists. Each step's
 //   answer or error is reported, the error's status and Forge error code included, so that the site
 //   also shows what a request answers while Confluence is not connected (F24 item 5). It writes as
-//   the app, so it needs the actor's canEdit on the work item, as `attach` does).
+//   the app, so it needs the actor's canEdit on the work item, as `attach` does);
+// - since plan 3, Task 3: `pageRenderProbe` (renderProbe.ts: as the app, ONE record page built by
+//   buildRecordPage from a synthetic record, into the space `space` of the payload, a space id or key;
+//   `language` `abap`, `text` or `none` for the code macro, `person` `mention`, `profile` or `text`, and
+//   with `targetBytes` one full page of about that many request bytes without the budget's fallback.
+//   The same variant again updates its page. It writes as the app, so it needs the actor's canEdit).
 import { randomBytes } from "node:crypto";
 import { CATALOG_VERSION, defaultWaveConfig, ENGINE_VERSION } from "../../engine";
 import { deleteByPrefix, forgeSql, objKey, SqlStore, type SqlExecutor } from "../adapters/sqlStore";
@@ -57,6 +62,8 @@ import { makeForgeDeps } from "./deps";
 import { devChecksOn } from "./devChecks";
 import { migrations } from "./migrations";
 import { forgeProbeEnv, READ_PROBE_PREFIX, readProbe, type ProbeEnv } from "./readProbe";
+import { MAX_PROBE_BYTES, MIN_PROBE_BYTES, probePage, writeProbePage } from "./renderProbe";
+import type { PageStyle } from "../domain/recordPage";
 
 export const CONTRACT_PREFIX = "contract-";
 export { COST_PREFIX, READ_PROBE_PREFIX };
@@ -67,8 +74,8 @@ export type DiagContext = ResolverContext;
 /** What `attach` and `mirror` need of the Jira gateway (ForgeJiraGateway, as the app). */
 export type DiagGateway = Pick<ForgeJiraGateway, "attachText" | "readMirror" | "writeMirrorValue">;
 
-/** What `contexts` and `confluenceProbe` need of the Confluence gateway (ForgeConfluenceGateway, as the app; plan 3, Task 1). */
-export type DiagConfluence = Pick<ForgeConfluenceGateway, "connected" | "createPage" | "updatePage" | "spaceAsApp">;
+/** What `contexts`, `confluenceProbe` and `pageRenderProbe` need of the Confluence gateway (ForgeConfluenceGateway, as the app; plan 3, Tasks 1 and 3). */
+export type DiagConfluence = Pick<ForgeConfluenceGateway, "connected" | "createPage" | "updatePage" | "findPageByTitle" | "spaceAsApp">;
 
 /** The fixed text `attach` uploads: small, Markdown, with characters outside ASCII to show that UTF-8 arrives (escaped here, ruling F19). */
 export const DIAG_ATTACH_TEXT =
@@ -173,6 +180,8 @@ export async function runDiag(payload: unknown, context: DiagContext | undefined
         return await contextsCheck(env, context);
       case "confluenceProbe":
         return await confluenceProbe(env, context, p.space);
+      case "pageRenderProbe":
+        return await pageRenderProbe(env, context, p);
       default:
         return { ok: false, error: `unknown check ${JSON.stringify(p.check ?? null)}` };
     }
@@ -273,6 +282,42 @@ async function confluenceProbe(env: DiagEnv, context: DiagContext, space: unknow
   }
   if (pageId === null) out.update = "skipped: no page created";
   return out;
+}
+
+const CODE_LANGUAGES: Readonly<Record<string, PageStyle["codeLanguage"]>> = { abap: "abap", text: "text", none: null };
+const PERSONS: Readonly<Record<string, PageStyle["person"]>> = { mention: "mention", profile: "profile", text: "text" };
+
+/**
+ * The record page on the site (plan 3, Task 3; renderProbe.ts): as the app, one page of a synthetic
+ * record in `space`, in the probe's style, or a full page of about `targetBytes` request bytes; the same
+ * variant again writes a new version of its page. Answers the space, the style, the title, the level,
+ * the request bytes and the page, or the step that failed with its error (status included).
+ */
+async function pageRenderProbe(env: DiagEnv, context: DiagContext, p: Record<string, unknown>) {
+  const space = typeof p.space === "string" ? p.space.trim() : "";
+  if (!SPACE_RE.test(space)) return { ok: false, error: "space must be a Confluence space id or key" };
+  const language = p.language === undefined ? "none" : p.language;
+  if (typeof language !== "string" || !Object.hasOwn(CODE_LANGUAGES, language)) return { ok: false, error: "language must be abap, text or none" };
+  const personKey = p.person === undefined ? "mention" : p.person;
+  if (typeof personKey !== "string" || !Object.hasOwn(PERSONS, personKey)) return { ok: false, error: "person must be mention, profile or text" };
+  const target = p.targetBytes;
+  if (target !== undefined && (typeof target !== "number" || !Number.isInteger(target) || target < MIN_PROBE_BYTES || target > MAX_PROBE_BYTES)) {
+    return { ok: false, error: `targetBytes must be a whole number from ${MIN_PROBE_BYTES} to ${MAX_PROBE_BYTES}` };
+  }
+  // writes as the app: only for a user who may edit the work item
+  const actor = await env.actor(context);
+  if (!actor.canEdit) return NOT_PERMITTED;
+  const g = env.confluence();
+  const found = await g.spaceAsApp(space);
+  if (found === null) return { ok: false, error: `the space ${space} was not found` };
+  const style: PageStyle = { codeLanguage: CODE_LANGUAGES[language]!, person: PERSONS[personKey]! };
+  const now = env.deps().clock.now();
+  const page = probePage({
+    space: found, style, targetBytes: typeof target === "number" ? target : null, issueKey: issueFromContext(context)?.key ?? "PROBE-1", accountId: actor.accountId, now,
+  });
+  const out = { space: found, style, title: page.title, level: page.level, requestBytes: page.requestBytes, ...(typeof target === "number" ? { targetBytes: target } : {}) };
+  const written = await writeProbePage(g, found.id, page.title, page.body, now);
+  return written.ok ? { ok: true, ...out, action: written.action, page: written.page } : { ok: false, ...out, action: written.action, error: errorView(written.error) };
 }
 
 /** What the settings page's admin check sees for this context (plan 2, Task 13). Reads only. */
@@ -386,7 +431,7 @@ async function costCheck(env: DiagEnv, context: DiagContext, shape: unknown) {
     startedBy: str(context.accountId) ?? "diag", startedAt: now, claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
     oldAttachmentId: null, newAttachmentId: null, oldName: `${id}-old.zip`, newName: `${id}-new.zip`, sha256Old: "", sha256New: "",
     identicalInputs: false, catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null, objectsTotal: null,
-    errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
+    errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "",
   };
   const created = await deps.store.createRun(run);
   if (!created.ok) return created;

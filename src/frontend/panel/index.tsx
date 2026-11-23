@@ -21,7 +21,8 @@ import { DecisionLine, ObjectModal } from "./ObjectModal";
 import { StartControls } from "./StartControls";
 import {
   attachmentPath, COMMENT_MAX, decisionState, DECISION_STATES, demoSteps, findingCounts, gateLine, independentApprovalLine, isActive, MAX_POLLS,
-  noticeKey, objectSubline, phaseOf, POLL_MS, inputValue, readOnPress, recordConfluenceKey, recordFileName, recordRefusalKey, type RecordWait, recordWaitStep,
+  noticeKey, objectSubline, phaseOf, POLL_MS, inputValue, readOnPress, recordConfluenceKey, recordFileName, recordNoticeIsWarning, recordNoticeKey, recordPageLink,
+  recordRefusalKey, type RecordWait, recordWaitStep,
   refusalKey, rowKey,
   runErrorText, runLines, shownNotices, summaryLines, type T, verdictAppearance, verdictKey, errorKey, waveAckArea, waveAckPayload,
 } from "./view";
@@ -85,7 +86,7 @@ const App = () => {
   // after a record was asked for: read the state every POLL_MS until the run holds a new record, at most RECORD_MAX_POLLS times
   useEffect(() => {
     if (recordWait === null || load.kind !== "ready") return;
-    const step = recordWaitStep(recordWait, load.panel.run?.recordAttachmentId ?? null);
+    const step = recordWaitStep(recordWait, load.panel.run);
     if (step !== "poll") {
       setRecordWait(null);
       setMessage(step === "arrived" ? { appearance: "success", text: t("record.done") } : { appearance: "warning", text: t("record.not_arrived") });
@@ -331,12 +332,17 @@ interface RecordSectionProps { run: PanelRun; panel: Panel; t: T; busy: boolean;
 /**
  * The acceptance record of the done run (plan 2, Task 13): the link to the attached file, and the
  * button that attaches a new one; since plan 3, Task 1, the line that Confluence is not connected,
- * here and not among the notices at the top (ruling F21).
+ * here and not among the notices at the top (ruling F21); since plan 3, Task 3, the link to the
+ * record's Confluence page (as Confluence answered it; view.ts recordPageLink), what the last record job
+ * says about the page (view.ts recordNoticeKey: being written, failed, not linked, too large, shortened)
+ * and the line that the project has no space.
  */
 function RecordSection({ run, panel, t, busy, onRecord }: RecordSectionProps) {
   const canRecord = panel.can.record;
-  if (!canRecord && run.recordAttachmentId === null) return null;
+  const page = recordPageLink(run);
+  if (!canRecord && run.recordAttachmentId === null && page === null) return null;
   const confluence = recordConfluenceKey(panel);
+  const notice = recordNoticeKey(run);
   return (
     <Stack space="space.075">
       <Text weight="medium">{t("record.heading")}</Text>
@@ -345,6 +351,15 @@ function RecordSection({ run, panel, t, busy, onRecord }: RecordSectionProps) {
           <Text size="small">{t("record.attached")}</Text>
           <Link href={attachmentPath(run.recordAttachmentId)} openNewTab>{recordFileName(run.id)}</Link>
         </Inline>
+      )}
+      {page !== null && (
+        <Inline space="space.075" alignBlock="center" shouldWrap>
+          <Text size="small">{t("record.page")}</Text>
+          <Link href={page} openNewTab>{t("record.page_open")}</Link>
+        </Inline>
+      )}
+      {notice !== null && (
+        <Text size="small" color={recordNoticeIsWarning(run) ? "color.text.warning" : "color.text.subtle"}>{t(notice)}</Text>
       )}
       <Text size="small" color="color.text.subtle">{t("record.hint")}</Text>
       {confluence !== null && <Text size="small" color="color.text.subtle">{t(confluence)}</Text>}

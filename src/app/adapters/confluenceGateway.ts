@@ -12,7 +12,10 @@
 //   its body in storage format; Confluence answers 200 with the page.
 // - updatePage: `GET /wiki/api/v2/pages/{id}` (read:page:confluence) for the current version number,
 //   then `PUT /wiki/api/v2/pages/{id}` with that number plus one (write:page:confluence). A 409 (the
-//   version moved in between) reads the version again and retries once (ruling F5).
+//   version moved in between) reads the version again and retries once (ruling F5). A page whose
+//   status is not `current` (trashed, archived) is not written and answers like a missing page (status
+//   404; plan 3, Task 3): the live reference says a PUT to a trashed page restores it without updating
+//   its body, so the record job writes a new page instead.
 // - findPageByTitle: `GET /wiki/api/v2/pages?space-id=...&title=...&status=current`
 //   (read:page:confluence), then the exact title among the answers.
 // Every other status throws, with Confluence's own error text (never page content) in the message.
@@ -177,11 +180,17 @@ export class ForgeConfluenceGateway implements ConfluenceGateway {
     return pageRefOf(await res.json(), `page in space ${spaceId}`);
   }
 
-  /** The page's current version number; throws on any status but 200 and on an answer without a positive integer version. */
+  /**
+   * The page's current version number; throws on any status but 200, with the status 404 for a page
+   * whose status is not `current`, and on an answer without a positive integer version.
+   */
   private async currentVersion(pageId: string): Promise<number> {
     const res = await this.request(route`/wiki/api/v2/pages/${pageId}`, ACCEPT_JSON);
     if (res.status !== 200) throw await failure(`page ${pageId}`, res);
     const body: unknown = await res.json();
+    if (isObject(body) && typeof body.status === "string" && body.status !== "current") {
+      throw Object.assign(new Error(`Confluence page ${pageId} is ${clip(body.status)}, not current`), { status: 404 });
+    }
     const n = isObject(body) && isObject(body.version) ? body.version.number : undefined;
     if (typeof n !== "number" || !Number.isInteger(n) || n < 1) throw new Error(`Confluence page ${pageId}: the answer names no version`);
     return n;

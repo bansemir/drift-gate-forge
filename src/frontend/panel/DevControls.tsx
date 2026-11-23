@@ -2,7 +2,8 @@
 // Task 10; the Task 9 controls without those the real panel now covers; since Task 13 also the project
 // admin read, the applied migrations and the store contract on Forge SQL; since the final fix wave the
 // read-back probe, step by step, and the VARCHAR(255) probe; since plan 3, Task 1 the installation's
-// contexts and the Confluence probe, with a field for the space). `dev` is true only in the DEVELOPMENT
+// contexts and the Confluence probe, with a field for the space; since plan 3, Task 3 the page render
+// probe in its variants and the page size probe, with a field for the request bytes). `dev` is true only in the DEVELOPMENT
 // environment (ruling F28) AND with the Forge environment variable DRIFT_GATE_DEV_CHECKS set to "on"
 // for it (final fix wave, M14; src/app/forge/devChecks.ts); absent or any other value, the controls
 // are hidden on development too. Each control calls getPanel or the dev-only `diag` resolver, which
@@ -24,11 +25,21 @@ const probeSummary = (a: ProbeAnswer) => ({
 
 type Output = null | { label: string; running: true } | { label: string; running: false; text: string };
 
+/** The page render probe's variants (plan 3, Task 3; diag pageRenderProbe): the button's text key and the payload's style fields. */
+const RENDER_PROBES: readonly (readonly [string, Readonly<Record<string, string>>])[] = [
+  ["panel.dev.renderAbap", { language: "abap" }],
+  ["panel.dev.renderText", { language: "text" }],
+  ["panel.dev.renderNone", { language: "none" }],
+  ["panel.dev.renderProfile", { language: "none", person: "profile" }],
+  ["panel.dev.renderPlain", { language: "none", person: "text" }],
+];
+
 export function DevControls({ call, t }: { call: Call; t: T }) {
   const [open, setOpen] = useState(false);
   const [out, setOut] = useState<Output>(null);
-  // the Confluence probe's space, read when the button is pressed (view.ts readOnPress)
+  // the Confluence probes' space and the size probe's bytes, read when a button is pressed (view.ts readOnPress)
   const space = useRef("");
+  const bytes = useRef("");
   const busy = out !== null && out.running;
 
   const run = (label: string, key: string, payload: Record<string, unknown> = {}) => {
@@ -112,6 +123,31 @@ export function DevControls({ call, t }: { call: Call; t: T }) {
                 onClick={readOnPress(space, (s) => run(t("panel.dev.confluenceProbe"), "diag", { check: "confluenceProbe", space: s }))}
               >
                 {t("panel.dev.confluenceProbe")}
+              </Button>
+            </Inline>
+            <Inline space="space.100" shouldWrap>
+              {RENDER_PROBES.map(([key, variant]) => (
+                <Button
+                  key={key} spacing="compact" isDisabled={busy}
+                  onClick={readOnPress(space, (s) => run(t(key), "diag", { check: "pageRenderProbe", space: s, ...variant }))}
+                >
+                  {t(key)}
+                </Button>
+              ))}
+            </Inline>
+            <Label labelFor="drift-gate-dev-bytes">{t("panel.dev.sizeBytes")}</Label>
+            <Textfield
+              id="drift-gate-dev-bytes" defaultValue="" maxLength={9} isDisabled={busy}
+              onChange={(e) => {
+                bytes.current = inputValue(e);
+              }}
+            />
+            <Inline>
+              <Button
+                spacing="compact" isDisabled={busy}
+                onClick={readOnPress(bytes, (b) => run(t("panel.dev.sizeProbe"), "diag", { check: "pageRenderProbe", space: space.current, targetBytes: Number(b.trim()) }))}
+              >
+                {t("panel.dev.sizeProbe")}
               </Button>
             </Inline>
           </Stack>

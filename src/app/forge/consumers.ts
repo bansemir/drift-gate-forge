@@ -6,9 +6,11 @@
 //   safe) or cannot finish the run after an unexpected error; such an error is passed on, so the
 //   platform redelivers the event and the guarded claim makes the retry harmless (ruling F2).
 // - `record` (plan 2, Task 13): exportRecord as the app, with the event's `jobId` (ruling F23: a
-//   redelivered event attaches nothing). An error of a read before the job's claim is passed on, so
-//   the platform redelivers the event; a failed upload is logged by exportRecord and not retried. A
-//   body without a run id, a language `en` or `de` or a job id is dropped.
+//   redelivered event attaches nothing) and, since plan 3, Task 3, its `projectId` (ruling F10: the
+//   work item's project, whose settings the record applies; none in an event queued before, or one
+//   that is not a string, and the run's project applies). An error of a read before the job's claim
+//   is passed on, so the platform redelivers the event; a failed upload is logged by exportRecord and
+//   not retried. A body without a run id, a language `en` or `de` or a job id is dropped.
 // - `cost`: the dev-only cost job of ruling F12 (costJob.ts).
 // - `contexts` (plan 3, Task 1): the dev-only contexts probe. One log line `contexts_probe` with
 //   whether the Confluence gateway counts Confluence as connected and the installation as this
@@ -59,8 +61,9 @@ export function makeRunJob(deps: () => Deps, cost: typeof runCostJob = runCostJo
         const lang = body.lang === "en" || body.lang === "de" ? body.lang : null;
         const jobId = typeof body.jobId === "string" ? body.jobId : "";
         if (runId === "" || lang === null || jobId === "") break;
-        const result = await exportRecord(deps(), runId, lang, jobId);
-        log("record_job", { runId, jobId, result, retry });
+        const projectId = typeof body.projectId === "string" && body.projectId !== "" ? body.projectId : null;
+        const result = await exportRecord(deps(), runId, lang, jobId, projectId);
+        log("record_job", { runId, jobId, projectId, result, retry });
         return;
       }
       case "cost":
