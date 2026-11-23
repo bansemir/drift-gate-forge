@@ -7,7 +7,8 @@ import { ForgeJobQueue, type JobBody } from "../../src/app/adapters/jobQueue";
 import { consoleLog, randomIds, systemClock } from "../../src/app/adapters/system";
 import { SqlStore } from "../../src/app/adapters/sqlStore";
 import { makeRunJob } from "../../src/app/forge/consumers";
-import { costShape, COST_SHAPE_IDS, COST_SHAPES } from "../../src/app/forge/costShapes";
+import { createHash } from "node:crypto";
+import { costShape, COST_SHAPE_IDS, COST_SHAPES, mixedWave, noiseComment, sourceBytes } from "../../src/app/forge/costShapes";
 import { runCostJob, timedStore, type CostEnv } from "../../src/app/forge/costJob";
 import { ForgeJiraGateway, type UploadVariant } from "../../src/app/adapters/jiraGateway";
 import { denyAllAccess, makeForgeDeps } from "../../src/app/forge/deps";
@@ -17,7 +18,7 @@ import type { Deps } from "../../src/app/ports";
 import { makeDeps, type TestDeps } from "../../src/app/testing/fakes";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
 import { fitForStorage, jsonBytes, MAX_OBJECT_BYTES, requestBytes } from "../../src/app/domain/storageFit";
-import { defaultWaveConfig, runAudit, validateArchive } from "../../src/engine";
+import { DEFAULT_LIMITS, defaultWaveConfig, runAudit, validateArchive } from "../../src/engine";
 
 const DEV = { environmentType: "DEVELOPMENT", accountId: "acct-dev", extension: { issue: { id: "10001", key: "CCR-1" }, project: { id: "10000" } } };
 
@@ -171,6 +172,9 @@ describe("diag (ruling F28)", () => {
       listMigrations: async () => [],
       projectAdminRead: async () => ({ administerProjects: true, administerJira: true, answer: "ADMINISTER_PROJECTS=true ADMINISTER=true", error: null }),
       projectAdmin: async () => true,
+      probe: () => {
+        throw new Error("the probe is tested in readProbe.test.ts");
+      },
       ...over,
     };
   }
@@ -179,7 +183,7 @@ describe("diag (ruling F28)", () => {
     const deps = makeDeps();
     const e = env(deps);
     for (const environmentType of ["PRODUCTION", "STAGING", "development", undefined]) {
-      for (const check of ["storeContract", "queue", "run", "cost", "sizeProbe", "migrations", "cleanup", "actor", "mirror", "attach", "forgeMirror", "projectAdmin"]) {
+      for (const check of ["storeContract", "queue", "run", "cost", "sizeProbe", "readProbe", "varcharProbe", "migrations", "cleanup", "actor", "mirror", "attach", "forgeMirror", "projectAdmin"]) {
         expect(await runDiag({ check, shape: "demo", runId: "r" }, { ...DEV, environmentType }, e)).toEqual({ ok: false, error: "diag is available in the development environment only" });
       }
     }
@@ -203,6 +207,12 @@ describe("diag (ruling F28)", () => {
     expect(await runDiag({ check: "projectAdmin" }, DEV, e)).toMatchObject({ ok: true, accountType: "(missing)" });
     expect(seen).toEqual(["10000", "10000"]);
     expect(await runDiag({ check: "projectAdmin" }, { ...DEV, extension: {} }, e)).toEqual({ ok: false, error: "the context names no project" });
+  });
+
+  test("cleanup deletes the rows of the contract, the cost runs and the read-back probe", async () => {
+    const e = env(makeDeps());
+    expect(await runDiag({ check: "cleanup" }, DEV, e)).toEqual({ ok: true, contract: { runs: 0 }, cost: { runs: 0 }, probe: { runs: 0 } });
+    expect(e.deleted).toEqual(["contract-", "cost-", "rprobe-"]);
   });
 
   test("an unknown check is refused", async () => {
@@ -434,6 +444,47 @@ describe("the cost job (ruling F12)", () => {
         expect(audit.wave_verdict).toBe("fail");
         expect(audit.objects).toHaveLength(400);
       }
+    }
+  }, 60_000);
+
+  // the final fix wave made waveProgram take its edits: the wave shapes keep their bytes (and so the cost table its inputs)
+  test("the wave shapes build the same bytes as before the mixed shapes were added", () => {
+    const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+    const wave400 = costShape("wave400")!.build();
+    expect([sha(wave400.old), sha(wave400.new)]).toEqual([
+      "81b3b3250fa42a8192024bcc44b547bedebea1403d0eca2cf731a9a769aeed9f", "04eb868905d86af6c08e00a4ac5e9c77d27b0e1423957706aac924038a6f3d10",
+    ]);
+  }, 60_000);
+
+  test("a mixed wave has FAIL, REVIEW and PASS objects in turn, and its comment text changes no verdict", () => {
+    for (const noise of [0, 2_000]) {
+      const input = mixedWave("t", "zct", 8, noise, "test").build();
+      const audit = runAudit(input.old, input.new, defaultWaveConfig());
+      expect(audit.objects.map((o) => [o.obj_name, o.verdict, o.change])).toEqual([
+        ["ZCT00000", "fail", "changed"], ["ZCT00001", "review", "changed"], ["ZCT00002", "pass", "changed"], ["ZCT00003", "pass", "unchanged"],
+        ["ZCT00004", "fail", "changed"], ["ZCT00005", "review", "changed"], ["ZCT00006", "pass", "changed"], ["ZCT00007", "pass", "unchanged"],
+      ]);
+      expect(audit.objects[1]!.findings.map((f) => f.rule_id)).toEqual(["DR-STR-001"]);
+    }
+  }, 60_000);
+
+  test("the noise comment is ASCII comment lines of at least the bytes asked for, the same for a seed, different for another", () => {
+    const a = noiseComment(7, 1_000);
+    expect(a.length).toBeGreaterThanOrEqual(1_000);
+    expect(a.length).toBeLessThan(1_000 + 80);
+    expect(a.split("\n").filter((l) => l !== "").every((l) => /^\* [A-Za-z0-9+/]{70}$/.test(l))).toBe(true);
+    expect(noiseComment(7, 1_000)).toBe(a);
+    expect(noiseComment(8, 1_000)).not.toBe(a);
+    expect(noiseComment(7, 0)).toBe("");
+  });
+
+  test("bulk1000's archives are about 19 MB, below the engine's 20 MiB, with 1,000 programs, and the engine accepts them", () => {
+    const input = costShape("bulk1000")!.build();
+    for (const [side, zip] of [["old", input.old], ["new", input.new]] as const) {
+      expect(zip.length).toBeGreaterThan(18_500_000);
+      expect(zip.length).toBeLessThan(DEFAULT_LIMITS.max_zip_bytes);
+      expect(sourceBytes(zip)).toBeLessThan(DEFAULT_LIMITS.max_decompressed_bytes);
+      validateArchive(zip, side);
     }
   }, 60_000);
 });

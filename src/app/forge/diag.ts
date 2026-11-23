@@ -23,7 +23,11 @@
 //   decision, to show on the site that the function validator ignores the mirror);
 // - since Task 13: `projectAdmin` (the context's account type, module type and project, the raw
 //   project admin read of mypermissions as the user, and projectAdminFor's answer; reads only), to
-//   show on the site what the settings page's admin check sees.
+//   show on the site what the settings page's admin check sees;
+// - since the final fix wave (phase A): `readProbe` (step `step` of the read-back probe, readProbe.ts:
+//   does the 4 MiB response limit count escaped characters?) and `varcharProbe` (how a VARCHAR(255)
+//   column takes a longer value: characters or bytes, refused or cut). Both write only rows whose run
+//   id starts with READ_PROBE_PREFIX and delete them again; `cleanup` deletes that prefix too.
 import { randomBytes } from "node:crypto";
 import { CATALOG_VERSION, defaultWaveConfig, ENGINE_VERSION } from "../../engine";
 import { deleteByPrefix, forgeSql, objKey, SqlStore, type SqlExecutor } from "../adapters/sqlStore";
@@ -39,9 +43,10 @@ import { actorFor, idOf, issueFromContext, projectAdminFor, projectFromContext, 
 import { COST_PREFIX, COST_SHAPE_IDS } from "./costShapes";
 import { makeForgeDeps } from "./deps";
 import { migrations } from "./migrations";
+import { forgeProbeEnv, READ_PROBE_PREFIX, readProbe, type ProbeEnv } from "./readProbe";
 
 export const CONTRACT_PREFIX = "contract-";
-export { COST_PREFIX };
+export { COST_PREFIX, READ_PROBE_PREFIX };
 
 /** What `diag` reads of the resolver context (the resolvers' context type, context.ts). */
 export type DiagContext = ResolverContext;
@@ -71,6 +76,8 @@ export interface DiagEnv {
   projectAdminRead: (projectId: string) => Promise<ProjectAdminReadResult>;
   /** The settings resolvers' check (projectAdminFor on Forge). */
   projectAdmin: (context: DiagContext) => Promise<boolean>;
+  /** The read-back probe's SQL, clock and ids (forgeProbeEnv over `sql` on Forge). */
+  probe: () => ProbeEnv;
 }
 
 const forgeDiagEnv = (): DiagEnv => ({
@@ -84,6 +91,7 @@ const forgeDiagEnv = (): DiagEnv => ({
   gateway: (variant) => new ForgeJiraGateway({ upload: variant }),
   projectAdminRead: (projectId) => readProjectAdmin(projectId),
   projectAdmin: (context) => projectAdminFor(context),
+  probe: () => forgeProbeEnv(forgeSql),
 });
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
@@ -109,10 +117,17 @@ export async function runDiag(payload: unknown, context: DiagContext | undefined
         return await costCheck(env, context, p.shape);
       case "sizeProbe":
         return await sizeProbe(env.sql);
+      case "readProbe":
+        return await readProbe(p.step, env.probe());
+      case "varcharProbe":
+        return await varcharProbe(env.probe());
       case "migrations":
         return { ok: true, applied: await env.listMigrations() };
       case "cleanup":
-        return { ok: true, contract: await env.deleteByPrefix(CONTRACT_PREFIX), cost: await env.deleteByPrefix(COST_PREFIX) };
+        return {
+          ok: true, contract: await env.deleteByPrefix(CONTRACT_PREFIX), cost: await env.deleteByPrefix(COST_PREFIX),
+          probe: await env.deleteByPrefix(READ_PROBE_PREFIX),
+        };
       case "actor":
         return { ok: true, accountType: typeof context.accountType === "string" ? context.accountType : null, actor: await env.actor(context) };
       case "mirror":
@@ -293,4 +308,54 @@ export async function sizeProbe(executor: SqlExecutor) {
   }
   const deleted = await executor.update("DELETE FROM object_results WHERE run_id = ?", [runId]);
   return { ok: true, limitBytes: MiB, cases: out, deleted };
+}
+
+/** The values varcharProbe writes to the VARCHAR(255) column runs.old_name: at and just above 255 characters, in characters of 1, 2 and 4 UTF-8 bytes. */
+export const VARCHAR_CASES: readonly (readonly [label: string, value: string])[] = [
+  ["ascii 255 (255 bytes)", "x".repeat(255)],
+  ["ascii 256 (256 bytes)", "x".repeat(256)],
+  ["a-umlaut 255 (510 bytes)", String.fromCodePoint(0xe4).repeat(255)],
+  ["emoji 255 (1,020 bytes)", String.fromCodePoint(0x1f600).repeat(255)],
+  ["emoji 256 (1,024 bytes)", String.fromCodePoint(0x1f600).repeat(256)],
+];
+
+const VARCHAR_INSERT =
+  "INSERT INTO runs (run_id, issue_id, issue_key, project_id, status, is_demo, started_by, started_at, config, old_name, new_name, " +
+  "sha256_old, sha256_new, identical_inputs, catalog_version, engine_version, error_en, error_de) " +
+  "VALUES (?, ?, 'PROBE-1', ?, 'failed', 1, 'diag', ?, '{}', ?, 'probe-new.zip', '', '', 0, 'probe', 'probe', '', '')";
+
+/**
+ * How Forge SQL's TiDB takes a value for a VARCHAR(255) column (the final review's M8: are the 255
+ * characters or bytes, and is a longer value refused or cut?): one probe run row per VARCHAR_CASES
+ * entry, its `old_name` the case's value, then the stored characters and bytes read back, and the
+ * session's sql_mode where it can be read. The rows (run ids under READ_PROBE_PREFIX) are deleted.
+ */
+export async function varcharProbe(env: ProbeEnv) {
+  const base = env.runId();
+  const cases: Record<string, unknown>[] = [];
+  let deleted = 0;
+  for (const [n, [label, value]] of VARCHAR_CASES.entries()) {
+    const runId = `${base}-v${n}`;
+    const chars = Array.from(value).length;
+    const bytes = new TextEncoder().encode(value).length;
+    try {
+      await env.sql.update(VARCHAR_INSERT, [runId, runId, `${READ_PROBE_PREFIX}project`, env.isoNow(), value]);
+      const rows = await env.sql.select<{ chars: number | string; bytes: number | string }>(
+        "SELECT CHAR_LENGTH(old_name) AS chars, OCTET_LENGTH(old_name) AS bytes FROM runs WHERE run_id = ?", [runId],
+      );
+      cases.push({ label, chars, bytes, ok: true, storedChars: Number(rows[0]?.chars ?? -1), storedBytes: Number(rows[0]?.bytes ?? -1) });
+    } catch (err) {
+      const e = err as { code?: unknown };
+      cases.push({ label, chars, bytes, ok: false, code: typeof e.code === "string" ? e.code : null, error: message(err).slice(0, 300) });
+    }
+    deleted += await env.sql.update("DELETE FROM runs WHERE run_id = ?", [runId]);
+  }
+  let sqlMode: string;
+  try {
+    const rows = await env.sql.select<{ m: string }>("SELECT @@SESSION.sql_mode AS m", []);
+    sqlMode = String(rows[0]?.m ?? "");
+  } catch (err) {
+    sqlMode = `(not readable: ${message(err).slice(0, 200)})`;
+  }
+  return { ok: true, column: "runs.old_name VARCHAR(255)", cases, sqlMode, deleted };
 }

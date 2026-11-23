@@ -170,6 +170,10 @@ const RUN_COLUMNS = [
 ] as const;
 const RUN_SELECT = `SELECT ${RUN_COLUMNS.join(", ")} FROM runs`;
 const ROW_COLUMNS = "run_id, seq, obj_type, obj_name, change_kind, verdict, fails, reviews, infos, not_audited, file_hash_old, file_hash_new";
+/** getRun's statement (exported for the read-back probe, diag readProbe, which reads with exactly it). */
+export const GET_RUN_SQL = `${RUN_SELECT} WHERE run_id = ?`;
+/** listObjectRows' statement (exported for the read-back probe, as GET_RUN_SQL). */
+export const LIST_OBJECT_ROWS_SQL = `SELECT ${ROW_COLUMNS} FROM object_results WHERE run_id = ? ORDER BY seq, obj_key`;
 const DECISION_COLUMNS = "decision_id, run_id, obj_type, obj_name, decision, account_id, decided_at, comment, self_approval";
 
 /** ready()'s probe: the column of the last migration (migrations.ts v008_runs_record_job). */
@@ -389,7 +393,7 @@ export class SqlStore implements Store {
   }
 
   async getRun(id: string): Promise<Run | null> {
-    const rows = await this.read<RunRow>(`${RUN_SELECT} WHERE run_id = ?`, [id]);
+    const rows = await this.read<RunRow>(GET_RUN_SQL, [id]);
     return rows[0] ? runOf(rows[0]) : null;
   }
 
@@ -476,7 +480,7 @@ export class SqlStore implements Store {
   }
 
   async listObjectRows(runId: string): Promise<ObjectRow[]> {
-    const rows = await this.read<ObjectRowRow>(`SELECT ${ROW_COLUMNS} FROM object_results WHERE run_id = ? ORDER BY seq, obj_key`, [runId]);
+    const rows = await this.read<ObjectRowRow>(LIST_OBJECT_ROWS_SQL, [runId]);
     return rows.map(rowOf);
   }
 

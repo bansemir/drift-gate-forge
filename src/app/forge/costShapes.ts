@@ -8,7 +8,10 @@
 // are rebuilt from the table's descriptions; where a description leaves the content open (which
 // statements a changed program changes), the choice is written next to the shape. The same builders
 // run on the build machine (tools/cost-local.cjs), so the Forge figures are compared with local
-// figures of identical bytes, not with the README's.
+// figures of identical bytes, not with the README's. Since the final fix wave two shapes are also
+// pairs to attach on the site (tools/write-pairs.cjs writes them to files): `mixed1000`, a wave of
+// FAIL, REVIEW and PASS objects, and `bulk1000`, the same wave with pseudo-random comment text that
+// makes the larger archive about 19 MB.
 import { unzipSync, zipSync, type Zippable } from "fflate";
 
 const encoder = new TextEncoder();
@@ -56,6 +59,9 @@ function* program(name: string, source: string, withXml: boolean): Generator<rea
 
 const pad = (n: number, width: number): string => String(n).padStart(width, "0");
 
+/** The comment text per program of the shape bulk1000, chosen so that its larger archive is about 19 MB (below the engine's 20 MiB). */
+const BULK_NOISE_BYTES = 23_000;
+
 // ---- the shapes ----------------------------------------------------------------------------------
 
 /** Every cost run's id (and work item id) starts with this; the cost job refuses any other run, and `diag` cleans up by it. */
@@ -75,22 +81,29 @@ function smallProgram(i: number, changed: boolean): string {
 /** FORMs per program of the wave shapes: 57 FORMs give about 24.85 KB of source, as the README's wave (99.4 MB for 4,000 programs). */
 const WAVE_FORMS = 57;
 
+/** What the new side of a wave program changes (waveProgram). */
+interface WaveEdits { dropConjunct: boolean; removeAuth: boolean; changeAssign: boolean; renameLast: boolean }
+const NO_EDITS: WaveEdits = { dropConjunct: false, removeAuth: false, changeAssign: false, renameLast: false };
+/** A changed program of the wave shapes: every edit, FAIL (DR-DB-002, DR-AUTH-001). */
+const ALL_EDITS: WaveEdits = { dropConjunct: true, removeAuth: true, changeAssign: true, renameLast: true };
+
 /**
- * One program of the wave shapes: FORMs with an AUTHORITY-CHECK of an object unique to the FORM, a
- * SELECT with three WHERE conjuncts and two assignments. A changed program (every third) drops the
- * conjunct `AND loekz = @space` in the FORMs j % 15 == 0 (DR-DB-002), removes the AUTHORITY-CHECK and
- * its sy-subrc test in the FORMs j % 15 == 1 (DR-AUTH-001: the text is unique, so it is found nowhere
- * else in the wave), changes an assignment in the FORMs j % 15 == 2 and renames its last FORM: the
- * README's "a WHERE conjunct dropped, an AUTHORITY-CHECK removed, assignments changed, a FORM renamed".
+ * One program of the wave shapes, `REPORT <name>`: FORMs with an AUTHORITY-CHECK of an object unique
+ * to the FORM, a SELECT with three WHERE conjuncts and two assignments. A changed program of the wave
+ * shapes (every third, ALL_EDITS) drops the conjunct `AND loekz = @space` in the FORMs j % 15 == 0
+ * (DR-DB-002), removes the AUTHORITY-CHECK and its sy-subrc test in the FORMs j % 15 == 1
+ * (DR-AUTH-001: the text is unique, so it is found nowhere else in the wave), changes an assignment in
+ * the FORMs j % 15 == 2 and renames its last FORM: the README's "a WHERE conjunct dropped, an
+ * AUTHORITY-CHECK removed, assignments changed, a FORM renamed". The mixed shapes apply single edits.
  */
-function waveProgram(i: number, changed: boolean): string {
-  const parts: string[] = [`REPORT zcw${pad(i, 5)}.\nSTART-OF-SELECTION.\n`];
-  const formName = (j: number) => (changed && j === WAVE_FORMS - 1 ? `g${pad(j, 2)}` : `f${pad(j, 2)}`);
+function waveProgram(name: string, i: number, edits: WaveEdits): string {
+  const parts: string[] = [`REPORT ${name}.\nSTART-OF-SELECTION.\n`];
+  const formName = (j: number) => (edits.renameLast && j === WAVE_FORMS - 1 ? `g${pad(j, 2)}` : `f${pad(j, 2)}`);
   for (let j = 0; j < WAVE_FORMS; j += 1) parts.push(`  PERFORM ${formName(j)} USING '1000'.\n`);
   for (let j = 0; j < WAVE_FORMS; j += 1) {
-    const drop = changed && j % 15 === 0;
-    const noAuth = changed && j % 15 === 1;
-    const assign = changed && j % 15 === 2;
+    const drop = edits.dropConjunct && j % 15 === 0;
+    const noAuth = edits.removeAuth && j % 15 === 1;
+    const assign = edits.changeAssign && j % 15 === 2;
     parts.push(
       `FORM ${formName(j)} USING iv_werks TYPE werks_d.\n` +
         "  DATA lt_aufk TYPE STANDARD TABLE OF aufk.\n" +
@@ -126,7 +139,56 @@ function wave(count: number): CostShape {
   return {
     id: `wave${count}`,
     describe: `${count} programs without metadata, ${WAVE_FORMS} FORMs each (about 24.85 KB of source per program), a third changed`,
-    build: pair(programs(count, false, waveProgram, "zcw")),
+    build: pair(programs(count, false, (i, changed) => waveProgram(`zcw${pad(i, 5)}`, i, changed ? ALL_EDITS : NO_EDITS), "zcw")),
+  };
+}
+
+/**
+ * The edits of program i of the mixed shapes, in turn: every edit (FAIL), only the last FORM renamed
+ * (DR-STR-001, REVIEW), only the assignments changed (no rule: a changed object that passes), none
+ * (unchanged, PASS).
+ */
+const MIXED_EDITS: readonly WaveEdits[] = [ALL_EDITS, { ...NO_EDITS, renameLast: true }, { ...NO_EDITS, changeAssign: true }, NO_EDITS];
+
+const NOISE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const NOISE_LINE = 70;
+
+/**
+ * At least `bytes` of full-line comments (`* ` and NOISE_LINE characters of the base64 alphabet from
+ * a xorshift generator seeded with `seed`), the same on both sides of a pair: text that deflate
+ * shrinks to only about three quarters, so that it makes an archive large. No rule reads comment text
+ * that is the same on both sides.
+ */
+export function noiseComment(seed: number, bytes: number): string {
+  let x = (Math.imul(seed + 1, 2654435761) >>> 0) || 1;
+  const lines: string[] = [];
+  const codes = new Array<number>(NOISE_LINE);
+  for (let total = 0; total < bytes; total += NOISE_LINE + 3) {
+    for (let k = 0; k < NOISE_LINE; k += 1) {
+      x = (x ^ (x << 13)) >>> 0;
+      x = (x ^ (x >>> 17)) >>> 0;
+      x = (x ^ (x << 5)) >>> 0;
+      codes[k] = NOISE_ALPHABET.charCodeAt(x & 63);
+    }
+    lines.push(`* ${String.fromCharCode(...codes)}\n`);
+  }
+  return lines.join("");
+}
+
+/** A mixed wave of `count` programs (MIXED_EDITS in turn on the new side), each followed by `noiseBytes` of noiseComment. */
+export function mixedWave(id: string, prefix: string, count: number, noiseBytes: number, describe: string): CostShape {
+  return {
+    id,
+    describe,
+    build: pair((side) => {
+      const files: (readonly [string, Uint8Array])[] = [];
+      for (let i = 0; i < count; i += 1) {
+        const name = `${prefix}${pad(i, 5)}`;
+        const source = waveProgram(name, i, side === "new" ? MIXED_EDITS[i % MIXED_EDITS.length]! : NO_EDITS) + noiseComment(i, noiseBytes);
+        files.push(...program(name, source, false));
+      }
+      return archive(files);
+    }),
   };
 }
 
@@ -261,6 +323,14 @@ export const COST_SHAPES: readonly CostShape[] = [
   execSqlLine(1024 * 1024, "execsql1m"),
   execSqlLine(10 * 1024 * 1024, "execsql10m"),
   xmlMembers(1_000, "xml1000"),
+  mixedWave(
+    "mixed1000", "zcm", 1_000, 0,
+    `1,000 wave programs, in turn: every edit (FAIL), the last FORM renamed (REVIEW), the assignments changed (PASS), unchanged (PASS)`,
+  ),
+  mixedWave(
+    "bulk1000", "zcb", 1_000, BULK_NOISE_BYTES,
+    `mixed1000 with ${BULK_NOISE_BYTES} bytes of pseudo-random comment lines after each program: the larger archive is about 19 MB`,
+  ),
 ];
 
 export const COST_SHAPE_IDS: readonly string[] = ["demo", ...COST_SHAPES.map((s) => s.id)];

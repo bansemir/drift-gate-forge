@@ -1,11 +1,22 @@
 // Developer checks, shown only when getPanel says this is the development environment (`dev`),
 // collapsed below the real panel (plan 2, Task 10; the Task 9 controls without those the real panel
-// now covers; since Task 13 also the project admin read, the applied migrations and the store contract on Forge SQL). Each calls getPanel or the dev-only `diag` resolver, which refuses outside
-// DEVELOPMENT (ruling F28), and shows the answer as JSON text. Never visible in production.
+// now covers; since Task 13 also the project admin read, the applied migrations and the store contract on Forge SQL;
+// since the final fix wave the read-back probe, step by step, and the VARCHAR(255) probe). Each calls
+// getPanel or the dev-only `diag` resolver, which refuses outside DEVELOPMENT (ruling F28), and shows
+// the answer as JSON text. Never visible in production.
 import React, { useState } from "react";
 import { Button, CodeBlock, Inline, Spinner, Stack, Text } from "@forge/react";
+import { fmt } from "../shared/i18n";
 import { type Call, errorText } from "./api";
 import type { T } from "./view";
+
+/** What one step of the read-back probe answers (src/app/forge/readProbe.ts), as far as the loop reads it. */
+type ProbeAnswer = { ok?: boolean; steps?: number; cls?: string; shape?: string; complete?: boolean; largestOk?: unknown; smallestFail?: unknown; factorVsJson?: unknown; factorVsStored?: unknown };
+
+/** The figures of one step, for the summary above the full answers. */
+const probeSummary = (a: ProbeAnswer) => ({
+  cls: a.cls, shape: a.shape, complete: a.complete, largestOk: a.largestOk, smallestFail: a.smallestFail, factorVsJson: a.factorVsJson, factorVsStored: a.factorVsStored,
+});
 
 type Output = null | { label: string; running: true } | { label: string; running: false; text: string };
 
@@ -20,6 +31,26 @@ export function DevControls({ call, t }: { call: Call; t: T }) {
       (a) => setOut({ label, running: false, text: JSON.stringify(a, null, 2) }),
       (e: unknown) => setOut({ label, running: false, text: `${t("panel.dev.failed")} ${errorText(e)}` }),
     );
+  };
+
+  // the read-back probe: one diag call per step of its plan, until the answer says it was the last
+  const runProbe = async () => {
+    const label = t("panel.dev.readProbe");
+    const answers: (ProbeAnswer | { step: number; failed: string })[] = [];
+    for (let step = 0; ; step += 1) {
+      setOut({ label: fmt(t("panel.dev.probeStep"), { label, n: step + 1 }), running: true });
+      let a: ProbeAnswer;
+      try {
+        a = await call<ProbeAnswer>("diag", { check: "readProbe", step });
+      } catch (e) {
+        answers.push({ step, failed: `${t("panel.dev.failed")} ${errorText(e)}` });
+        break;
+      }
+      answers.push(a);
+      if (a.ok !== true || typeof a.steps !== "number" || step + 1 >= a.steps) break;
+    }
+    const summary = answers.map((a) => ("failed" in a ? a : probeSummary(a)));
+    setOut({ label, running: false, text: JSON.stringify({ summary, answers }, null, 2) });
   };
 
   return (
@@ -53,8 +84,17 @@ export function DevControls({ call, t }: { call: Call; t: T }) {
             <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.attachForm"), "diag", { check: "attach", variant: "formdata" })}>
               {t("panel.dev.attachForm")}
             </Button>
+            <Button spacing="compact" isDisabled={busy} onClick={() => void runProbe()}>{t("panel.dev.readProbe")}</Button>
+            <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.varcharProbe"), "diag", { check: "varcharProbe" })}>
+              {t("panel.dev.varcharProbe")}
+            </Button>
           </Inline>
-          {out !== null && out.running && <Spinner size="small" label={out.label} />}
+          {out !== null && out.running && (
+            <Inline space="space.100" alignBlock="center">
+              <Spinner size="small" label={out.label} />
+              <Text size="small">{out.label}</Text>
+            </Inline>
+          )}
           {out !== null && !out.running && (
             <Stack space="space.050">
               <Text size="small">{out.label}</Text>
