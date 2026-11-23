@@ -1,9 +1,12 @@
-// Developer checks, shown only when getPanel says this is the development environment (`dev`),
-// collapsed below the real panel (plan 2, Task 10; the Task 9 controls without those the real panel
-// now covers; since Task 13 also the project admin read, the applied migrations and the store contract on Forge SQL;
-// since the final fix wave the read-back probe, step by step, and the VARCHAR(255) probe). Each calls
-// getPanel or the dev-only `diag` resolver, which refuses outside DEVELOPMENT (ruling F28), and shows
-// the answer as JSON text. Never visible in production.
+// Developer checks, shown only when getPanel's `dev` is true, collapsed below the real panel (plan 2,
+// Task 10; the Task 9 controls without those the real panel now covers; since Task 13 also the project
+// admin read, the applied migrations and the store contract on Forge SQL; since the final fix wave the
+// read-back probe, step by step, and the VARCHAR(255) probe). `dev` is true only in the DEVELOPMENT
+// environment (ruling F28) AND with the Forge environment variable DRIFT_GATE_DEV_CHECKS set to "on"
+// for it (final fix wave, M14; src/app/forge/devChecks.ts); absent or any other value, the controls
+// are hidden on development too. Each control calls getPanel or the dev-only `diag` resolver, which
+// answers only under the same two conditions, and shows the answer as JSON text. Never visible in
+// production.
 import React, { useState } from "react";
 import { Button, CodeBlock, Inline, Spinner, Stack, Text } from "@forge/react";
 import { fmt } from "../shared/i18n";

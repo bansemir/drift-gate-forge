@@ -21,8 +21,13 @@ export interface AgentFinding {
   /** Present (true) only when the file path was not abapGit-shaped and `file` is the placeholder. */
   unusual_file?: true;
 }
+/**
+ * An object's change in an answer: the engine's change, or "not_compared" for a file of a type the
+ * engine does not compare that is present on both sides (agentChange).
+ */
+export type AgentChange = ObjectChange | "not_compared";
 export interface AgentObject {
-  type: ObjType; name: string; change: ObjectChange; verdict: ObjectVerdict; decision: DecisionKind | null; decided_by: string | null;
+  type: ObjType; name: string; change: AgentChange; verdict: ObjectVerdict; decision: DecisionKind | null; decided_by: string | null;
   findings: AgentFinding[];
   /** Present (true) only when the object name was not abapGit-shaped and `name` is the placeholder. */
   unusual_name?: true;
@@ -124,15 +129,26 @@ export function toAgentFinding(f: Finding, lang: Language): AgentFinding {
 }
 
 /**
+ * The change of an object for an answer. A file of a type the engine does not compare (`UNKNOWN`),
+ * present on both sides, is called "unchanged" by the engine without its content having been compared,
+ * so the answer says "not_compared", never "unchanged" (plan 2, Task 14). The same rule as the panel's
+ * `notCompared` (src/frontend/panel/view.ts, final fix wave M5); test/app/agent-views.test.ts pins
+ * that the two agree for every type and change. On one side only, the file keeps its change.
+ */
+export const agentChange = (type: ObjType, change: ObjectChange): AgentChange =>
+  type === "UNKNOWN" && change === "unchanged" ? "not_compared" : change;
+
+/**
  * An object as the agent sees it. `d` is the object's latest decision in the result's run (or null); a
  * decision of another run, type or object is not this object's and counts as none (fail closed). The
- * decision's comment is never part of the view. The name passes through agentName.
+ * decision's comment is never part of the view. The name passes through agentName, the change through
+ * agentChange.
  */
 export function toAgentObject(o: ObjectResult, d: Decision | null, lang: Language): AgentObject {
   const own = d !== null && d.runId === o.runId && d.objType === o.objType && d.objName === o.objName ? d : null;
   const { name, unusual_name } = agentName(o.objType, o.objName, lang);
   return {
-    type: o.objType, name, change: o.change, verdict: o.verdict, decision: own?.decision ?? null, decided_by: own?.accountId ?? null,
+    type: o.objType, name, change: agentChange(o.objType, o.change), verdict: o.verdict, decision: own?.decision ?? null, decided_by: own?.accountId ?? null,
     findings: o.audit.findings.map((f) => toAgentFinding(f, lang)),
     ...(unusual_name ? { unusual_name } : {}),
   };

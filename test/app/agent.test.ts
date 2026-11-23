@@ -14,7 +14,7 @@ import { RUN_ERROR_ACTIONS } from "../../src/app/domain/messages";
 import type { IssueRef, ObjectResult, Run } from "../../src/app/domain/types";
 import { actionHandlers, type ActionEnv } from "../../src/app/forge/actions";
 import type { IssueAccess, Store } from "../../src/app/ports";
-import { fakeAccess, fakeLog, makeDeps, type TestDeps } from "../../src/app/testing/fakes";
+import { fakeAccess, fakeJira, fakeLog, makeDeps, type TestDeps } from "../../src/app/testing/fakes";
 import type { MemoryStore } from "../../src/app/testing/memoryStore";
 import {
   agentExplainRule, agentGateStatus, agentObjectFindings, agentObjectHistory, agentOpenReviews, agentStoreOf, MAX_AGENT_FINDINGS, MAX_AGENT_OBJECTS,
@@ -22,7 +22,7 @@ import {
 } from "../../src/app/usecases/agent";
 import { decide } from "../../src/app/usecases/decide";
 import { executeRun } from "../../src/app/usecases/executeRun";
-import { startDemoRun } from "../../src/app/usecases/startRun";
+import { startDemoRun, startRun } from "../../src/app/usecases/startRun";
 import { defaultWaveConfig, DRIFT_RULES, runAudit } from "../../src/engine";
 import { buildZip, clasFiles, progFiles } from "../engine/helpers/fixtureBuilder";
 import type { Finding, ObjType } from "../../src/engine";
@@ -405,6 +405,26 @@ describe("object-findings", () => {
       expect(await agentObjectFindings(deps, viewing(), { objectName, objectType: undefined }, "en"), String(objectName)).toEqual({ ok: false, reason: "invalid_input", message: AGENT_MESSAGES.invalid_input.en });
     }
     expect(await agentObjectFindings(deps, viewing(), { objectName: "", objectType: "UNKNOWN" }, "en")).toMatchObject({ reason: "invalid_input" });
+  });
+
+  test("a file of a type the engine does not compare, on both sides, is 'not_compared', never 'unchanged' (Task 14; the panel's M5 rule)", async () => {
+    const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
+    const oldZip = buildZip({ ...progFiles("ZDEMO", "REPORT zdemo.\nWRITE 'x'.\n"), "readme.txt": enc("notes\n") });
+    const newZip = buildZip({ ...progFiles("ZDEMO", "REPORT zdemo.\nWRITE 'y'.\n"), "readme.txt": enc("notes, revised\n") });
+    const unknown = runAudit(oldZip, newZip, defaultWaveConfig()).objects.find((o) => o.obj_type === "UNKNOWN")!;
+    // the engine's word for the file, although it never compared the content (which differs here)
+    expect(unknown.change).toBe("unchanged");
+    const atts = [{ id: "1", filename: "old.zip", size: oldZip.length, created: "T" }, { id: "2", filename: "new.zip", size: newZip.length, created: "T" }];
+    const deps = makeDeps({ access: fakeAccess(ISSUES), jira: fakeJira(atts, { "1": oldZip, "2": newZip }) });
+    const r = (await startRun(deps, alice, CCR1, { oldAttachmentId: "1", newAttachmentId: "2", config: defaultWaveConfig() })) as { runId: string };
+    expect(await executeRun(deps, r.runId)).toBe("done");
+    for (const lang of ["en", "de"] as const) {
+      const a = await agentObjectFindings(deps, viewing(), { objectName: unknown.obj_name, objectType: "UNKNOWN" }, lang);
+      expect(a).toMatchObject({ ok: true, object: { type: "UNKNOWN", name: unknown.obj_name, change: "not_compared", verdict: "pass", findings: [] } });
+      expect(JSON.stringify(a)).not.toContain("unchanged");
+    }
+    // an audited object keeps the engine's change
+    expect(await agentObjectFindings(deps, viewing(), { objectName: "ZDEMO", objectType: "PROG" }, "en")).toMatchObject({ ok: true, object: { change: "changed" } });
   });
 });
 

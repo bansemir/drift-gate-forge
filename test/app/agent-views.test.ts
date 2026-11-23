@@ -1,12 +1,13 @@
 import { describe, expect, test } from "vitest";
 import { DEMO_FIXED, DEMO_NEW, DEMO_OLD } from "../../src/app/demo/demoWave";
 import {
-  ACCESS_REFUSAL, ACCESS_REFUSAL_DE, AGENT_MESSAGES, AGENT_NOTE, agentFile, agentName, GATE_REASON_TEXTS, parseIssueKey, plainFilePath, plainObjectName,
+  ACCESS_REFUSAL, ACCESS_REFUSAL_DE, AGENT_MESSAGES, AGENT_NOTE, agentChange, agentFile, agentName, GATE_REASON_TEXTS, parseIssueKey, plainFilePath, plainObjectName,
   ruleTitle, toAgentFinding, toAgentObject, toAgentRule, UNUSUAL_FILE, UNUSUAL_NAME,
 } from "../../src/app/domain/agentViews";
 import type { Decision, GateReason, ObjectResult } from "../../src/app/domain/types";
 import { defaultWaveConfig, DRIFT_RULES, runAudit } from "../../src/engine";
-import type { Finding } from "../../src/engine";
+import type { Finding, ObjectChange, ObjType } from "../../src/engine";
+import { notCompared } from "../../src/frontend/panel/view";
 import { buildZip, clasFiles, progFiles } from "../engine/helpers/fixtureBuilder";
 
 // The brief's two tests (plan 2, Task 12) come first, verbatim; the tests after them come from the
@@ -297,5 +298,42 @@ describe("archive-derived names and paths are data (the Task 12 review)", () => 
       expect(plainObjectName("CLAS", t.en)).toBe(false);
       expect(plainFilePath(t.de)).toBe(false);
     }
+  });
+});
+
+describe("files the engine does not compare (plan 2, Task 14; the panel's rule of the final fix wave, M5)", () => {
+  const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
+  const unknownResult = (change: ObjectChange): ObjectResult => {
+    const audit = { ...ZDEMO, obj_type: "UNKNOWN" as const, obj_name: "src/readme.txt", change, verdict: "pass" as const, findings: [] };
+    return result({ objType: "UNKNOWN", objName: "src/readme.txt", change, verdict: "pass", fails: 0, audit });
+  };
+
+  test("an unknown-type file on both sides reads not_compared, never unchanged; on one side its change stands", () => {
+    for (const lang of ["en", "de"] as const) {
+      expect(toAgentObject(unknownResult("unchanged"), null, lang).change).toBe("not_compared");
+      expect(toAgentObject(unknownResult("new"), null, lang).change).toBe("new");
+      expect(toAgentObject(unknownResult("deleted"), null, lang).change).toBe("deleted");
+      // an audited object that did not change stays unchanged
+      expect(toAgentObject(result({ change: "unchanged" }), null, lang).change).toBe("unchanged");
+    }
+  });
+
+  test("the same rule as the panel's for every object type and change", () => {
+    const types: ObjType[] = ["CLAS", "INTF", "PROG", "FUGR", "UNKNOWN"];
+    const changes: ObjectChange[] = ["changed", "new", "deleted", "unchanged"];
+    for (const objType of types) {
+      for (const change of changes) {
+        expect(agentChange(objType, change), `${objType} ${change}`).toBe(notCompared({ objType, change }) ? "not_compared" : change);
+      }
+    }
+  });
+
+  test("from a real audit: a file whose content differs on both sides is not_compared in the view", () => {
+    const old = buildZip({ ...progFiles("ZDEMO", "REPORT zdemo.\nWRITE 'x'.\n"), "readme.txt": enc("notes\n") });
+    const neu = buildZip({ ...progFiles("ZDEMO", "REPORT zdemo.\nWRITE 'y'.\n"), "readme.txt": enc("notes, revised\n") });
+    const o = runAudit(old, neu, defaultWaveConfig()).objects.find((x) => x.obj_type === "UNKNOWN")!;
+    expect(o.change).toBe("unchanged");
+    const v = toAgentObject(result({ objType: o.obj_type, objName: o.obj_name, change: o.change, verdict: o.verdict, audit: o }), null, "en");
+    expect(v).toMatchObject({ type: "UNKNOWN", name: o.obj_name, change: "not_compared" });
   });
 });
