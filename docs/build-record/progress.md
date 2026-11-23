@@ -2147,3 +2147,14 @@ The review approved Task 14 with six Minors. Minors 1 to 5 are fixed here. Minor
 5. E2 above: the agent part was verified on CCR-5's run of 1,000 objects (the coordinator, 2026-11-23 18:45 CET), so E2 is fully ok.
 
 Checks: `npm run lint` exit 0; the byte check prints nothing; no code changed, so no test run and no deploy.
+
+### E4 checked after the merge (2026-11-23, about 19:10 CET)
+
+The user allowed the coordinator to switch their Atlassian account language to German for this check and back afterwards. It was switched to "Deutsch" and back to "English (US)"; the time zone was not touched.
+
+- **Panel (GEC-3, dev 5.15.0):** every text is German and in the du-form, for example "GESPERRT", "Gesperrt: 1 Objekt(e) nicht bestanden. Korrigiere den Code und starte einen neuen Lauf.", "Deterministisches Heuristik-Audit mit REVIEW-Eskalation. Kein Korrektheitsbeweis.", "0 nicht verglichen", "Erzeuger (angegeben, nicht geprüft): Nicht angegeben", and the trademark line with "Andere Produktnamen sind Marken ihrer jeweiligen Inhaber.". Attachment sizes and dates use the German format ("2,3 KB · 23.11.2026, 18:29").
+- **Settings page (CCR):** German ("Drift-Gate-Einstellungen", "Unabhängige Freigabe", "Demoläufe erlauben").
+- **Jira's German permission names** (GEC's permission scheme): "Vorgänge bearbeiten" and **"Vorgänge im Workflow weitergeben"** for "Transition issues". Jira also says "Vorgang" for a work item, as the app does.
+- **Result:** the app's "weiterschalten" did not follow Jira's term (ruling P32). Four strings now use it: `notice.independent_approval`, `settings.independent_on` and `settings.demo_on` say "bearbeiten und im Workflow weitergeben", and `refuse.not_permitted` names both permissions as Jira shows them. The English texts are unchanged.
+
+E4 is ok with this change. E1 (the 19 MB pair) and E3 (a viewer without edit permission) still wait for the user.

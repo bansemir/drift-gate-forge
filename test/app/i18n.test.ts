@@ -228,7 +228,7 @@ describe("the brief's texts (plan 2, Task 10)", () => {
     ["gate.reviews_open", "Blocked: {open} review(s) waiting for a decision.", "Gesperrt: {open} Pr\u00fcfung(en) warten auf eine Entscheidung."],
     ["gate.cleared", "Cleared: every object passed or was approved.", "Freigegeben: Alle Objekte haben bestanden oder wurden freigegeben."],
     ["refuse.not_permitted", "You need permission to edit and transition this work item.",
-      "Du brauchst die Berechtigung, diesen Vorgang zu bearbeiten und weiterzuschalten."],
+      "Du brauchst f\u00fcr diesen Vorgang die Berechtigungen \u201eVorg\u00e4nge bearbeiten\u201c und \u201eVorg\u00e4nge im Workflow weitergeben\u201c."],
     ["refuse.run_in_progress", "A run is already in progress for this work item.", "F\u00fcr diesen Vorgang l\u00e4uft bereits ein Lauf."],
     ["refuse.attachment_not_on_issue", "Choose two attachments of this work item.", "W\u00e4hle zwei Anh\u00e4nge dieses Vorgangs."],
     ["refuse.not_a_zip", "Both attachments must be .zip files exported with abapGit.", "Beide Anh\u00e4nge m\u00fcssen mit abapGit exportierte .zip-Dateien sein."],
