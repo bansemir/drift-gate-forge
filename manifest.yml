@@ -15,7 +15,8 @@ modules:
   jira:workflowValidator:
     - key: drift-gate-validator
       name: "Drift Gate: acceptance cleared"
-      description: Blocks the transition until the Drift Gate acceptance verdict allows it.
+      description:
+        i18n: validator.description
       function: gate-validator
       projectTypes: ['company-managed', 'team-managed']
   sql:

@@ -171,6 +171,8 @@
   "panel.dev.mirror": "Read the aiGate property",
   "panel.dev.attachBuffer": "Attach a test file (buffer)",
   "panel.dev.attachForm": "Attach a test file (FormData)",
+  "panel.dev.forgeMirror": "Forge the aiGate property to cleared (test)",
   "panel.dev.actor": "Show my permissions",
-  "panel.dev.failed": "The call failed:"
+  "panel.dev.failed": "The call failed:",
+  "validator.description": "Blocks the transition until the Drift Gate acceptance verdict allows it."
 }

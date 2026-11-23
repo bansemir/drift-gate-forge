@@ -34,6 +34,9 @@ export function DevControls({ call, t }: { call: Call; t: T }) {
           <Inline space="space.100" shouldWrap>
             <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.state"), "getPanel")}>{t("panel.dev.state")}</Button>
             <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.mirror"), "diag", { check: "mirror" })}>{t("panel.dev.mirror")}</Button>
+            <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.forgeMirror"), "diag", { check: "forgeMirror" })}>
+              {t("panel.dev.forgeMirror")}
+            </Button>
             <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.actor"), "diag", { check: "actor" })}>{t("panel.dev.actor")}</Button>
             <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.attachBuffer"), "diag", { check: "attach", variant: "buffer" })}>
               {t("panel.dev.attachBuffer")}

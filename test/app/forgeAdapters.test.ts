@@ -127,14 +127,15 @@ describe("the consumer", () => {
 });
 
 describe("diag (ruling F28)", () => {
-  type Env = DiagEnv & { deleted: string[]; costs: string[]; uploads: { variant: UploadVariant; issueId: string; filename: string; text: string }[] };
+  type Env = DiagEnv & { forged: { issueId: string; value: unknown }[]; deleted: string[]; costs: string[]; uploads: { variant: UploadVariant; issueId: string; filename: string; text: string }[] };
   /** The user of the context may edit and transition; the gateway records uploads and answers a mirror. */
   function env(deps: TestDeps, over: Partial<DiagEnv> = {}): Env {
     const deleted: string[] = [];
     const costs: string[] = [];
     const uploads: Env["uploads"] = [];
+    const forged: Env["forged"] = [];
     return {
-      deleted, costs, uploads,
+      forged, deleted, costs, uploads,
       actor: async (context: DiagContext) => ({ accountId: String(context.accountId ?? ""), canEdit: true, canTransition: true }),
       gateway: (variant) => ({
         attachText: async (issueId, filename, text) => {
@@ -142,6 +143,7 @@ describe("diag (ruling F28)", () => {
           return String(30000 + uploads.length);
         },
         readMirror: async (issueId) => ({ status: "none", reason: "no_run", issueId }),
+        writeMirrorValue: async (issueId, value) => void forged.push({ issueId, value }),
       }),
       deps: () => deps,
       contractStore: () => new MemoryStore(),
@@ -160,7 +162,7 @@ describe("diag (ruling F28)", () => {
     const deps = makeDeps();
     const e = env(deps);
     for (const environmentType of ["PRODUCTION", "STAGING", "development", undefined]) {
-      for (const check of ["storeContract", "queue", "run", "cost", "sizeProbe", "migrations", "cleanup", "actor", "mirror", "attach"]) {
+      for (const check of ["storeContract", "queue", "run", "cost", "sizeProbe", "migrations", "cleanup", "actor", "mirror", "attach", "forgeMirror"]) {
         expect(await runDiag({ check, shape: "demo", runId: "r" }, { ...DEV, environmentType }, e)).toEqual({ ok: false, error: "diag is available in the development environment only" });
       }
     }
@@ -229,6 +231,22 @@ describe("diag (ruling F28)", () => {
     expect(await runDiag({ check: "mirror" }, { environmentType: "DEVELOPMENT" }, env(deps))).toMatchObject({ ok: false });
   });
 
+  test("forgeMirror writes {status: cleared} to the work item's aiGate property, and the validator's decision does not follow it (plan 2, Task 11)", async () => {
+    const deps = makeDeps();
+    const e = env(deps);
+    const r = await runDiag({ check: "forgeMirror" }, DEV, e);
+    expect(e.forged).toEqual([{ issueId: "10001", value: { status: "cleared" } }]);
+    expect(r).toMatchObject({
+      ok: true, issueKey: "CCR-1", property: "aiGate", written: { status: "cleared" },
+      store: { status: "none", reason: "no_run" }, validator: { result: false, reason: "no_run" },
+    });
+    expect(await runDiag({ check: "forgeMirror" }, { environmentType: "DEVELOPMENT" }, e)).toMatchObject({ ok: false });
+    expect(e.forged).toHaveLength(1);
+    const viewer = env(deps, { actor: async () => ({ accountId: "acct-dev", canEdit: false, canTransition: true }) });
+    expect(await runDiag({ check: "forgeMirror" }, DEV, viewer)).toEqual({ ok: false, reason: "not_permitted" });
+    expect(viewer.forged).toEqual([]);
+  });
+
   test("attach uploads the fixed text to the context's work item in the variant asked for, and refuses any other variant", async () => {
     const e = env(makeDeps());
     expect(await runDiag({ check: "attach", variant: "buffer" }, DEV, e)).toEqual({
@@ -278,6 +296,7 @@ describe("diag (ruling F28)", () => {
           throw new Error("Jira upload to 10001: HTTP 415 Unsupported Media Type");
         },
         readMirror: async () => null,
+        writeMirrorValue: async () => undefined,
       }),
     });
     expect(await runDiag({ check: "attach", variant: "formdata" }, DEV, e)).toEqual({ ok: false, error: "Error: Jira upload to 10001: HTTP 415 Unsupported Media Type" });

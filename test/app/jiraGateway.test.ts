@@ -90,6 +90,26 @@ describe("ForgeJiraGateway (as the app)", () => {
     expect(JSON.parse(String(calls[1]!.init!.body))).toMatchObject({ runId: null, waveVerdict: null });
   });
 
+  test("issueIdForKey resolves a key to the work item's id as the app, and throws on any other answer (plan 2, Task 11)", async () => {
+    const { calls, request } = scripted(json({ id: "10001", key: "CCR-1", fields: { summary: "s" } }), json({ errorMessages: ["gone"] }, 404), json({ key: "CCR-1" }), json({ id: "" }));
+    const g = new ForgeJiraGateway({ request });
+    expect(await g.issueIdForKey("CCR-1")).toBe("10001");
+    await expect(g.issueIdForKey("CCR-1")).rejects.toThrow(/HTTP 404/);
+    await expect(g.issueIdForKey("CCR-1")).rejects.toThrow(/names no id/);
+    await expect(g.issueIdForKey("CCR-1")).rejects.toThrow(/names no id/);
+    expect(calls[0]).toEqual({ path: "/rest/api/3/issue/CCR-1?fields=summary", init: { headers: { Accept: "application/json" } } });
+  });
+
+  test("writeMirrorValue puts the value as it is, and throws on a refusal", async () => {
+    const { calls, request } = scripted(empty(200), empty(403));
+    const g = new ForgeJiraGateway({ request });
+    await g.writeMirrorValue("10001", { status: "cleared" });
+    await expect(g.writeMirrorValue("10001", { status: "cleared" })).rejects.toThrow(/HTTP 403/);
+    expect(calls[0]!.path).toBe("/rest/api/3/issue/10001/properties/aiGate");
+    expect(calls[0]!.init).toMatchObject({ method: "PUT" });
+    expect(JSON.parse(String(calls[0]!.init!.body))).toEqual({ status: "cleared" });
+  });
+
   test("readMirror answers the property's value, null for a work item without it, and throws on another status", async () => {
     const value = { status: "none", reason: "no_run" };
     const { calls, request } = scripted(json({ key: "aiGate", value }), json({ errorMessages: ["not found"] }, 404), empty(401));

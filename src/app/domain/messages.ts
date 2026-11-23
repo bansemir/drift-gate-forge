@@ -103,3 +103,10 @@ export function validatorMessage(gate: GateState): string | null {
     }
   }
 }
+
+/**
+ * The validator's messages when the gate cannot be read (ruling F11, fail closed): the work item could
+ * not be identified, or the store (or anything else) failed. English only (ruling F24).
+ */
+export const VALIDATOR_NO_ISSUE_MESSAGE = "Drift Gate: the work item could not be identified, so the transition is blocked. Try again.";
+export const VALIDATOR_UNREADABLE_MESSAGE = "Drift Gate: the gate state could not be read. Try again.";

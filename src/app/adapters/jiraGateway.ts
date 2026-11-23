@@ -132,10 +132,36 @@ export class ForgeJiraGateway implements JiraGateway {
       status: gate.status, reason: gate.reason, runId: gate.runId, waveVerdict: gate.waveVerdict,
       fails: gate.fails, rejected: gate.rejected, openReviews: gate.openReviews, updatedAt: this.clock.now(),
     };
+    await this.putMirror(issueId, value);
+  }
+
+  private async putMirror(issueId: string, value: unknown): Promise<void> {
     const res = await this.request(route`/rest/api/3/issue/${issueId}/properties/${MIRROR_PROPERTY}`, {
       method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(value),
     });
     if (res.status !== 200 && res.status !== 201) throw await failure(`mirror of ${issueId}`, res);
+  }
+
+  /**
+   * Writes `value` as it is to the mirror property. Not part of the port: only the dev-only `diag`
+   * check `forgeMirror` uses it (Task 11), to show on the site that the workflow validator reads the
+   * store and ignores this property.
+   */
+  async writeMirrorValue(issueId: string, value: unknown): Promise<void> {
+    await this.putMirror(issueId, value);
+  }
+
+  /**
+   * The id of the work item with the key `issueKey` (`GET /rest/api/3/issue/{key}?fields=summary`, as
+   * the app). Not part of the port: the workflow validator's payload carries the key only, and the
+   * store is keyed by the id. Throws on any status but 200 and on an answer without a string id.
+   */
+  async issueIdForKey(issueKey: string): Promise<string> {
+    const res = await this.request(route`/rest/api/3/issue/${issueKey}?fields=summary`, { headers: { Accept: "application/json" } });
+    if (res.status !== 200) throw await failure(`work item ${issueKey}`, res);
+    const body: unknown = await res.json();
+    if (!isObject(body) || typeof body.id !== "string" || body.id === "") throw new Error(`Jira work item ${issueKey}: the answer names no id`);
+    return body.id;
   }
 
   /**

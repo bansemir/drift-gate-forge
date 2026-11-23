@@ -17,7 +17,10 @@
 //   in the upload variant `variant`, `buffer` or `formdata`, so that the site shows which form works
 //   before the record of Task 13 relies on it). Both act as the app, so both first require the
 //   actor's canEdit on the work item (the Task 9 review), and answer `not_permitted` otherwise, as
-//   `queue` does through startDemoRun.
+//   `queue` does through startDemoRun;
+// - since Task 11: `forgeMirror` (writes {"status":"cleared"} to the work item's aiGate property as
+//   the app, same canEdit rule, and answers the property, the store's gate and the validator's
+//   decision, to show on the site that the function validator ignores the mirror).
 import { randomBytes } from "node:crypto";
 import { CATALOG_VERSION, defaultWaveConfig, ENGINE_VERSION } from "../../engine";
 import { deleteByPrefix, forgeSql, objKey, SqlStore, type SqlExecutor } from "../adapters/sqlStore";
@@ -28,6 +31,7 @@ import type { Deps, Store } from "../ports";
 import { runStoreContract } from "../testing/storeContract";
 import { gateForIssue } from "../usecases/common";
 import { startDemoRun } from "../usecases/startRun";
+import { transitionCheck } from "../usecases/transition";
 import { actorFor, issueFromContext, type ResolverContext } from "./context";
 import { COST_PREFIX, COST_SHAPE_IDS } from "./costShapes";
 import { makeForgeDeps } from "./deps";
@@ -40,7 +44,7 @@ export { COST_PREFIX };
 export type DiagContext = ResolverContext;
 
 /** What `attach` and `mirror` need of the Jira gateway (ForgeJiraGateway, as the app). */
-export type DiagGateway = Pick<ForgeJiraGateway, "attachText" | "readMirror">;
+export type DiagGateway = Pick<ForgeJiraGateway, "attachText" | "readMirror" | "writeMirrorValue">;
 
 /** The fixed text `attach` uploads: small, Markdown, with characters outside ASCII to show that UTF-8 arrives (escaped here, ruling F19). */
 export const DIAG_ATTACH_TEXT =
@@ -106,6 +110,8 @@ export async function runDiag(payload: unknown, context: DiagContext | undefined
         return await mirrorCheck(env, context);
       case "attach":
         return await attachCheck(env, context, p.variant);
+      case "forgeMirror":
+        return await forgeMirrorCheck(env, context);
       default:
         return { ok: false, error: `unknown check ${JSON.stringify(p.check ?? null)}` };
     }
@@ -146,6 +152,27 @@ async function mirrorCheck(env: DiagEnv, context: DiagContext) {
   if (!(await env.actor(context)).canEdit) return NOT_PERMITTED;
   const [mirror, store] = await Promise.all([env.gateway("buffer").readMirror(issue.id), gateForIssue(env.deps(), issue.id)]);
   return { ok: true, issueKey: issue.key, property: "aiGate", mirror, store };
+}
+
+/** The value `forgeMirror` writes to the issue property aiGate: a mirror that says cleared (plan 2, Task 11). */
+export const FORGED_MIRROR_VALUE = { status: "cleared" } as const;
+
+/**
+ * Writes {"status":"cleared"} to the work item's aiGate property as the app, then answers the property
+ * read back next to the store's gate and what the workflow validator decides for the work item now
+ * (transitionCheck, the validator's own use case): the site shows that a forged mirror changes nothing,
+ * because the validator reads the store (ruling F3). Writes as the app, so, like `mirror` and `attach`,
+ * only for a user who may edit the work item. The next change of the gate overwrites the forged value.
+ */
+async function forgeMirrorCheck(env: DiagEnv, context: DiagContext) {
+  const issue = issueFromContext(context);
+  if (!issue) return { ok: false, error: "the context names no work item" };
+  if (!(await env.actor(context)).canEdit) return NOT_PERMITTED;
+  const gateway = env.gateway("buffer");
+  await gateway.writeMirrorValue(issue.id, FORGED_MIRROR_VALUE);
+  const deps = env.deps();
+  const [mirror, store, validator] = await Promise.all([gateway.readMirror(issue.id), gateForIssue(deps, issue.id), transitionCheck(deps, issue.id, issue.key)]);
+  return { ok: true, issueKey: issue.key, property: "aiGate", written: FORGED_MIRROR_VALUE, mirror, store, validator };
 }
 
 /** Attaches DIAG_ATTACH_TEXT to the current work item in the upload variant asked for (ruling F10). */

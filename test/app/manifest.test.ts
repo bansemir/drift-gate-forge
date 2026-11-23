@@ -3,7 +3,6 @@ import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { JOB_QUEUE } from "../../src/app/adapters/jobQueue";
 import { MIGRATION_QUEUE } from "../../src/app/forge/migrations";
-import { validate } from "../../src/app/forge/validator";
 import * as index from "../../src/index";
 
 const manifest = () => parse(readFileSync("manifest.yml", "utf8"));
@@ -52,10 +51,13 @@ test("the workflow validator is a function-type module whose handler is exported
   expect(m.permissions.scopes).toEqual(["read:jira-work", "write:jira-work"]);
 });
 
-test("the spike validator returns its fixed result", () => {
-  const r = validate({ issue: { key: "PLAT-1" } }, {});
-  expect(r.errorMessage).toBe("Drift Gate spike: blocked.");
-  expect(typeof r.result).toBe("boolean");
+test("the validator's description is a translation key with a text in both languages (plan 2, Task 11)", () => {
+  const v = manifest().modules["jira:workflowValidator"][0];
+  expect(v.description).toEqual({ i18n: "validator.description" });
+  const en = JSON.parse(readFileSync("locales/en-US.json", "utf8"));
+  const de = JSON.parse(readFileSync("locales/de-DE.json", "utf8"));
+  expect(en["validator.description"]).toBe("Blocks the transition until the Drift Gate acceptance verdict allows it.");
+  expect(String(de["validator.description"]).trim()).not.toBe("");
 });
 
 type Fn = { key: string; handler: string; timeoutSeconds?: number; runtime?: { memoryMB?: number } };

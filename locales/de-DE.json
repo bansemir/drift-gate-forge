@@ -171,6 +171,8 @@
   "panel.dev.mirror": "Eigenschaft aiGate lesen",
   "panel.dev.attachBuffer": "Testdatei anhängen (Buffer)",
   "panel.dev.attachForm": "Testdatei anhängen (FormData)",
+  "panel.dev.forgeMirror": "Eigenschaft aiGate auf „cleared“ fälschen (Test)",
   "panel.dev.actor": "Meine Berechtigungen anzeigen",
-  "panel.dev.failed": "Der Aufruf ist fehlgeschlagen:"
+  "panel.dev.failed": "Der Aufruf ist fehlgeschlagen:",
+  "validator.description": "Blockiert den Übergang, bis das Abnahmeergebnis von Drift Gate ihn erlaubt."
 }
