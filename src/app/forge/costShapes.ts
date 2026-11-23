@@ -58,6 +58,9 @@ const pad = (n: number, width: number): string => String(n).padStart(width, "0")
 
 // ---- the shapes ----------------------------------------------------------------------------------
 
+/** Every cost run's id (and work item id) starts with this; the cost job refuses any other run, and `diag` cleans up by it. */
+export const COST_PREFIX = "cost-";
+
 /** A built shape: both archives. */
 export interface CostInput { old: Uint8Array; new: Uint8Array }
 export interface CostShape { id: string; describe: string; build(): CostInput }

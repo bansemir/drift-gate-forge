@@ -20,12 +20,12 @@ import type { Run } from "../domain/types";
 import type { Deps, Store } from "../ports";
 import { runStoreContract } from "../testing/storeContract";
 import { startDemoRun } from "../usecases/startRun";
-import { COST_SHAPE_IDS } from "./costShapes";
+import { COST_PREFIX, COST_SHAPE_IDS } from "./costShapes";
 import { makeForgeDeps } from "./deps";
 import { migrations } from "./migrations";
 
 export const CONTRACT_PREFIX = "contract-";
-export const COST_PREFIX = "cost-";
+export { COST_PREFIX };
 
 /** What `diag` reads of the resolver context. */
 export interface DiagContext {

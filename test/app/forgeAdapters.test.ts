@@ -249,6 +249,26 @@ describe("the cost job (ruling F12)", () => {
     expect(lines.map((l) => (JSON.parse(l) as { event: string }).event)).toEqual(["cost_redelivered"]);
   });
 
+  test("a run whose id is not a cost run's is refused: nothing is built, audited or deleted", async () => {
+    const deps = makeDeps();
+    await deps.store.createRun(queuedRun(deps, { id: "r-real", issueId: "10001" }));
+    const deleted: string[] = [];
+    const lines: string[] = [];
+    const original = console.log;
+    console.log = (line: unknown) => void lines.push(String(line));
+    try {
+      await runCostJob(deps, "r-real", "demo", devEnv(deleted));
+    } finally {
+      console.log = original;
+    }
+    expect(await deps.store.getRun("r-real")).toMatchObject({ status: "queued", claimedAt: null });
+    expect(await deps.store.listObjectRows("r-real")).toEqual([]);
+    expect(deleted).toEqual([]);
+    expect(lines.map((l) => JSON.parse(l) as { event: string; reason: string })).toEqual([
+      { event: "cost_refused", runId: "r-real", shape: "demo", reason: "not a cost run (its id does not start with cost-)" },
+    ]);
+  });
+
   test("the timed store counts the calls and their time and changes no answer", async () => {
     const acc = { ms: 0, calls: 0 };
     const s = timedStore(new MemoryStore(), acc);

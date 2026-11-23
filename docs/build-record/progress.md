@@ -1503,6 +1503,13 @@ Branch `feat/forge-cut-a`. The first adapters: the `Store` on Forge SQL, its sch
 
 **Verification after the fixes.** Under Node 24.22.3: `npm test` 6,529 passed in 32 files (+5 `run.test.ts`, +5 `sqlStore.test.ts`; `forgeAdapters.test.ts` also validates `backslash200k`); `npm run typecheck` and `npm run lint` exit 0; `npm run forge:lint` "No issues found."; the byte check prints nothing. `npx forge deploy -e development --non-interactive`: **4.2.0** (no module or scope change, no approval), eligible for Runs on Atlassian; `forge install list`: version 4, Up-to-date.
 
+**Site re-check of 4.2.0 (the coordinator, 2026-11-23, about 01:22 to 01:27Z, CCR-1).**
+- **P15 verified on Forge:** the cost job `backslash200k` (run `cost-627293bcf2b37132`) ended `done`, wave verdict FAIL, in 0.56 s. The same audit (801,245 bytes of JSON, 1,601,351 in the request) is one that Forge SQL refused as "request entity too large" before P15; now it is stored with shortened excerpts.
+- **P17 verified on Forge:** the cost job `execsql1m` (run `cost-330001e99d142263`) ended `done`, wave verdict PASS, after 277.7 s. The log has exactly one `sql_resent_after_transport_failure` line (statement `INSERT INTO object_results ...`, "fetch failed"): the first request after the engine call was lost again, as in the 4.1.0 run, and was resent. There is no `run_failed_unexpectedly`.
+- The diagnostic rows were deleted again (`cleanup`).
+
+**After the review (coordinator's minor items).** The cost job now refuses a run whose id does not start with `cost-` (`COST_PREFIX`, moved to `costShapes.ts`, re-exported by `diag.ts`). It logs `cost_refused`, then neither builds, audits nor deletes anything, so it can never audit over a real run or delete a real run's rows. Test in `forgeAdapters.test.ts` (+1); a mutant without the check fails it. The README's "On Forge" section gives the upload-limit wave's total, about 225 s (144 s engine, 81 s storing 4,000 objects), and the 4.2.0 re-check. `npm test` 6,530 passed in 32 files; typecheck, lint and the byte check are clean; deployed to development as 4.3.0 (runtime code changed).
+
 **For later tasks.**
 - Task 9: replace `notWiredJira` and `denyAllAccess` with the real gateway and access check; remove the spike button and the temporary diagnostic controls of the panel (the `diag` resolver stays, development only); `actorFor` replaces `queue`'s development actor.
 - Task 13: the record job (`kind: "record"`) is dropped by the consumer until then.

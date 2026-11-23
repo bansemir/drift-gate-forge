@@ -10,7 +10,7 @@ import { getAppContext } from "@forge/api";
 import { deleteRunResults } from "../adapters/sqlStore";
 import type { Deps, Store } from "../ports";
 import { executeRun } from "../usecases/executeRun";
-import { costShape, sourceBytes } from "./costShapes";
+import { COST_PREFIX, costShape, sourceBytes } from "./costShapes";
 
 const MB = 1024 * 1024;
 
@@ -66,8 +66,16 @@ export interface CostEnv {
 
 const forgeCostEnv: CostEnv = { environmentType: forgeEnvironmentType, deleteResults: (runId) => deleteRunResults(runId) };
 
-/** The cost job of run `runId` for shape `shapeId` ("demo": the bundled demo's step 1). Never throws for a refused or redelivered job. */
+/**
+ * The cost job of run `runId` for shape `shapeId` ("demo": the bundled demo's step 1). Never throws
+ * for a refused or redelivered job. It refuses a run whose id does not start with COST_PREFIX, so
+ * that it can never audit over a real run or delete a real run's rows.
+ */
 export async function runCostJob(deps: Deps, runId: string, shapeId: string, env: CostEnv = forgeCostEnv): Promise<void> {
+  if (!runId.startsWith(COST_PREFIX)) {
+    log("cost_refused", { runId, shape: shapeId, reason: `not a cost run (its id does not start with ${COST_PREFIX})` });
+    return;
+  }
   if (env.environmentType() !== "DEVELOPMENT") {
     log("cost_refused", { runId, shape: shapeId, reason: "development environment only" });
     return;
