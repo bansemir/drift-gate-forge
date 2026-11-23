@@ -181,6 +181,7 @@
   "panel.dev.attachForm": "Testdatei anhängen (FormData)",
   "panel.dev.forgeMirror": "Eigenschaft aiGate auf „cleared“ fälschen (Test)",
   "panel.dev.actor": "Meine Berechtigungen anzeigen",
+  "panel.dev.projectAdmin": "Meine Projektadmin-Berechtigung anzeigen",
   "panel.dev.migrations": "Angewendete Migrationen anzeigen",
   "panel.dev.contract": "Store-Vertrag ausführen (Forge SQL)",
   "panel.dev.failed": "Der Aufruf ist fehlgeschlagen:",

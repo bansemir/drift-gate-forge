@@ -169,6 +169,8 @@ describe("diag (ruling F28)", () => {
       },
       sql: { select: async () => [], update: async () => 1 },
       listMigrations: async () => [],
+      projectAdminRead: async () => ({ administerProjects: true, answer: "ADMINISTER_PROJECTS=true ADMINISTER=true", error: null }),
+      projectAdmin: async () => true,
       ...over,
     };
   }
@@ -177,7 +179,7 @@ describe("diag (ruling F28)", () => {
     const deps = makeDeps();
     const e = env(deps);
     for (const environmentType of ["PRODUCTION", "STAGING", "development", undefined]) {
-      for (const check of ["storeContract", "queue", "run", "cost", "sizeProbe", "migrations", "cleanup", "actor", "mirror", "attach", "forgeMirror"]) {
+      for (const check of ["storeContract", "queue", "run", "cost", "sizeProbe", "migrations", "cleanup", "actor", "mirror", "attach", "forgeMirror", "projectAdmin"]) {
         expect(await runDiag({ check, shape: "demo", runId: "r" }, { ...DEV, environmentType }, e)).toEqual({ ok: false, error: "diag is available in the development environment only" });
       }
     }
@@ -186,6 +188,21 @@ describe("diag (ruling F28)", () => {
     expect(e.deleted).toEqual([]);
     expect(e.costs).toEqual([]);
     expect(e.uploads).toEqual([]);
+  });
+
+  test("projectAdmin answers what the settings page's admin check sees for this context, reading only (plan 2, Task 13)", async () => {
+    const seen: string[] = [];
+    const e = env(makeDeps(), {
+      projectAdminRead: async (projectId) => ((seen.push(projectId)), { administerProjects: false, answer: "ADMINISTER_PROJECTS=false ADMINISTER=true", error: null }),
+      projectAdmin: async () => false,
+    });
+    expect(await runDiag({ check: "projectAdmin" }, { ...DEV, accountType: "licensed" }, e)).toEqual({
+      ok: true, accountType: "licensed", extensionType: null, projectId: "10000",
+      read: { administerProjects: false, answer: "ADMINISTER_PROJECTS=false ADMINISTER=true", error: null }, projectAdmin: false,
+    });
+    expect(await runDiag({ check: "projectAdmin" }, DEV, e)).toMatchObject({ ok: true, accountType: "(missing)" });
+    expect(seen).toEqual(["10000", "10000"]);
+    expect(await runDiag({ check: "projectAdmin" }, { ...DEV, extension: {} }, e)).toEqual({ ok: false, error: "the context names no project" });
   });
 
   test("an unknown check is refused", async () => {

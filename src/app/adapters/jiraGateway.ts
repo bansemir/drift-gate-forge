@@ -13,7 +13,8 @@
 // - readMyPermissions: EDIT_ISSUES and TRANSITION_ISSUES of the user on a work item, through
 //   `GET /rest/api/3/mypermissions` as the user (digest 7.4), for the resolvers' actorFor.
 // - readProjectAdmin (plan 2, Task 13): ADMINISTER_PROJECTS of the user on a project, through the same
-//   endpoint as the user, for the settings resolvers' projectAdminFor.
+//   endpoint as the user, for the settings resolvers' projectAdminFor; the global ADMINISTER is read
+//   next to it for the log only.
 //
 // Paths are built with `route` (Forge's path guard). The request functions are injected, so that the
 // unit tests (test/app/jiraGateway.test.ts) run without Forge.
@@ -276,28 +277,46 @@ export async function readMyPermissions(issueId: string, request: JiraRequest = 
   }
 }
 
-/** What a project permission read reports: ADMINISTER_PROJECTS, and the reason of a failed read (ruling F18). */
-export interface ProjectAdminReadResult { administerProjects: boolean; error: string | null }
+/**
+ * What a project permission read reports: ADMINISTER_PROJECTS, a summary of the answer for the log
+ * (`answer`: each permission asked for and `true`, `false`, `missing` or `other`; the permission data
+ * of Jira's answer, nothing else of it; "" when there was no 200 answer), and the reason of a failed
+ * read (ruling F18).
+ */
+export interface ProjectAdminReadResult { administerProjects: boolean; answer: string; error: string | null }
+
+/**
+ * The permissions the project admin read asks for. Only ADMINISTER_PROJECTS decides (the spec names the
+ * project admin); the global ADMINISTER is asked for so that the log shows it next to it when a person
+ * the site calls an admin is denied (plan 2, Task 13, SITE step 5).
+ */
+const PROJECT_ADMIN_PERMISSIONS = ["ADMINISTER_PROJECTS", "ADMINISTER"] as const;
 
 /**
  * ADMINISTER_PROJECTS of the user on the project `projectId` (plan 2, Task 13: who may change the
- * project's settings), through `GET /rest/api/3/mypermissions?projectId=...&permissions=ADMINISTER_PROJECTS`
- * as the user (scope read:jira-work, as for readMyPermissions). True only when the answer is a 200 that
- * says `havePermission: true`; any other status, body or exception gives false with the reason in
- * `error`; a missing consent is rethrown, so that the platform asks the user to allow access.
+ * project's settings), through `GET /rest/api/3/mypermissions?projectId=...&permissions=ADMINISTER_PROJECTS,ADMINISTER`
+ * as the user (scope read:jira-work, as for readMyPermissions). `administerProjects` is true only when
+ * the answer is a 200 that says `havePermission: true` for ADMINISTER_PROJECTS; any other status, body
+ * or exception gives false with the reason in `error`; a missing consent is rethrown, so that the
+ * platform asks the user to allow access.
  */
 export async function readProjectAdmin(projectId: string, request: JiraRequest = asUser): Promise<ProjectAdminReadResult> {
   try {
-    const res = await request(route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=ADMINISTER_PROJECTS`, {
+    const res = await request(route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=ADMINISTER_PROJECTS,ADMINISTER`, {
       headers: { Accept: "application/json" },
     });
-    if (res.status !== 200) return { administerProjects: false, error: httpStatus(res) };
+    if (res.status !== 200) return { administerProjects: false, answer: "", error: httpStatus(res) };
     const body: unknown = await res.json();
     const perms = isObject(body) && isObject(body.permissions) ? body.permissions : {};
-    const p = perms.ADMINISTER_PROJECTS;
-    return { administerProjects: isObject(p) && p.havePermission === true, error: null };
+    const state = (key: string): string => {
+      const p = perms[key];
+      if (!isObject(p)) return "missing";
+      return p.havePermission === true ? "true" : p.havePermission === false ? "false" : "other";
+    };
+    const answer = PROJECT_ADMIN_PERMISSIONS.map((k) => `${k}=${state(k)}`).join(" ");
+    return { administerProjects: state("ADMINISTER_PROJECTS") === "true", answer, error: null };
   } catch (err) {
     if (err instanceof NeedsAuthenticationError) throw err;
-    return { administerProjects: false, error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) };
+    return { administerProjects: false, answer: "", error: err instanceof Error ? `${err.name}: ${err.message}` : String(err) };
   }
 }

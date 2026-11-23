@@ -26,9 +26,22 @@ function ctx(accountId: string | undefined = ALICE, over: Partial<ResolverContex
   };
 }
 
-/** The project settings page's context on project 10000 for `accountId`: a project, no work item (plan 2, Task 13). */
-function settingsCtx(accountId: string = ALICE, over: Partial<ResolverContext> = {}): ResolverContext {
-  return { accountId, accountType: "licensed", environmentType: "DEVELOPMENT", extension: { project: { id: "10000" } }, ...over };
+/**
+ * The project settings page's context on project CCR (10000) for `accountId`, in the documented shape
+ * (the resolver reference's Context and the module's extension data): a project, no work item, and
+ * no `accountType`, which SITE step 5 of plan 2, Task 13 showed the page's context does not carry
+ * (the first build denied the site's project admin for it). `over` replaces any field.
+ */
+function settingsCtx(accountId: string = ALICE, over: Record<string, unknown> = {}): ResolverContext {
+  return {
+    accountId, cloudId: "cloud-1", localId: "local-1", environmentId: "env-1", environmentType: "DEVELOPMENT", moduleKey: "drift-gate-settings",
+    siteUrl: "https://example.atlassian.net", installContext: "ari:cloud:jira::site/cloud-1",
+    extension: {
+      type: "jira:projectSettingsPage", project: { id: "10000", key: "CCR", type: "software" },
+      location: "https://example.atlassian.net/jira/software/projects/CCR/settings/apps/app/env",
+    },
+    ...over,
+  } as ResolverContext;
 }
 
 /**
@@ -46,6 +59,7 @@ function setup(deps: TestDeps = makeDeps(), perms: Record<string, PermissionRead
     ...perms,
   };
   const diagCalls: { payload: unknown; context: ResolverContext }[] = [];
+  const notes: { event: string; fields: Record<string, string> }[] = [];
   const env: ResolverEnv = {
     deps: () => deps,
     actor: (context) =>
@@ -56,15 +70,16 @@ function setup(deps: TestDeps = makeDeps(), perms: Record<string, PermissionRead
     projectAdmin: (context) =>
       projectAdminFor(context, async (projectId) => {
         reads.push(`admin:${String(context.accountId)}@${projectId}`);
-        return { administerProjects: admins.includes(String(context.accountId)), error: null };
-      }, log),
+        const yes = admins.includes(String(context.accountId));
+        return { administerProjects: yes, answer: `ADMINISTER_PROJECTS=${yes} ADMINISTER=false`, error: null };
+      }, log, (event, fields) => void notes.push({ event, fields: { ...fields } })),
     diag: async (payload, context) => {
       diagCalls.push({ payload, context });
       return { ok: true, diag: true };
     },
     log,
   };
-  return { deps, reads, log, diagCalls, h: resolverHandlers(env) };
+  return { deps, reads, log, notes, diagCalls, h: resolverHandlers(env) };
 }
 
 const ZIPS: AttachmentInfo[] = [
@@ -350,21 +365,51 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
     expect(await h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toEqual({ ready: false, independentApproval: true, canChange: false });
   });
 
-  test("projectAdminFor: a licensed account with ADMINISTER_PROJECTS on the context's project; a failed read denies and is logged", async () => {
-    const yes = async () => ({ administerProjects: true, error: null });
-    expect(await projectAdminFor(settingsCtx(ALICE), yes, fakeLog())).toBe(true);
-    for (const over of [{ accountType: "unlicensed" }, { accountType: "customer" }, { accountId: "" }, { extension: {} }, { extension: { project: { id: 10000 } } }]) {
+  test("the settings page's real context, without an account type: the project admin may change the setting (SITE step 5 defect)", async () => {
+    const deps = makeDeps();
+    const { h, reads, log, notes } = setup(deps);
+    const page = settingsCtx(ALICE);
+    expect(page.accountType).toBeUndefined();
+    expect(await h.getSettings!({ payload: { locale: "en-US" }, context: page })).toEqual({ ready: true, independentApproval: true, canChange: true });
+    expect(await h.saveSettings!({ payload: { locale: "en-US", independentApproval: false }, context: page })).toEqual({ ok: true, independentApproval: false });
+    expect((await deps.store.getSettings("10000")).independentApproval).toBe(false);
+    expect(reads).toEqual(["admin:acct-alice@10000", "admin:acct-alice@10000"]);
+    // each check leaves one line: granted as a note with what the context and Jira said
+    expect(notes).toEqual([1, 2].map(() => ({
+      event: "project_admin_check",
+      fields: { projectId: "10000", accountType: "(missing)", extensionType: "jira:projectSettingsPage", outcome: "granted", answer: "ADMINISTER_PROJECTS=true ADMINISTER=false" },
+    })));
+    // a person who is no project admin is still denied, by the permission read, and the denial is logged
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(BOB) })).toMatchObject({ canChange: false });
+    expect(log.entries).toEqual([{
+      event: "project_admin_denied",
+      fields: { projectId: "10000", accountType: "(missing)", extensionType: "jira:projectSettingsPage", reason: "not_granted", answer: "ADMINISTER_PROJECTS=false ADMINISTER=false" },
+    }]);
+  });
+
+  test("projectAdminFor: denied without a request for no account, a given account type other than licensed, or no project; every denial is logged with its reason", async () => {
+    const granted = { administerProjects: true, answer: "ADMINISTER_PROJECTS=true ADMINISTER=true", error: null };
+    const quiet = () => undefined;
+    expect(await projectAdminFor(settingsCtx(ALICE), async () => granted, fakeLog(), quiet)).toBe(true);
+    expect(await projectAdminFor(settingsCtx(ALICE, { accountType: "licensed" }), async () => granted, fakeLog(), quiet)).toBe(true);
+    const cases: [Record<string, unknown>, string][] = [
+      [{ accountType: "unlicensed" }, "account_type"], [{ accountType: "customer" }, "account_type"], [{ accountType: "anonymous" }, "account_type"],
+      [{ accountType: "Licensed" }, "account_type"], [{ accountType: null }, "account_type"], [{ accountId: "" }, "no_account"], [{ accountId: undefined }, "no_account"],
+      [{ extension: {} }, "no_project"], [{ extension: { project: { id: 10000 } } }, "no_project"],
+    ];
+    for (const [over, reason] of cases) {
       let read = 0;
-      expect(await projectAdminFor(settingsCtx(ALICE, over as Partial<ResolverContext>), async () => ((read += 1), { administerProjects: true, error: null }), fakeLog()), JSON.stringify(over))
-        .toBe(false);
-      expect(read).toBe(0);
+      const log = fakeLog();
+      expect(await projectAdminFor(settingsCtx(ALICE, over), async () => ((read += 1), granted), log, quiet), JSON.stringify(over)).toBe(false);
+      expect(read, JSON.stringify(over)).toBe(0);
+      expect(log.entries.map((e) => [e.event, e.fields.reason]), JSON.stringify(over)).toEqual([["project_admin_denied", reason]]);
     }
     const log = fakeLog();
-    expect(await projectAdminFor(settingsCtx(ALICE), async () => ({ administerProjects: false, error: "HTTP 500" }), log)).toBe(false);
-    expect(await projectAdminFor(settingsCtx(ALICE), async () => ({ administerProjects: false, error: "HTTP 403" }), log)).toBe(false);
+    expect(await projectAdminFor(settingsCtx(ALICE), async () => ({ administerProjects: false, answer: "", error: "HTTP 500" }), log, quiet)).toBe(false);
+    expect(await projectAdminFor(settingsCtx(ALICE, { accountType: "customer" }), async () => granted, log, quiet)).toBe(false);
     expect(log.entries).toEqual([
-      { event: "project_permission_check_failed", fields: { projectId: "10000", error: "HTTP 500" } },
-      { event: "project_permission_check_failed", fields: { projectId: "10000", error: "HTTP 403" } },
+      { event: "project_admin_denied", fields: { projectId: "10000", accountType: "(missing)", extensionType: "jira:projectSettingsPage", reason: "read_failed", error: "HTTP 500" } },
+      { event: "project_admin_denied", fields: { projectId: "10000", accountType: "customer", extensionType: "jira:projectSettingsPage", reason: "account_type" } },
     ]);
     expect(projectFromContext(ctx())).toBe("10000");
     expect(projectFromContext(undefined)).toBeNull();

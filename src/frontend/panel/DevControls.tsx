@@ -1,6 +1,6 @@
 // Developer checks, shown only when getPanel says this is the development environment (`dev`),
 // collapsed below the real panel (plan 2, Task 10; the Task 9 controls without those the real panel
-// now covers; since Task 13 also the applied migrations and the store contract on Forge SQL). Each calls getPanel or the dev-only `diag` resolver, which refuses outside
+// now covers; since Task 13 also the project admin read, the applied migrations and the store contract on Forge SQL). Each calls getPanel or the dev-only `diag` resolver, which refuses outside
 // DEVELOPMENT (ruling F28), and shows the answer as JSON text. Never visible in production.
 import React, { useState } from "react";
 import { Button, CodeBlock, Inline, Spinner, Stack, Text } from "@forge/react";
@@ -38,6 +38,9 @@ export function DevControls({ call, t }: { call: Call; t: T }) {
               {t("panel.dev.forgeMirror")}
             </Button>
             <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.actor"), "diag", { check: "actor" })}>{t("panel.dev.actor")}</Button>
+            <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.projectAdmin"), "diag", { check: "projectAdmin" })}>
+              {t("panel.dev.projectAdmin")}
+            </Button>
             <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.migrations"), "diag", { check: "migrations" })}>
               {t("panel.dev.migrations")}
             </Button>

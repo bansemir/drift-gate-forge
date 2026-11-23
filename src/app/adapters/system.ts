@@ -17,3 +17,11 @@ export const consoleLog: Logger = {
     console.error(JSON.stringify({ event, ...fields }));
   },
 };
+
+/**
+ * One informational line in the function's log, as JSON (plan 2, Task 13: the outcome of a granted
+ * permission check). The same rule as consoleLog: fields name the check, never content.
+ */
+export function consoleNote(event: string, fields: Readonly<Record<string, string>>): void {
+  console.log(JSON.stringify({ event, ...fields }));
+}

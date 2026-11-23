@@ -15,7 +15,9 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 const fake = vi.hoisted(() => {
   const calls: { as: "user" | "app"; path: string; method: string }[] = [];
   const answer = (path: string): Response => {
-    if (path.startsWith("/rest/api/3/mypermissions?projectId=")) return Response.json({ permissions: { ADMINISTER_PROJECTS: { havePermission: true } } });
+    if (path.startsWith("/rest/api/3/mypermissions?projectId=")) {
+      return Response.json({ permissions: { ADMINISTER_PROJECTS: { havePermission: true }, ADMINISTER: { havePermission: false } } });
+    }
     if (path.startsWith("/rest/api/3/mypermissions")) {
       return Response.json({ permissions: { EDIT_ISSUES: { havePermission: true }, TRANSITION_ISSUES: { havePermission: true } } });
     }
@@ -80,12 +82,12 @@ describe("the as-user adapters call as the user of the invocation only", () => {
   });
 
   test("readProjectAdmin and projectAdminFor, with their default request, ask mypermissions as the user (plan 2, Task 13)", async () => {
-    expect(await readProjectAdmin("10000")).toEqual({ administerProjects: true, error: null });
-    expect(await projectAdminFor(CONTEXT)).toBe(true);
-    expect(fake.calls).toEqual([
-      { as: "user", path: "/rest/api/3/mypermissions?projectId=10000&permissions=ADMINISTER_PROJECTS", method: "GET" },
-      { as: "user", path: "/rest/api/3/mypermissions?projectId=10000&permissions=ADMINISTER_PROJECTS", method: "GET" },
-    ]);
+    expect(await readProjectAdmin("10000")).toEqual({ administerProjects: true, answer: "ADMINISTER_PROJECTS=true ADMINISTER=false", error: null });
+    expect(await projectAdminFor(CONTEXT, undefined, undefined, () => undefined)).toBe(true);
+    // the settings page's context carries no account type (SITE step 5)
+    const page = { ...CONTEXT, accountType: undefined };
+    expect(await projectAdminFor(page, undefined, undefined, () => undefined)).toBe(true);
+    expect(fake.calls).toEqual([1, 2, 3].map(() => ({ as: "user", path: "/rest/api/3/mypermissions?projectId=10000&permissions=ADMINISTER_PROJECTS,ADMINISTER", method: "GET" })));
     expect(fake.asApp).not.toHaveBeenCalled();
     for (const args of fake.asUser.mock.calls) expect(args).toEqual([]);
   });
@@ -128,7 +130,7 @@ describe("the resolvers' Forge wiring", () => {
 
   test("the env's project admin check reads ADMINISTER_PROJECTS through mypermissions as the user (plan 2, Task 13)", async () => {
     expect(await forgeResolverEnv().projectAdmin(CONTEXT)).toBe(true);
-    expect(fake.calls).toEqual([{ as: "user", path: "/rest/api/3/mypermissions?projectId=10000&permissions=ADMINISTER_PROJECTS", method: "GET" }]);
+    expect(fake.calls).toEqual([{ as: "user", path: "/rest/api/3/mypermissions?projectId=10000&permissions=ADMINISTER_PROJECTS,ADMINISTER", method: "GET" }]);
     expect(fake.asApp).not.toHaveBeenCalled();
   });
 

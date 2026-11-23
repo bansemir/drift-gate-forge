@@ -14,17 +14,21 @@
 import type { Language } from "../../engine";
 import type { PermissionReadResult, ProjectAdminReadResult } from "../adapters/jiraGateway";
 import { readMyPermissions, readProjectAdmin } from "../adapters/jiraGateway";
-import { consoleLog } from "../adapters/system";
+import { consoleLog, consoleNote } from "../adapters/system";
 import type { Actor, IssueRef } from "../domain/types";
 import type { Logger } from "../ports";
 
 /** What the resolvers and `diag` read of the resolver context (the live resolver reference's Context type). */
 export interface ResolverContext {
   accountId?: unknown;
-  /** `licensed`, `unlicensed`, `customer` or `anonymous` (resolver reference). */
+  /**
+   * `licensed`, `unlicensed`, `customer` or `anonymous` (resolver reference, where it is optional). The
+   * issue panel's context carries it; the project settings page's does not (plan 2, Task 13, SITE step 5).
+   */
   accountType?: unknown;
   environmentType?: unknown;
-  extension?: { issue?: { id?: unknown; key?: unknown }; project?: { id?: unknown } };
+  /** The module's extension data: `type` (the module type), the work item (issue panel) and the project (both modules). */
+  extension?: { type?: unknown; issue?: { id?: unknown; key?: unknown }; project?: { id?: unknown } };
 }
 
 /** The longest id, key or locale read from a context or a payload: longer values are no such value. */
@@ -85,19 +89,44 @@ export async function actorFor(context: ResolverContext | undefined, read: Permi
 /** Reads the user's ADMINISTER_PROJECTS on a project (readProjectAdmin as the user, or a test's stand-in). */
 export type ProjectAdminReader = (projectId: string) => Promise<ProjectAdminReadResult>;
 
+/** Where a granted check is noted (an informational line; consoleNote on Forge). */
+export type Note = (event: string, fields: Readonly<Record<string, string>>) => void;
+
+/** The context's account type for the log: its value, or `(missing)`. */
+const accountTypeOf = (context: ResolverContext | undefined): string =>
+  typeof context?.accountType === "string" ? context.accountType.slice(0, 32) : context?.accountType === undefined ? "(missing)" : "(not a string)";
+
 /**
  * Whether the user of the invocation administers the context's project (plan 2, Task 13; ruling F10):
- * the only users who may change its settings. False without a request for a context without an
- * account, an account that is not `licensed`, or a context without a project; otherwise
- * ADMINISTER_PROJECTS from `mypermissions` as the user, a failed read logged
- * (`project_permission_check_failed`, ruling F18) and denied. A Jira administrator without the project
- * permission is denied too, as the spec names the project admin. A missing consent is passed on.
+ * the only users who may change its settings. The answer is ADMINISTER_PROJECTS from `mypermissions`
+ * as the user (readProjectAdmin). Denied without a request for a context without an account, an
+ * account type that is given and is not `licensed` (an unlicensed, customer or anonymous account), or
+ * a context without a project. A context without an account type is read: the project settings page's
+ * context has none (SITE step 5 of plan 2, Task 13: the check denied the site's project admin before
+ * any request), and the permission read as the user decides for every account. A missing consent is
+ * passed on. Every check leaves one line in the log, never content: a granted one as the note
+ * `project_admin_check`, every denial as the error `project_admin_denied` with its reason (`no_account`,
+ * `account_type`, `no_project`, `read_failed` with the error, `not_granted` with the answer's
+ * permissions), the project and the context's account type and module type.
  */
-export async function projectAdminFor(context: ResolverContext | undefined, read: ProjectAdminReader = readProjectAdmin, log: Logger = consoleLog): Promise<boolean> {
-  if (!idOf(context?.accountId) || context?.accountType !== "licensed") return false;
-  const projectId = projectFromContext(context);
-  if (!projectId) return false;
+export async function projectAdminFor(
+  context: ResolverContext | undefined,
+  read: ProjectAdminReader = readProjectAdmin,
+  log: Logger = consoleLog,
+  note: Note = consoleNote,
+): Promise<boolean> {
+  const projectId = projectFromContext(context) ?? "";
+  const base = { projectId, accountType: accountTypeOf(context), extensionType: idOf(context?.extension?.type) ?? "" };
+  const deny = (reason: string, more: Record<string, string> = {}): false => {
+    log.error("project_admin_denied", { ...base, reason, ...more });
+    return false;
+  };
+  if (!idOf(context?.accountId)) return deny("no_account");
+  if (context?.accountType !== undefined && context.accountType !== "licensed") return deny("account_type");
+  if (projectId === "") return deny("no_project");
   const p = await read(projectId);
-  if (p.error !== null) log.error("project_permission_check_failed", { projectId, error: p.error });
-  return p.administerProjects === true;
+  if (p.error !== null) return deny("read_failed", { error: p.error });
+  if (p.administerProjects !== true) return deny("not_granted", { answer: p.answer });
+  note("project_admin_check", { ...base, outcome: "granted", answer: p.answer });
+  return true;
 }

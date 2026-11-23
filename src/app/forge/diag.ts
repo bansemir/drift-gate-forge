@@ -20,19 +20,22 @@
 //   `queue` does through startDemoRun;
 // - since Task 11: `forgeMirror` (writes {"status":"cleared"} to the work item's aiGate property as
 //   the app, same canEdit rule, and answers the property, the store's gate and the validator's
-//   decision, to show on the site that the function validator ignores the mirror).
+//   decision, to show on the site that the function validator ignores the mirror);
+// - since Task 13: `projectAdmin` (the context's account type, module type and project, the raw
+//   project admin read of mypermissions as the user, and projectAdminFor's answer; reads only), to
+//   show on the site what the settings page's admin check sees.
 import { randomBytes } from "node:crypto";
 import { CATALOG_VERSION, defaultWaveConfig, ENGINE_VERSION } from "../../engine";
 import { deleteByPrefix, forgeSql, objKey, SqlStore, type SqlExecutor } from "../adapters/sqlStore";
 import { ForgeJobQueue } from "../adapters/jobQueue";
-import { ForgeJiraGateway, type UploadVariant } from "../adapters/jiraGateway";
+import { ForgeJiraGateway, readProjectAdmin, type ProjectAdminReadResult, type UploadVariant } from "../adapters/jiraGateway";
 import type { Actor, Run } from "../domain/types";
 import type { Deps, Store } from "../ports";
 import { runStoreContract } from "../testing/storeContract";
 import { gateForIssue } from "../usecases/common";
 import { startDemoRun } from "../usecases/startRun";
 import { transitionCheck } from "../usecases/transition";
-import { actorFor, issueFromContext, type ResolverContext } from "./context";
+import { actorFor, idOf, issueFromContext, projectAdminFor, projectFromContext, type ResolverContext } from "./context";
 import { COST_PREFIX, COST_SHAPE_IDS } from "./costShapes";
 import { makeForgeDeps } from "./deps";
 import { migrations } from "./migrations";
@@ -64,6 +67,10 @@ export interface DiagEnv {
   actor: (context: DiagContext) => Promise<Actor>;
   /** The Jira gateway as the app, sending uploads in `variant`. */
   gateway: (variant: UploadVariant) => DiagGateway;
+  /** The project admin read as the user (readProjectAdmin on Forge; plan 2, Task 13). */
+  projectAdminRead: (projectId: string) => Promise<ProjectAdminReadResult>;
+  /** The settings resolvers' check (projectAdminFor on Forge). */
+  projectAdmin: (context: DiagContext) => Promise<boolean>;
 }
 
 const forgeDiagEnv = (): DiagEnv => ({
@@ -75,6 +82,8 @@ const forgeDiagEnv = (): DiagEnv => ({
   listMigrations: async () => (await migrations.list()).map((m) => ({ name: m.name, migratedAt: m.migratedAt.toISOString() })),
   actor: (context) => actorFor(context),
   gateway: (variant) => new ForgeJiraGateway({ upload: variant }),
+  projectAdminRead: (projectId) => readProjectAdmin(projectId),
+  projectAdmin: (context) => projectAdminFor(context),
 });
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
@@ -112,12 +121,28 @@ export async function runDiag(payload: unknown, context: DiagContext | undefined
         return await attachCheck(env, context, p.variant);
       case "forgeMirror":
         return await forgeMirrorCheck(env, context);
+      case "projectAdmin":
+        return await projectAdminCheck(env, context);
       default:
         return { ok: false, error: `unknown check ${JSON.stringify(p.check ?? null)}` };
     }
   } catch (err) {
     return { ok: false, error: message(err) };
   }
+}
+
+/** What the settings page's admin check sees for this context (plan 2, Task 13). Reads only. */
+async function projectAdminCheck(env: DiagEnv, context: DiagContext) {
+  const projectId = projectFromContext(context);
+  if (!projectId) return { ok: false, error: "the context names no project" };
+  return {
+    ok: true,
+    accountType: context.accountType === undefined ? "(missing)" : context.accountType,
+    extensionType: idOf(context.extension?.type),
+    projectId,
+    read: await env.projectAdminRead(projectId),
+    projectAdmin: await env.projectAdmin(context),
+  };
 }
 
 async function storeContract(env: DiagEnv) {

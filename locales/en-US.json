@@ -181,6 +181,7 @@
   "panel.dev.attachForm": "Attach a test file (FormData)",
   "panel.dev.forgeMirror": "Forge the aiGate property to cleared (test)",
   "panel.dev.actor": "Show my permissions",
+  "panel.dev.projectAdmin": "Show my project admin permission",
   "panel.dev.migrations": "List the applied migrations",
   "panel.dev.contract": "Run the store contract (Forge SQL)",
   "panel.dev.failed": "The call failed:",
