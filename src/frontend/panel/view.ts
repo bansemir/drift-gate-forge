@@ -282,6 +282,32 @@ export function startPayload(state: Pick<PanelState, "attachments">, sel: StartS
   return { oldAttachmentId: sel.before, newAttachmentId: sel.after, waveName: name, producer: sel.producer };
 }
 
+/** A holder that the change handlers write and a press reads; a React ref has this shape. */
+export interface Latest<V> { current: V }
+
+/**
+ * A press handler that reads the holder when the button is pressed. UI Kit runs the press callback
+ * of the render the host last received; right after typing, that render's closure can predate the
+ * last change events (on the demo site a run started that way was named "Bul" instead of "Bulk 19
+ * MB pair"). The change events reach the app before the press, so a holder written on every change
+ * and read on the press has the field's whole text.
+ */
+export function readOnPress<V>(latest: Latest<V>, act: (value: V) => void): () => void {
+  return () => act(latest.current);
+}
+
+/** The start button's press: the payload of the selection at the moment of the press, if any. */
+export function startOnPress(
+  state: Pick<PanelState, "attachments">,
+  latest: Latest<StartSelection>,
+  onStart: (payload: NonNullable<ReturnType<typeof startPayload>>) => void,
+): () => void {
+  return readOnPress(latest, (sel) => {
+    const payload = startPayload(state, sel);
+    if (payload) onStart(payload);
+  });
+}
+
 // ---- The object detail ----
 
 /** A finding's location: its file and line range. */

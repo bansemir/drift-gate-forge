@@ -21,7 +21,7 @@ import { DecisionLine, ObjectModal } from "./ObjectModal";
 import { StartControls } from "./StartControls";
 import {
   attachmentPath, COMMENT_MAX, decisionState, DECISION_STATES, demoSteps, findingCounts, gateLine, independentApprovalLine, isActive, MAX_POLLS,
-  noticeKey, objectSubline, phaseOf, POLL_MS, inputValue, recordFileName, recordRefusalKey, type RecordWait, recordWaitStep, refusalKey, rowKey,
+  noticeKey, objectSubline, phaseOf, POLL_MS, inputValue, readOnPress, recordFileName, recordRefusalKey, type RecordWait, recordWaitStep, refusalKey, rowKey,
   runErrorText, runLines, shownNotices, summaryLines, type T, verdictAppearance, verdictKey, errorKey, waveAckArea, waveAckPayload,
 } from "./view";
 
@@ -359,7 +359,8 @@ interface WaveAckProps { panel: Panel; run: PanelRun; t: T; locale: string; lang
  * line with the person and the time (view.ts waveAckArea; final fix wave, M2).
  */
 function WaveAck({ panel, run, t, locale, lang, busy, onAcknowledge }: WaveAckProps) {
-  const [comment, setComment] = useState("");
+  // Read when the button is pressed (view.ts readOnPress), not from the render that drew the button.
+  const comment = useRef("");
   const ack = panel.waveAck!;
   const area = waveAckArea(ack);
   const warnings = lang === "de" && panel.serializerWarnings.de.length > 0 ? panel.serializerWarnings.de : panel.serializerWarnings.en;
@@ -380,10 +381,12 @@ function WaveAck({ panel, run, t, locale, lang, busy, onAcknowledge }: WaveAckPr
           <Label labelFor="drift-gate-ack-comment">{t("label.comment")}</Label>
           <TextArea
             id="drift-gate-ack-comment" defaultValue="" maxLength={COMMENT_MAX} minimumRows={2} resize="smart" isDisabled={busy}
-            onChange={(e) => setComment(inputValue(e))}
+            onChange={(e) => {
+              comment.current = inputValue(e);
+            }}
           />
           <Inline>
-            <LoadingButton appearance="primary" isLoading={busy} isDisabled={busy} onClick={() => onAcknowledge(run.id, comment)}>
+            <LoadingButton appearance="primary" isLoading={busy} isDisabled={busy} onClick={readOnPress(comment, (c) => onAcknowledge(run.id, c))}>
               {t("action.acknowledge")}
             </LoadingButton>
           </Inline>

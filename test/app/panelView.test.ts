@@ -14,7 +14,7 @@ import type { Finding } from "../../src/engine";
 import {
   attachmentLabel, attachmentPath, browsePath, decideArea, inputValue, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive,
   independentApprovalLine, locationText, notCompared, objectSubline, phaseOf, RECORD_MAX_POLLS, recordRefusalKey, recordWaitStep, refusalKey, runErrorText,
-  runLines, shownNotices, startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally, waveAckArea,
+  readOnPress, runLines, shownNotices, startOnPress, startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally, waveAckArea,
 } from "../../src/frontend/panel/view";
 import { listFiles } from "../helpers/files";
 import { STALE_RUN_MS } from "../../src/app/domain/inputs";
@@ -197,6 +197,34 @@ describe("the start form", () => {
     expect(startPayload(state, { ...sel, waveName: "two\nlines" })).toBeNull();
     expect(startPayload(state, { ...sel, waveName: "tab\there" })).toBeNull();
     expect(startPayload(state, { ...sel, waveName: "sep\u2028arator" })).toBeNull();
+  });
+
+  // SITE 2026-11-23: a press right after typing started a run named "Bul" instead of "Bulk 19 MB
+  // pair". UI Kit runs the press callback of the render the host last received, whose closure can
+  // predate the last change events; the press must read the selection when it happens.
+  test("a press reads the selection at the moment of the press, not when the handler was made", () => {
+    const latest = { current: { ...sel, waveName: "Bul" } };
+    const started: unknown[] = [];
+    const press = startOnPress(state, latest, (p) => started.push(p));
+    latest.current = { ...latest.current, waveName: "Bulk 19 MB pair" };
+    press();
+    expect(started).toEqual([{ oldAttachmentId: "1", newAttachmentId: "2", waveName: "Bulk 19 MB pair", producer: "joule_abap_ai" }]);
+  });
+
+  test("a press with a selection the backend would refuse starts nothing", () => {
+    const latest = { current: { ...sel, before: null } };
+    const started: unknown[] = [];
+    startOnPress(state, latest, (p) => started.push(p))();
+    expect(started).toEqual([]);
+  });
+
+  test("readOnPress hands the press the holder's value at the moment of the press", () => {
+    const latest = { current: "first words" };
+    const seen: string[] = [];
+    const press = readOnPress(latest, (v) => seen.push(v));
+    latest.current = "first words and the rest";
+    press();
+    expect(seen).toEqual(["first words and the rest"]);
   });
 
   test("an attachment is offered with its name, size and upload time", () => {

@@ -2,13 +2,19 @@
 // attachments labelled before and after, the wave name, the declared producer, the start button,
 // and the demo actions (ruling F4a). Everything is disabled with the not_permitted text when the
 // reader may not start; the backend checks the same rules again. The wave name field is
-// uncontrolled (view.ts inputValue: a controlled field loses keystrokes through UI Kit's bridge),
-// and every state update is functional, so that events in quick succession never undo each other.
-import React, { useState } from "react";
+// uncontrolled (view.ts inputValue: a controlled field loses keystrokes through UI Kit's bridge).
+// Every change goes through one holder that is updated at once, so that events in quick succession
+// never undo each other, and the start button reads that holder when it is pressed (view.ts
+// startOnPress), never the selection of the render it was drawn in.
+import React, { useRef, useState } from "react";
 import { HelperMessage, Inline, Label, LoadingButton, Select, Stack, Text, Textfield, Heading } from "@forge/react";
 import type { PanelState } from "../../app/usecases/panel";
 import type { Producer } from "../../engine";
-import { attachmentLabel, inputValue, PRODUCERS, producerKey, startPayload, type StartSelection, type T, WAVE_NAME_MAX } from "./view";
+import {
+  attachmentLabel, inputValue, PRODUCERS, producerKey, startOnPress, startPayload, type StartSelection, type T, WAVE_NAME_MAX,
+} from "./view";
+
+const NO_SELECTION: StartSelection = { before: null, after: null, waveName: "", producer: "unknown" };
 
 type Option = { label: string; value: string };
 
@@ -26,7 +32,12 @@ interface Props {
 }
 
 export function StartControls({ state, demo, showForm, t, locale, busy, onStart, onDemo }: Props) {
-  const [sel, setSel] = useState<StartSelection>({ before: null, after: null, waveName: "", producer: "unknown" });
+  const [sel, setShown] = useState<StartSelection>(NO_SELECTION);
+  const latest = useRef<StartSelection>(NO_SELECTION);
+  const setSel = (change: (s: StartSelection) => StartSelection): void => {
+    latest.current = change(latest.current);
+    setShown(latest.current);
+  };
   const allowed = state.can.start;
   const disabled = !allowed || busy !== null;
   const options: Option[] = state.attachments.map((a) => ({ label: attachmentLabel(a, locale), value: a.id }));
@@ -80,7 +91,7 @@ export function StartControls({ state, demo, showForm, t, locale, busy, onStart,
           </Stack>
           <Text size="small" color="color.text.subtle">{t("panel.boundary")}</Text>
           <Inline>
-            <LoadingButton appearance="primary" isLoading={busy === "start"} isDisabled={disabled || payload === null} onClick={() => payload && onStart(payload)}>
+            <LoadingButton appearance="primary" isLoading={busy === "start"} isDisabled={disabled || payload === null} onClick={startOnPress(state, latest, onStart)}>
               {t("action.start")}
             </LoadingButton>
           </Inline>

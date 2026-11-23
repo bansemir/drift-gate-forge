@@ -2,7 +2,7 @@
 // then the tabs Findings and History. It shows what getObject answers and decides nothing itself:
 // whether the reader may decide is the backend's `decide` check, and the decide resolver checks it
 // again.
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Box, Button, Code, CodeBlock, DynamicTable, Heading, Inline, Label, Link, LoadingButton, Lozenge, Modal, ModalBody, ModalFooter,
   ModalHeader, ModalTitle, ModalTransition, SectionMessage, Spinner, Stack, Tab, TabList, TabPanel, Tabs, Text, TextArea, User, xcss,
@@ -39,7 +39,12 @@ type Load = { kind: "loading" } | { kind: "refused"; key: string } | { kind: "fa
 
 export function ObjectModal({ run, object, call, t, locale, lang, onClose, onDecided }: Props) {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
-  const [comment, setComment] = useState("");
+  // The comment is read when Approve or Reject is pressed, as view.ts readOnPress does: a press can
+  // run the callback of an older render, whose closure would hold an older text.
+  const comment = useRef("");
+  const setComment = (c: string): void => {
+    comment.current = c;
+  };
   const [busy, setBusy] = useState<DecisionKind | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -62,7 +67,7 @@ export function ObjectModal({ run, object, call, t, locale, lang, onClose, onDec
   const decide = (decision: DecisionKind) => {
     setBusy(decision);
     setProblem(null);
-    call<DecideAnswer>("decide", { runId: run.id, objType: object.objType, objName: object.objName, decision, comment }).then(
+    call<DecideAnswer>("decide", { runId: run.id, objType: object.objType, objName: object.objName, decision, comment: comment.current }).then(
       (a) => {
         setBusy(null);
         if (a.ok) onDecided(object.objName, decision);
