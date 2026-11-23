@@ -48,7 +48,8 @@ test("the workflow validator is a function-type module whose handler is exported
   expect(v.expression).toBeUndefined();
   const fn = m.modules.function.find((f: { key: string }) => f.key === v.function);
   expect(fn?.handler).toBe("index.validate");
-  expect(m.permissions.scopes).toEqual(["read:jira-work"]);
+  // plan 2, Task 9 adds write:jira-work (the mirror and the record's upload); the plan's scopes are exactly these two
+  expect(m.permissions.scopes).toEqual(["read:jira-work", "write:jira-work"]);
 });
 
 test("the spike validator returns its fixed result", () => {

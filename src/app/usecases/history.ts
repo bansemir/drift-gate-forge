@@ -56,10 +56,17 @@ export async function listHistory(
   return entries.filter((e) => e.issueId === viewer || visible.has(e.issueId));
 }
 
-/** Whether the reader may browse the work item; false when the check throws, which is logged (ruling F18). */
+/**
+ * Whether the reader may browse the work item: only an explicit ref with a non-empty string id grants
+ * it (hardening of plan 2, Task 9: an answer such as undefined or `{}` denies). False when the check
+ * throws, which is logged (ruling F18).
+ */
 async function mayBrowse(deps: { access: IssueAccess; log: Deps["log"] }, issueId: string): Promise<boolean> {
   try {
-    return (await deps.access.browse(issueId)) !== null;
+    const ref: unknown = await deps.access.browse(issueId);
+    if (typeof ref !== "object" || ref === null) return false;
+    const id: unknown = (ref as { id?: unknown }).id;
+    return typeof id === "string" && id !== "";
   } catch (err) {
     deps.log.error("access_check_failed", { issueId, ...errorFields(err) });
     return false;

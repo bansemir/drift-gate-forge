@@ -1,0 +1,225 @@
+// The Jira adapters of plan 2, Task 9 without Forge: ForgeJiraGateway (as the app), UserIssueAccess
+// and readMyPermissions (as the user), each over a scripted request function that records every call.
+// Which request function is used (asApp or asUser) is the constructor's default; these tests pin the
+// paths, methods, headers, bodies and the reading of every answer.
+import { NeedsAuthenticationError } from "@forge/api";
+import type { APIResponse, RequestInit } from "@forge/api";
+import { describe, expect, test } from "vitest";
+import {
+  encodeMultipart, ForgeJiraGateway, MIRROR_PROPERTY, readMyPermissions, TEXT_MEDIA_TYPE, toAttachmentInfo, UserIssueAccess,
+  type JiraRequest,
+} from "../../src/app/adapters/jiraGateway";
+import type { GateState } from "../../src/app/domain/types";
+import { fixedClock } from "../../src/app/testing/fakes";
+
+type Call = { path: string; init: RequestInit | undefined };
+
+/** A request function that answers from `answers` in order (an Error is thrown) and records every call. */
+function scripted(...answers: (Response | Error)[]): { calls: Call[]; request: JiraRequest } {
+  const calls: Call[] = [];
+  const request: JiraRequest = async (path, init) => {
+    calls.push({ path: path.value, init });
+    const a = answers.shift();
+    if (a === undefined) throw new Error("scripted: no answer left");
+    if (a instanceof Error) throw a;
+    return a as unknown as APIResponse;
+  };
+  return { calls, request };
+}
+
+const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const empty = (status: number): Response => new Response(null, { status });
+
+const GATE: GateState = { status: "blocked", reason: "fail_objects", runId: "r1", waveVerdict: "fail", fails: 6, rejected: 0, openReviews: 2 };
+
+describe("ForgeJiraGateway (as the app)", () => {
+  test("listAttachments reads the issue's attachment field and maps every well-formed entry", async () => {
+    const { calls, request } = scripted(json({
+      id: "10001", key: "CCR-1",
+      fields: {
+        attachment: [
+          { id: "20001", filename: "before.zip", size: 9500, created: "2026-11-23T01:00:00.000+0000", mimeType: "application/zip" },
+          { id: 20002, filename: "after.zip", size: 9600, created: 1764000000000 },
+          { id: "20003", filename: "no-size.zip" },
+          { filename: "no-id.zip", size: 1 },
+          { id: "20004", filename: 7, size: 1 },
+          { id: "20005", filename: "negative.zip", size: -1 },
+          null,
+        ],
+      },
+    }));
+    const list = await new ForgeJiraGateway({ request }).listAttachments("10001");
+    expect(list).toEqual([
+      { id: "20001", filename: "before.zip", size: 9500, created: "2026-11-23T01:00:00.000+0000" },
+      { id: "20002", filename: "after.zip", size: 9600, created: new Date(1764000000000).toISOString() },
+    ]);
+    expect(calls).toEqual([{ path: "/rest/api/3/issue/10001?fields=attachment", init: { headers: { Accept: "application/json" } } }]);
+  });
+
+  test("listAttachments answers no attachments for an issue without the field, and throws on any status but 200", async () => {
+    expect(await new ForgeJiraGateway({ request: scripted(json({ id: "10001", fields: {} })).request }).listAttachments("10001")).toEqual([]);
+    await expect(new ForgeJiraGateway({ request: scripted(json({ errorMessages: ["Issue does not exist"] }, 404)).request }).listAttachments("10001"))
+      .rejects.toThrow(/HTTP 404.*Issue does not exist/);
+  });
+
+  test("downloadAttachment reads the content without a redirect and answers the bytes; any status but 200 throws", async () => {
+    const bytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff]);
+    const { calls, request } = scripted(new Response(bytes, { status: 200 }), empty(404), empty(303));
+    const g = new ForgeJiraGateway({ request });
+    expect(await g.downloadAttachment("20001")).toEqual(bytes);
+    await expect(g.downloadAttachment("20001")).rejects.toThrow(/HTTP 404/);
+    await expect(g.downloadAttachment("20001")).rejects.toThrow(/HTTP 303/);
+    expect(calls.map((c) => c.path)).toEqual(Array(3).fill("/rest/api/3/attachment/content/20001?redirect=false"));
+    expect(calls[0]!.init).toBeUndefined();
+  });
+
+  test("mirrorGate puts the gate's fields and the clock's time into the issue property aiGate", async () => {
+    const { calls, request } = scripted(empty(201), empty(200), json({ errorMessages: ["no"] }, 403));
+    const g = new ForgeJiraGateway({ request, clock: fixedClock("2026-11-23T02:00:00.000Z") });
+    await g.mirrorGate("10001", GATE);
+    await g.mirrorGate("10001", { ...GATE, runId: null, waveVerdict: null });
+    await expect(g.mirrorGate("10001", GATE)).rejects.toThrow(/HTTP 403/);
+    expect(MIRROR_PROPERTY).toBe("aiGate");
+    expect(calls[0]!.path).toBe("/rest/api/3/issue/10001/properties/aiGate");
+    expect(calls[0]!.init).toMatchObject({ method: "PUT", headers: { "Content-Type": "application/json", Accept: "application/json" } });
+    expect(JSON.parse(String(calls[0]!.init!.body))).toEqual({
+      status: "blocked", reason: "fail_objects", runId: "r1", waveVerdict: "fail", fails: 6, rejected: 0, openReviews: 2, updatedAt: "2026-11-23T02:00:00.000Z",
+    });
+    // exactly the brief's eight fields, in its order
+    expect(Object.keys(JSON.parse(String(calls[1]!.init!.body)))).toEqual(["status", "reason", "runId", "waveVerdict", "fails", "rejected", "openReviews", "updatedAt"]);
+    expect(JSON.parse(String(calls[1]!.init!.body))).toMatchObject({ runId: null, waveVerdict: null });
+  });
+
+  test("readMirror answers the property's value, null for a work item without it, and throws on another status", async () => {
+    const value = { status: "none", reason: "no_run" };
+    const { calls, request } = scripted(json({ key: "aiGate", value }), json({ errorMessages: ["not found"] }, 404), empty(401));
+    const g = new ForgeJiraGateway({ request });
+    expect(await g.readMirror("10001")).toEqual(value);
+    expect(await g.readMirror("10001")).toBeNull();
+    await expect(g.readMirror("10001")).rejects.toThrow(/HTTP 401/);
+    expect(calls[0]).toEqual({ path: "/rest/api/3/issue/10001/properties/aiGate", init: { headers: { Accept: "application/json" } } });
+  });
+
+  test("attachText (buffer) posts one multipart file `file` with its own boundary, no-check token and the text as UTF-8", async () => {
+    const text = "# Record\n\nGr\u00fc\u00dfe, \u00e4\u00f6\u00fc.\n";
+    const { calls, request } = scripted(json([{ id: "30001", filename: "r.md", size: 30, created: 1764000000000, mimeType: "text/markdown" }]));
+    expect(await new ForgeJiraGateway({ request }).attachText("10001", "r.md", text)).toBe("30001");
+    expect(calls).toHaveLength(1);
+    const { path, init } = calls[0]!;
+    expect(path).toBe("/rest/api/3/issue/10001/attachments");
+    expect(init!.method).toBe("POST");
+    expect(init!.headers).toMatchObject({ Accept: "application/json", "X-Atlassian-Token": "no-check" });
+    const contentType = init!.headers!["Content-Type"]!;
+    expect(contentType).toMatch(/^multipart\/form-data; boundary=\S+$/);
+    expect(init!.body).toBeInstanceOf(ArrayBuffer);
+    // the body parses back as a form whose one field `file` is the text, its name and media type
+    const form = await new Response(init!.body as ArrayBuffer, { headers: { "content-type": contentType } }).formData();
+    expect([...form.keys()]).toEqual(["file"]);
+    const file = form.get("file") as File;
+    expect(file.name).toBe("r.md");
+    expect(file.type).toBe(TEXT_MEDIA_TYPE);
+    expect(await file.text()).toBe(text);
+    const raw = new TextDecoder().decode(init!.body as ArrayBuffer);
+    expect(raw).toContain('Content-Disposition: form-data; name="file"; filename="r.md"');
+    expect(raw).toContain("Content-Type: text/markdown; charset=utf-8");
+  });
+
+  test("attachText (formdata) passes the FormData itself and sets no Content-Type, so that the fetch writes the boundary", async () => {
+    const { calls, request } = scripted(json([{ id: "30002", filename: "r.md", size: 3, created: "2026-11-23T02:00:00.000Z" }]));
+    expect(await new ForgeJiraGateway({ request, upload: "formdata" }).attachText("10001", "r.md", "abc")).toBe("30002");
+    const init = calls[0]!.init!;
+    expect(init.method).toBe("POST");
+    expect(init.headers).toEqual({ Accept: "application/json", "X-Atlassian-Token": "no-check" });
+    expect(init.body).toBeInstanceOf(FormData);
+    const file = (init.body as unknown as FormData).get("file") as File;
+    expect([file.name, file.type, await file.text()]).toEqual(["r.md", TEXT_MEDIA_TYPE, "abc"]);
+  });
+
+  test("attachText throws on any status but 200 and on an answer that names no attachment", async () => {
+    const g = (r: Response) => new ForgeJiraGateway({ request: scripted(r).request });
+    await expect(g(json({ errorMessages: ["too large"] }, 413)).attachText("10001", "r.md", "x")).rejects.toThrow(/HTTP 413.*too large/);
+    await expect(g(empty(403)).attachText("10001", "r.md", "x")).rejects.toThrow(/HTTP 403/);
+    await expect(g(json([])).attachText("10001", "r.md", "x")).rejects.toThrow(/names no attachment/);
+    await expect(g(json({ id: "1" })).attachText("10001", "r.md", "x")).rejects.toThrow(/names no attachment/);
+  });
+
+  test("a path parameter that tries to leave its segment is refused before any request (Forge's route guard)", async () => {
+    const { calls, request } = scripted(json({}));
+    const g = new ForgeJiraGateway({ request });
+    await expect(g.listAttachments("../10001")).rejects.toThrow(/path manipulation/);
+    await expect(g.mirrorGate("10001/comment", GATE)).rejects.toThrow(/path manipulation/);
+    await expect(g.downloadAttachment("1?x=1")).rejects.toThrow(/path manipulation/);
+    expect(calls).toEqual([]);
+  });
+
+  test("encodeMultipart and toAttachmentInfo", async () => {
+    const { body, contentType } = await encodeMultipart("a.md", "x");
+    expect(contentType).toMatch(/^multipart\/form-data; boundary=/);
+    expect(body.byteLength).toBeGreaterThan(0);
+    expect(toAttachmentInfo({ id: "1", filename: "a.zip", size: 0, created: null })).toEqual({ id: "1", filename: "a.zip", size: 0, created: "" });
+    expect(toAttachmentInfo([])).toBeNull();
+    expect(toAttachmentInfo({ id: "", filename: "a.zip", size: 1 })).toBeNull();
+    expect(toAttachmentInfo({ id: "1", filename: "a.zip", size: Number.POSITIVE_INFINITY })).toBeNull();
+  });
+});
+
+describe("UserIssueAccess (as the user)", () => {
+  test("a 200 that names an id answers the ref; the path asks for the project only", async () => {
+    const { calls, request } = scripted(json({ id: "10002", key: "SAP-2", fields: { project: { id: "10000", key: "SAP" } } }));
+    expect(await new UserIssueAccess(request).browse("10002")).toEqual({ id: "10002", key: "SAP-2", projectId: "10000" });
+    expect(calls).toEqual([{ path: "/rest/api/3/issue/10002?fields=project", init: { headers: { Accept: "application/json" } } }]);
+  });
+
+  test("anything but an explicit 200 with a string id answers null: other statuses, bodies without an id, exceptions", async () => {
+    const answers: (Response | Error)[] = [
+      json({ errorMessages: ["You do not have the permission to see the specified issue."] }, 403),
+      json({ errorMessages: ["Issue does not exist or you do not have permission to see it."] }, 404),
+      empty(401), empty(204), json({ id: "10002" }, 201),
+      json({}), json({ id: 10002, key: "SAP-2" }), json({ id: "" }), json([{ id: "10002" }]), new Response("not json", { status: 200 }),
+      new Error("fetch failed"), new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key"),
+    ];
+    const count = answers.length;
+    const access = new UserIssueAccess(scripted(...answers).request);
+    for (let i = 0; i < count; i += 1) expect(await access.browse("10002"), `answer ${i}`).toBeNull();
+    // a ref without a key or project still has its id (the history needs only the id)
+    expect(await new UserIssueAccess(scripted(json({ id: "10002" })).request).browse("10002")).toEqual({ id: "10002", key: "", projectId: "" });
+  });
+
+  test("a path parameter that tries to leave its segment answers null without a request", async () => {
+    const { calls, request } = scripted(json({ id: "1" }));
+    expect(await new UserIssueAccess(request).browse("../../rest/api/3/myself")).toBeNull();
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("readMyPermissions (as the user)", () => {
+  const perms = (edit: unknown, transition: unknown) => json({
+    permissions: {
+      EDIT_ISSUES: { id: "12", key: "EDIT_ISSUES", type: "PROJECT", havePermission: edit },
+      TRANSITION_ISSUES: { id: "46", key: "TRANSITION_ISSUES", type: "PROJECT", havePermission: transition },
+    },
+  });
+
+  test("asks mypermissions for the work item's EDIT_ISSUES and TRANSITION_ISSUES and reads havePermission", async () => {
+    const { calls, request } = scripted(perms(true, true), perms(true, false), perms(false, true));
+    expect(await readMyPermissions("10001", request)).toEqual({ canEdit: true, canTransition: true, error: null });
+    expect(await readMyPermissions("10001", request)).toEqual({ canEdit: true, canTransition: false, error: null });
+    expect(await readMyPermissions("10001", request)).toEqual({ canEdit: false, canTransition: true, error: null });
+    expect(calls[0]).toEqual({
+      path: "/rest/api/3/mypermissions?issueId=10001&permissions=EDIT_ISSUES,TRANSITION_ISSUES", init: { headers: { Accept: "application/json" } },
+    });
+  });
+
+  test("only `havePermission: true` grants: a string, a missing entry or another body denies", async () => {
+    const request = scripted(perms("true", 1), json({ permissions: {} }), json({}), json({ permissions: [] })).request;
+    for (let i = 0; i < 4; i += 1) expect(await readMyPermissions("10001", request)).toEqual({ canEdit: false, canTransition: false, error: null });
+  });
+
+  test("another status or an exception denies both and reports why; a missing consent is passed on", async () => {
+    expect(await readMyPermissions("10001", scripted(json({ errorMessages: ["bad"] }, 400)).request)).toMatchObject({ canEdit: false, canTransition: false, error: "HTTP 400" });
+    expect(await readMyPermissions("10001", scripted(empty(404)).request)).toMatchObject({ canEdit: false, canTransition: false, error: "HTTP 404" });
+    expect(await readMyPermissions("10001", scripted(new TypeError("fetch failed")).request)).toEqual({ canEdit: false, canTransition: false, error: "TypeError: fetch failed" });
+    const consent = new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key");
+    await expect(readMyPermissions("10001", scripted(consent).request)).rejects.toBe(consent);
+  });
+});

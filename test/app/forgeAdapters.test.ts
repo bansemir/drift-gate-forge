@@ -1,6 +1,7 @@
 // The Forge wiring of plan 2, Task 8 without Forge: the job queue's event bodies, the clock and the
-// ids, the placeholder Jira gateway and access check, the consumer's dispatch, the dev-only diag
-// resolver and the cost job, each against the in-memory store and fakes.
+// ids, the wiring of the ports (the Jira gateway and the deny-all access check since Task 9), the
+// consumer's dispatch, the dev-only diag resolver (its Task 9 checks too) and the cost job, each
+// against the in-memory store and fakes.
 import { describe, expect, test } from "vitest";
 import { ForgeJobQueue, type JobBody } from "../../src/app/adapters/jobQueue";
 import { consoleLog, randomIds, systemClock } from "../../src/app/adapters/system";
@@ -8,8 +9,9 @@ import { SqlStore } from "../../src/app/adapters/sqlStore";
 import { makeRunJob } from "../../src/app/forge/consumers";
 import { costShape, COST_SHAPE_IDS, COST_SHAPES } from "../../src/app/forge/costShapes";
 import { runCostJob, timedStore, type CostEnv } from "../../src/app/forge/costJob";
-import { denyAllAccess, makeForgeDeps, notWiredJira } from "../../src/app/forge/deps";
-import { runDiag, type DiagEnv } from "../../src/app/forge/diag";
+import { ForgeJiraGateway, type UploadVariant } from "../../src/app/adapters/jiraGateway";
+import { denyAllAccess, makeForgeDeps } from "../../src/app/forge/deps";
+import { DIAG_ATTACH_TEXT, runDiag, type DiagContext, type DiagEnv } from "../../src/app/forge/diag";
 import type { Run } from "../../src/app/domain/types";
 import type { Deps } from "../../src/app/ports";
 import { makeDeps, type TestDeps } from "../../src/app/testing/fakes";
@@ -65,24 +67,17 @@ describe("queue, clock, ids", () => {
   });
 });
 
-describe("the placeholders of Task 8", () => {
-  test("the Jira gateway reads and uploads nothing yet, and its mirror is a no-op", async () => {
-    await expect(notWiredJira.listAttachments("1")).rejects.toThrow(/not wired yet/);
-    await expect(notWiredJira.downloadAttachment("1")).rejects.toThrow(/not wired yet/);
-    await expect(notWiredJira.attachText("1", "f.md", "x")).rejects.toThrow(/not wired yet/);
-    await expect(notWiredJira.mirrorGate("1", { status: "none", reason: "no_run", runId: null, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 })).resolves.toBeUndefined();
-  });
-
-  test("the access check denies every work item (fail closed)", async () => {
+describe("the wiring of the ports", () => {
+  test("the access check without a user denies every work item (fail closed)", async () => {
     expect(await denyAllAccess.browse("10001")).toBeNull();
     expect(await denyAllAccess.browse("CCR-1")).toBeNull();
   });
 
-  test("makeForgeDeps wires the SQL store, the job queue, the bundled demo and the placeholders", () => {
+  test("makeForgeDeps wires the SQL store, the Jira gateway, the job queue, the bundled demo and the deny-all access check", () => {
     const deps = makeForgeDeps();
     expect(deps.store).toBeInstanceOf(SqlStore);
+    expect(deps.jira).toBeInstanceOf(ForgeJiraGateway);
     expect(deps.queue).toBeInstanceOf(ForgeJobQueue);
-    expect(deps.jira).toBe(notWiredJira);
     expect(deps.access).toBe(denyAllAccess);
     expect(deps.demo.old.length > 0 && deps.demo.new.length > 0 && deps.demo.fixed.length > 0).toBe(true);
     const store = new MemoryStore();
@@ -132,11 +127,22 @@ describe("the consumer", () => {
 });
 
 describe("diag (ruling F28)", () => {
-  function env(deps: TestDeps, over: Partial<DiagEnv> = {}): DiagEnv & { deleted: string[]; costs: string[] } {
+  type Env = DiagEnv & { deleted: string[]; costs: string[]; uploads: { variant: UploadVariant; issueId: string; filename: string; text: string }[] };
+  /** The user of the context may edit and transition; the gateway records uploads and answers a mirror. */
+  function env(deps: TestDeps, over: Partial<DiagEnv> = {}): Env {
     const deleted: string[] = [];
     const costs: string[] = [];
+    const uploads: Env["uploads"] = [];
     return {
-      deleted, costs,
+      deleted, costs, uploads,
+      actor: async (context: DiagContext) => ({ accountId: String(context.accountId ?? ""), canEdit: true, canTransition: true }),
+      gateway: (variant) => ({
+        attachText: async (issueId, filename, text) => {
+          uploads.push({ variant, issueId, filename, text });
+          return String(30000 + uploads.length);
+        },
+        readMirror: async (issueId) => ({ status: "none", reason: "no_run", issueId }),
+      }),
       deps: () => deps,
       contractStore: () => new MemoryStore(),
       enqueueCost: async (runId, shape) => void costs.push(`${runId}:${shape}`),
@@ -154,7 +160,7 @@ describe("diag (ruling F28)", () => {
     const deps = makeDeps();
     const e = env(deps);
     for (const environmentType of ["PRODUCTION", "STAGING", "development", undefined]) {
-      for (const check of ["storeContract", "queue", "run", "cost", "sizeProbe", "migrations", "cleanup"]) {
+      for (const check of ["storeContract", "queue", "run", "cost", "sizeProbe", "migrations", "cleanup", "actor", "mirror", "attach"]) {
         expect(await runDiag({ check, shape: "demo", runId: "r" }, { ...DEV, environmentType }, e)).toEqual({ ok: false, error: "diag is available in the development environment only" });
       }
     }
@@ -162,6 +168,7 @@ describe("diag (ruling F28)", () => {
     expect(deps.queue.runs).toEqual([]);
     expect(e.deleted).toEqual([]);
     expect(e.costs).toEqual([]);
+    expect(e.uploads).toEqual([]);
   });
 
   test("an unknown check is refused", async () => {
@@ -194,8 +201,64 @@ describe("diag (ruling F28)", () => {
     expect(await runDiag({ check: "run" }, DEV, e)).toMatchObject({ ok: false });
   });
 
-  test("queue needs a work item and a user from the context", async () => {
+  test("queue needs a work item from the context", async () => {
     expect(await runDiag({ check: "queue" }, { environmentType: "DEVELOPMENT" }, env(makeDeps()))).toMatchObject({ ok: false });
+  });
+
+  // Task 9: the development shortcut (an actor with both permissions) is gone; queue asks actorFor.
+  test("queue is refused for a user without the permissions, like the startDemo resolver, and queues nothing", async () => {
+    const deps = makeDeps();
+    const e = env(deps, { actor: async () => ({ accountId: "acct-dev", canEdit: false, canTransition: false }) });
+    expect(await runDiag({ check: "queue" }, DEV, e)).toEqual({ ok: false, reason: "not_permitted", step: 1 });
+    expect(deps.queue.runs).toEqual([]);
+  });
+
+  test("actor answers the context's account type and the actor", async () => {
+    const r = await runDiag({ check: "actor" }, { ...DEV, accountType: "licensed" }, env(makeDeps()));
+    expect(r).toEqual({ ok: true, accountType: "licensed", actor: { accountId: "acct-dev", canEdit: true, canTransition: true } });
+    expect(await runDiag({ check: "actor" }, DEV, env(makeDeps()))).toMatchObject({ ok: true, accountType: null });
+  });
+
+  test("mirror reads the issue property of the context's work item next to the store's gate", async () => {
+    const deps = makeDeps();
+    const r = await runDiag({ check: "mirror" }, DEV, env(deps));
+    expect(r).toEqual({
+      ok: true, issueKey: "CCR-1", property: "aiGate", mirror: { status: "none", reason: "no_run", issueId: "10001" },
+      store: { status: "none", reason: "no_run", runId: null, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 },
+    });
+    expect(await runDiag({ check: "mirror" }, { environmentType: "DEVELOPMENT" }, env(deps))).toMatchObject({ ok: false });
+  });
+
+  test("attach uploads the fixed text to the context's work item in the variant asked for, and refuses any other variant", async () => {
+    const e = env(makeDeps());
+    expect(await runDiag({ check: "attach", variant: "buffer" }, DEV, e)).toEqual({
+      ok: true, issueKey: "CCR-1", variant: "buffer", filename: "drift-gate-diag-buffer.md", attachmentId: "30001",
+      bytes: new TextEncoder().encode(DIAG_ATTACH_TEXT).length,
+    });
+    expect(await runDiag({ check: "attach", variant: "formdata" }, DEV, e)).toMatchObject({ ok: true, variant: "formdata", attachmentId: "30002" });
+    for (const variant of [undefined, "FormData", "multipart", 1]) {
+      expect(await runDiag({ check: "attach", variant }, DEV, e)).toEqual({ ok: false, error: 'variant must be "buffer" or "formdata"' });
+    }
+    expect(await runDiag({ check: "attach", variant: "buffer" }, { environmentType: "DEVELOPMENT" }, e)).toMatchObject({ ok: false });
+    expect(e.uploads.map((u) => [u.variant, u.issueId, u.filename, u.text])).toEqual([
+      ["buffer", "10001", "drift-gate-diag-buffer.md", DIAG_ATTACH_TEXT],
+      ["formdata", "10001", "drift-gate-diag-formdata.md", DIAG_ATTACH_TEXT],
+    ]);
+    // the text is small and holds characters outside ASCII, so that the site shows UTF-8 arriving
+    expect(DIAG_ATTACH_TEXT.length).toBeLessThan(400);
+    expect(/[^\x00-\x7f]/.test(DIAG_ATTACH_TEXT)).toBe(true);
+  });
+
+  test("an upload that fails answers its error", async () => {
+    const e = env(makeDeps(), {
+      gateway: () => ({
+        attachText: async () => {
+          throw new Error("Jira upload to 10001: HTTP 415 Unsupported Media Type");
+        },
+        readMirror: async () => null,
+      }),
+    });
+    expect(await runDiag({ check: "attach", variant: "formdata" }, DEV, e)).toEqual({ ok: false, error: "Error: Jira upload to 10001: HTTP 415 Unsupported Media Type" });
   });
 
   test("cost creates a queued cost run on its own work item and enqueues the shape; an unknown shape is refused", async () => {

@@ -1,27 +1,153 @@
+// The resolvers of the issue panel (plan 2, Task 9). Each one reads the viewed work item and its
+// project from the Forge context (`context.extension.issue`, `context.extension.project`), never from
+// the payload; identifies the user (actorFor: the user's permissions on the work item, read as the
+// user before anything is queued or written); validates the payload's own fields; and calls one use
+// case. The payload carries `locale` (the frontend's; the resolver context has none) and the fields
+// below. A payload that does not validate is refused as `invalid_input` and reaches no use case.
+//
+// - getPanel {locale} -> the PanelState (Task 7) and `dev` (the development environment: the panel's
+//   temporary developer checks, Task 9, are shown there only).
+// - startRun {locale, oldAttachmentId, newAttachmentId, waveName, producer} -> startRun's result. The
+//   configuration is built from the two typed values only (buildWaveConfig, ruling F7); a config object
+//   in the payload is never read.
+// - startDemo {locale, step: 1 | 2} -> startDemoRun's result (defaultWaveConfig() exactly, ruling F7).
+// - getObject {locale, runId, objType, objName} -> {ok: true, detail} or {ok: false, reason: "unknown_object"}.
+// - decide {locale, runId, objType, objName, decision: "approved" | "rejected", comment} -> decide's result.
+// - diag -> the dev-only checks (diag.ts; ruling F28: always defined, refused outside DEVELOPMENT).
+// The record export (`exportRecord`) is not defined yet: its use case and permission check arrive in
+// Task 13 (ruling F10); Task 9 tests the upload through `diag` instead.
+//
+// An error of a use case (the store or Jira cannot be reached) is logged (`resolver_failed`, ruling F18)
+// and passed on, so that the panel's invoke fails; a missing consent passes unlogged, as the platform
+// then asks the user to allow access.
 import Resolver from "@forge/resolver";
-import { DEMO_NEW, DEMO_OLD } from "../demo/demoWave";
-import { defaultWaveConfig, runAudit } from "../../engine";
-import { COST_SHAPE_IDS } from "./costShapes";
-import { runDiag, type DiagContext } from "./diag";
+import { NeedsAuthenticationError } from "@forge/api";
+import type { ObjType } from "../../engine";
+import { UserIssueAccess } from "../adapters/jiraGateway";
+import { consoleLog } from "../adapters/system";
+import { buildWaveConfig } from "../domain/inputs";
+import type { Actor, DecisionKind, IssueRef } from "../domain/types";
+import type { Deps, Logger } from "../ports";
+import { errorFields } from "../usecases/common";
+import { decide } from "../usecases/decide";
+import { getObjectDetail } from "../usecases/objectDetail";
+import { getPanelState } from "../usecases/panel";
+import { startDemoRun, startRun } from "../usecases/startRun";
+import { actorFor, contextOf, idOf, issueFromContext, languageOf, type ResolverContext } from "./context";
+import { makeForgeDeps } from "./deps";
+import { runDiag } from "./diag";
+
+export { actorFor } from "./context";
+
+/** What the resolvers need from outside: the ports of one invocation, the actor, the dev-only checks and the log. */
+export interface ResolverEnv {
+  /** The ports for one invocation; on Forge with the IssueAccess of the invocation's user. */
+  deps(): Deps;
+  actor(context: ResolverContext): Promise<Actor>;
+  diag(payload: unknown, context: ResolverContext): Promise<unknown>;
+  log: Logger;
+}
+
+/** The Forge wiring: a fresh set of ports per invocation, the user's access check built for it. */
+export const forgeResolverEnv = (): ResolverEnv => ({
+  deps: () => makeForgeDeps({ access: new UserIssueAccess() }),
+  actor: (context) => actorFor(context),
+  diag: (payload, context) => runDiag(payload, context),
+  log: consoleLog,
+});
+
+/** The refusal of a payload that does not validate. */
+export const INVALID_INPUT = Object.freeze({ ok: false, reason: "invalid_input" } as const);
+export type InvalidInput = typeof INVALID_INPUT;
+
+/** The object types a payload may name (the engine's ObjType). A Record over the union, so the compiler reports a missing one. */
+const OBJ_TYPE_NAMES: Readonly<Record<ObjType, true>> = { CLAS: true, INTF: true, PROG: true, FUGR: true, UNKNOWN: true };
+/** The longest object name the store holds (`obj_name VARCHAR(1024)`), in characters (code points). */
+export const MAX_OBJ_NAME = 1024;
+/** The longest comment a decide payload may carry, in UTF-16 code units; decide stores at most MAX_COMMENT code points of it. */
+export const MAX_COMMENT_INPUT = 10_000;
+
+const fields = (payload: unknown): Record<string, unknown> =>
+  typeof payload === "object" && payload !== null && !Array.isArray(payload) ? (payload as Record<string, unknown>) : {};
+const objTypeOf = (v: unknown): ObjType | null => (typeof v === "string" && Object.hasOwn(OBJ_TYPE_NAMES, v) ? (v as ObjType) : null);
+/** An object name: a string of at most MAX_OBJ_NAME code points; the empty name is the wave-level acknowledgement's. */
+const objNameOf = (v: unknown): string | null => (typeof v === "string" && v.length <= 4 * MAX_OBJ_NAME && Array.from(v).length <= MAX_OBJ_NAME ? v : null);
+const decisionOf = (v: unknown): DecisionKind | null => (v === "approved" || v === "rejected" ? v : null);
+
+/** The work item of the context; a context without one is an error of the invocation, not of the user's input. */
+function requireIssue(context: ResolverContext): IssueRef {
+  const issue = issueFromContext(context);
+  if (!issue) throw new Error("Drift Gate: the invocation's context names no work item");
+  return issue;
+}
+
+type Request = { payload?: unknown; context?: unknown };
+type Handler = (request: Request) => Promise<unknown>;
+
+/** The resolver functions by key, over `env` (a test passes fakes). */
+export function resolverHandlers(env: ResolverEnv = forgeResolverEnv()): Record<string, Handler> {
+  const guarded = (name: string, fn: (p: Record<string, unknown>, c: ResolverContext) => Promise<unknown>): Handler => async ({ payload, context }) => {
+    const c = contextOf(context);
+    try {
+      return await fn(fields(payload), c);
+    } catch (err) {
+      if (!(err instanceof NeedsAuthenticationError)) {
+        env.log.error("resolver_failed", { resolver: name, issueKey: idOf(c.extension?.issue?.key) ?? "", ...errorFields(err) });
+      }
+      throw err;
+    }
+  };
+
+  return {
+    getPanel: guarded("getPanel", async (_p, c) => {
+      const issue = requireIssue(c);
+      const actor = await env.actor(c);
+      const state = await getPanelState(env.deps(), actor, issue);
+      return { ...state, dev: c.environmentType === "DEVELOPMENT" };
+    }),
+
+    startRun: guarded("startRun", async (p, c) => {
+      const issue = requireIssue(c);
+      const oldAttachmentId = idOf(p.oldAttachmentId);
+      const newAttachmentId = idOf(p.newAttachmentId);
+      const config = buildWaveConfig({ waveName: p.waveName, producer: p.producer }, languageOf(p.locale));
+      if (!oldAttachmentId || !newAttachmentId || !config) return INVALID_INPUT;
+      return startRun(env.deps(), await env.actor(c), issue, { oldAttachmentId, newAttachmentId, config });
+    }),
+
+    startDemo: guarded("startDemo", async (p, c) => {
+      const issue = requireIssue(c);
+      if (p.step !== 1 && p.step !== 2) return INVALID_INPUT;
+      return startDemoRun(env.deps(), await env.actor(c), issue, p.step);
+    }),
+
+    getObject: guarded("getObject", async (p, c) => {
+      const issue = requireIssue(c);
+      const runId = idOf(p.runId);
+      const objType = objTypeOf(p.objType);
+      const objName = objNameOf(p.objName);
+      if (!runId || !objType || objName === null) return INVALID_INPUT;
+      const detail = await getObjectDetail(env.deps(), await env.actor(c), issue, runId, objType, objName);
+      return detail ? { ok: true, detail } : { ok: false, reason: "unknown_object" };
+    }),
+
+    decide: guarded("decide", async (p, c) => {
+      const issue = requireIssue(c);
+      const runId = idOf(p.runId);
+      const objType = objTypeOf(p.objType);
+      const objName = objNameOf(p.objName);
+      const decision = decisionOf(p.decision);
+      const comment = typeof p.comment === "string" && p.comment.length <= MAX_COMMENT_INPUT ? p.comment : null;
+      if (!runId || !objType || objName === null || !decision || comment === null) return INVALID_INPUT;
+      return decide(env.deps(), await env.actor(c), issue, { runId, objType, objName, decision, comment });
+    }),
+
+    // Development only (ruling F28): always defined, refuses outside DEVELOPMENT (diag.ts).
+    diag: async ({ payload, context }) => env.diag(payload, contextOf(context)),
+  };
+}
 
 const resolver = new Resolver();
-
-// Temporary until Task 9: `dev` and `costShapes` drive the panel's temporary diagnostic controls of Task 8.
-resolver.define("getPanel", ({ context }) => {
-  const dev = (context as DiagContext | undefined)?.environmentType === "DEVELOPMENT";
-  return { ready: true, dev, costShapes: dev ? COST_SHAPE_IDS : [] };
-});
-
-// Temporary (plan 2, Task 2 spike; Task 9 replaces it): the engine audits the bundled demo
-// wave inside the function. `ms` is the time of the engine call alone.
-resolver.define("spikeDemo", () => {
-  const started = performance.now();
-  const audit = runAudit(DEMO_OLD, DEMO_NEW, defaultWaveConfig());
-  const ms = Math.round(performance.now() - started);
-  return { wave_verdict: audit.wave_verdict, objects: audit.objects.length, ms };
-});
-
-// Development only (ruling F28): always defined, refuses outside DEVELOPMENT (diag.ts).
-resolver.define("diag", ({ payload, context }) => runDiag(payload, context as DiagContext | undefined));
+for (const [key, fn] of Object.entries(resolverHandlers())) resolver.define(key, fn);
 
 export const handler = resolver.getDefinitions();

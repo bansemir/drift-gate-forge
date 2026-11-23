@@ -515,6 +515,24 @@ describe("object detail", () => {
     });
   });
 
+  // Hardening (plan 2, Task 9; the Task 7 review's carry): only an explicit ref with an id grants
+  // access. An adapter bug that answers undefined, an empty object or a ref without an id denies.
+  test("an access answer that is not a ref with an id denies: undefined, {}, an empty id", async () => {
+    const deps = makeDeps();
+    const first = await demoDone(deps, other, alice);
+    const review = (await reviewsOf(deps, first.runId))[0]!;
+    await decide(deps, bob, other, { runId: first.runId, objType: review.objType, objName: review.objName, decision: "approved", comment: "" });
+    const second = await demoDone(deps, issue, alice);
+    const answers: unknown[] = [undefined, {}, { id: "" }, { id: 10002 }, { key: other.key, projectId: "10000" }, "10002", true];
+    for (const answer of answers) {
+      deps.access = { ...deps.access, browse: async () => answer as never };
+      const d = (await getObjectDetail(deps, carol, issue, second.runId, review.objType, review.objName))!;
+      expect(d, JSON.stringify(answer ?? "undefined")).toMatchObject({ history: [], suggestedReviewer: null });
+    }
+    deps.access = { ...deps.access, browse: async () => ({ id: other.id, key: other.key, projectId: "10000" }) };
+    expect((await getObjectDetail(deps, carol, issue, second.runId, review.objType, review.objName))!.history).toHaveLength(1);
+  });
+
   test("at most ten distinct work items are checked; the acceptances of the others are left out", async () => {
     const deps = makeDeps();
     const others = Array.from({ length: 12 }, (_, i) => ({ id: String(20001 + i), key: `SAP-${101 + i}`, projectId: "10000" }));

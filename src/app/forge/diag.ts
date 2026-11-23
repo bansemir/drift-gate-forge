@@ -4,22 +4,29 @@
 // - `storeContract`: the store contract against the Forge SQL store, then the deletion of every row
 //   whose id starts with `contract-` (the contract's prefix; its object names carry it too);
 // - `queue`: a demo run (step 1, or `step` 2) for the current work item through startDemoRun, which
-//   creates it queued, enqueues its job and mirrors the gate (a no-op until Task 9);
+//   creates it queued, enqueues its job and mirrors the gate; the actor is the real one (actorFor,
+//   since Task 9), so the check is refused like the startDemo resolver for a user without permission;
 // - `run`: the stored run `runId`, read back (status, verdict, times, object counts);
 // - `cost`: a cost job of `shape` (ruling F12, costJob.ts);
 // - `sizeProbe`: how Forge SQL counts the 1 MiB request limit (the Task 5 review's carry (c));
 // - `migrations`: the migrations the runner has applied;
-// - `cleanup`: deletes the rows of the contract and of the cost runs.
-// The actor of `queue` is the current user with both permissions: a development shortcut until
-// Task 9's actorFor reads them; it never exists outside DEVELOPMENT.
+// - `cleanup`: deletes the rows of the contract and of the cost runs;
+// - since Task 9: `actor` (the user as actorFor reads them, with the context's account type),
+//   `mirror` (the issue property aiGate read back as the app, next to the gate the store gives) and
+//   `attach` (ruling F10: a fixed small text attached to the current work item through the Jira gateway
+//   in the upload variant `variant`, `buffer` or `formdata`, so that the site shows which form works
+//   before the record of Task 13 relies on it).
 import { randomBytes } from "node:crypto";
 import { CATALOG_VERSION, defaultWaveConfig, ENGINE_VERSION } from "../../engine";
 import { deleteByPrefix, forgeSql, objKey, SqlStore, type SqlExecutor } from "../adapters/sqlStore";
 import { ForgeJobQueue } from "../adapters/jobQueue";
-import type { Run } from "../domain/types";
+import { ForgeJiraGateway, type UploadVariant } from "../adapters/jiraGateway";
+import type { Actor, Run } from "../domain/types";
 import type { Deps, Store } from "../ports";
 import { runStoreContract } from "../testing/storeContract";
+import { gateForIssue } from "../usecases/common";
 import { startDemoRun } from "../usecases/startRun";
+import { actorFor, issueFromContext, type ResolverContext } from "./context";
 import { COST_PREFIX, COST_SHAPE_IDS } from "./costShapes";
 import { makeForgeDeps } from "./deps";
 import { migrations } from "./migrations";
@@ -27,12 +34,17 @@ import { migrations } from "./migrations";
 export const CONTRACT_PREFIX = "contract-";
 export { COST_PREFIX };
 
-/** What `diag` reads of the resolver context. */
-export interface DiagContext {
-  environmentType?: unknown;
-  accountId?: unknown;
-  extension?: { issue?: { id?: unknown; key?: unknown }; project?: { id?: unknown } };
-}
+/** What `diag` reads of the resolver context (the resolvers' context type, context.ts). */
+export type DiagContext = ResolverContext;
+
+/** What `attach` and `mirror` need of the Jira gateway (ForgeJiraGateway, as the app). */
+export type DiagGateway = Pick<ForgeJiraGateway, "attachText" | "readMirror">;
+
+/** The fixed text `attach` uploads: small, Markdown, with characters outside ASCII to show that UTF-8 arrives (escaped here, ruling F19). */
+export const DIAG_ATTACH_TEXT =
+  "# Drift Gate diagnostic upload\n\n" +
+  "A fixed text attached by the development-only check `diag attach` (plan 2, Task 9), not a record.\n\n" +
+  "Umlauts: \u00e4 \u00f6 \u00fc \u00df.\n";
 
 export interface DiagEnv {
   deps: () => Deps;
@@ -42,6 +54,10 @@ export interface DiagEnv {
   deleteByPrefix: (prefix: string) => Promise<Record<string, number>>;
   sql: SqlExecutor;
   listMigrations: () => Promise<unknown>;
+  /** The user of the invocation as an Actor (actorFor on Forge). */
+  actor: (context: DiagContext) => Promise<Actor>;
+  /** The Jira gateway as the app, sending uploads in `variant`. */
+  gateway: (variant: UploadVariant) => DiagGateway;
 }
 
 const forgeDiagEnv = (): DiagEnv => ({
@@ -51,6 +67,8 @@ const forgeDiagEnv = (): DiagEnv => ({
   deleteByPrefix: (prefix) => deleteByPrefix(prefix),
   sql: forgeSql,
   listMigrations: async () => (await migrations.list()).map((m) => ({ name: m.name, migratedAt: m.migratedAt.toISOString() })),
+  actor: (context) => actorFor(context),
+  gateway: (variant) => new ForgeJiraGateway({ upload: variant }),
 });
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
@@ -80,6 +98,12 @@ export async function runDiag(payload: unknown, context: DiagContext | undefined
         return { ok: true, applied: await env.listMigrations() };
       case "cleanup":
         return { ok: true, contract: await env.deleteByPrefix(CONTRACT_PREFIX), cost: await env.deleteByPrefix(COST_PREFIX) };
+      case "actor":
+        return { ok: true, accountType: typeof context.accountType === "string" ? context.accountType : null, actor: await env.actor(context) };
+      case "mirror":
+        return await mirrorCheck(env, context);
+      case "attach":
+        return await attachCheck(env, context, p.variant);
       default:
         return { ok: false, error: `unknown check ${JSON.stringify(p.check ?? null)}` };
     }
@@ -103,14 +127,28 @@ async function storeContract(env: DiagEnv) {
 }
 
 async function queueCheck(env: DiagEnv, context: DiagContext, step: 1 | 2) {
-  const issue = context.extension?.issue;
-  const id = str(issue?.id);
-  const key = str(issue?.key);
-  const projectId = str(context.extension?.project?.id) ?? "";
-  const accountId = str(context.accountId);
-  if (!id || !key || !accountId) return { ok: false, error: "the context names no work item or no user" };
-  const result = await startDemoRun(env.deps(), { accountId, canEdit: true, canTransition: true }, { id, key, projectId }, step);
+  const issue = issueFromContext(context);
+  if (!issue) return { ok: false, error: "the context names no work item" };
+  const result = await startDemoRun(env.deps(), await env.actor(context), issue, step);
   return { ...result, step };
+}
+
+/** The issue property aiGate as Jira holds it (read as the app), and the gate the store gives now: after a state change both agree. */
+async function mirrorCheck(env: DiagEnv, context: DiagContext) {
+  const issue = issueFromContext(context);
+  if (!issue) return { ok: false, error: "the context names no work item" };
+  const [mirror, store] = await Promise.all([env.gateway("buffer").readMirror(issue.id), gateForIssue(env.deps(), issue.id)]);
+  return { ok: true, issueKey: issue.key, property: "aiGate", mirror, store };
+}
+
+/** Attaches DIAG_ATTACH_TEXT to the current work item in the upload variant asked for (ruling F10). */
+async function attachCheck(env: DiagEnv, context: DiagContext, variant: unknown) {
+  const issue = issueFromContext(context);
+  if (!issue) return { ok: false, error: "the context names no work item" };
+  if (variant !== "buffer" && variant !== "formdata") return { ok: false, error: 'variant must be "buffer" or "formdata"' };
+  const filename = `drift-gate-diag-${variant}.md`;
+  const attachmentId = await env.gateway(variant).attachText(issue.id, filename, DIAG_ATTACH_TEXT);
+  return { ok: true, issueKey: issue.key, variant, filename, attachmentId, bytes: new TextEncoder().encode(DIAG_ATTACH_TEXT).length };
 }
 
 async function readRun(env: DiagEnv, runId: unknown) {
