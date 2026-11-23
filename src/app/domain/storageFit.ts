@@ -8,8 +8,9 @@
 // Since the final fix wave (I2) what is stored must also be readable again: a Forge SQL answer is
 // limited to 4 MiB and the panel's answer through invoke to 5 MB, and a finished run whose rows or
 // header could not be read back would make its work item unusable. So every stored value and every
-// listing a reader gets back is budgeted at write time, as its JSON times READ_ESCAPE_FACTOR, the
-// one figure of how much larger Forge SQL's answer may be than the JSON text (the read-back probe).
+// listing a reader gets back is budgeted at write time, as its JSON-encoded size (quotes and
+// backslashes doubled, characters outside ASCII as UTF-8) times READ_ESCAPE_FACTOR, the one figure of
+// how much larger Forge SQL's answer may be than that text, which the read-back probe measured as 1.
 import type { ObjectAudit } from "../../engine";
 import type { AuditHeader, Decision, ObjectResult, ObjectRow } from "./types";
 
@@ -22,14 +23,22 @@ import type { AuditHeader, Decision, ObjectResult, ObjectRow } from "./types";
 export const MAX_OBJECT_BYTES = 900_000;
 /**
  * How many bytes of Forge SQL's answer one byte of a stored value's JSON text (as JSON.stringify
- * writes it, UTF-8) may take: ONE factor for every read budget (final fix wave, I2). The read-back
- * probe (src/app/forge/readProbe.ts) measures it on the site; until its figures are in, the worst
- * case: 6, a `<` written as `\u003c`.
+ * writes it, UTF-8) may take: ONE factor for every read budget (final fix wave, I2). Evidence: the
+ * read-back probe (src/app/forge/readProbe.ts) on the demo site, development 5.13.0, 2026-11-23: every
+ * character class (letters, `<`, `>`, `&`, quote, backslash, characters of 2, 3 and 4 UTF-8 bytes), in
+ * both readers' shapes, read back at the probe's ceiling of 4.5 MiB stored (4,718,592 bytes; quote and
+ * backslash rows 10,987,171 bytes as JSON, `<` `>` `&` rows 6,271,171): no read failed, so no escaping
+ * of the answer reaches a response limit in this range. Ruling (the coordinator): 1, the budgets
+ * measured on the JSON-encoded size, which already doubles quotes and backslashes.
  */
-export const READ_ESCAPE_FACTOR = 6;
-/** The most bytes one answer of Forge SQL that the app reads may take, as estimated here: 3 MiB, a quarter below the 4 MiB limit for the estimate's error. */
+export const READ_ESCAPE_FACTOR = 1;
+/**
+ * The most bytes one answer of Forge SQL that the app reads may take, as estimated here: 3 MiB, a
+ * quarter below the documented 4 MiB. The probe read 4.5 MiB without failing; the budget still keeps
+ * to the documented limit (the coordinator's ruling).
+ */
 export const READ_BUDGET_BYTES = 3 * 1024 * 1024;
-/** The most bytes the panel's answer (getPanel, through invoke, which is limited to 5 MB) may take, as estimated here. */
+/** The most bytes the panel's answer (getPanel, through invoke, which is documented as limited to 5 MB) may take, as estimated here. */
 export const PANEL_BUDGET_BYTES = 4_000_000;
 /**
  * The most bytes one stored object audit or run header may take in its statement's request: the

@@ -26,12 +26,21 @@ export const MAX_WAVE_NAME = 120;
  */
 export const MAX_OBJ_NAME = 1024;
 
+/**
+ * The longest attachment file name the store holds (`runs.old_name` and `new_name` are VARCHAR(255)).
+ * Forge SQL's TiDB counts characters (code points) and cuts a longer value without an error (the
+ * VARCHAR probe on the demo site, 5.13.0, 2026-11-23: 255 emoji stored as 1,020 bytes; 256 ASCII
+ * characters or emoji stored cut to 255; sql_mode without STRICT), so a longer name is refused at
+ * the start instead of being stored cut (final fix wave, M8).
+ */
+export const MAX_ATTACHMENT_NAME = 255;
+
 /** Whether `name` fits the store's object-name column: at most MAX_OBJ_NAME code points. */
 export function fitsObjName(name: string): boolean {
   return name.length <= MAX_OBJ_NAME || Array.from(name).length <= MAX_OBJ_NAME;
 }
 
-export type StartRefusal = "not_permitted" | "run_in_progress" | "attachment_not_on_issue" | "not_a_zip" | "too_large";
+export type StartRefusal = "not_permitted" | "run_in_progress" | "attachment_not_on_issue" | "not_a_zip" | "attachment_name_too_long" | "too_large";
 /** What can refuse a start that needs no attachment: the first two of StartRefusal. */
 export type MayStartRefusal = Extract<StartRefusal, "not_permitted" | "run_in_progress">;
 /** What can refuse a demo run: the first two of StartRefusal, then the project's setting (final fix wave, I1). */
@@ -80,6 +89,11 @@ export function checkDemoStart(actor: Actor, latestRun: Run | null, nowIso: stri
   return settings.allowDemoRuns === true ? { ok: true } : { ok: false, reason: "demo_disabled" };
 }
 
+/** Whether an attachment's file name fits the run's name columns: at most MAX_ATTACHMENT_NAME code points. */
+export function fitsAttachmentName(filename: string): boolean {
+  return filename.length <= MAX_ATTACHMENT_NAME || Array.from(filename).length <= MAX_ATTACHMENT_NAME;
+}
+
 /**
  * Whether `actor` may start a run on the attachments `oldId` and `newId` of the work item. Refusals in
  * the order of StartRefusal, the first two by checkMayStart. The two ids may be the same attachment
@@ -99,6 +113,7 @@ export function checkStart(
   const newAtt = attachments.find((a) => a.id === newId);
   if (!oldAtt || !newAtt) return { ok: false, reason: "attachment_not_on_issue" };
   if (!isZipName(oldAtt.filename) || !isZipName(newAtt.filename)) return { ok: false, reason: "not_a_zip" };
+  if (!fitsAttachmentName(oldAtt.filename) || !fitsAttachmentName(newAtt.filename)) return { ok: false, reason: "attachment_name_too_long" };
   if (oldAtt.size > MAX_ZIP_BYTES || newAtt.size > MAX_ZIP_BYTES) return { ok: false, reason: "too_large" };
   return { ok: true, old: oldAtt, new: newAtt };
 }

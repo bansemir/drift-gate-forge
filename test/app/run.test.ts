@@ -727,7 +727,7 @@ describe("every finished run stays readable (final fix wave, I2)", () => {
   }
 
   test("a pair whose rows would not read back ends failed with result_too_large, and the work item can start a new run", async () => {
-    // enough unknown-type entries that the row listing exceeds the read budget at the escaping factor in force
+    // enough unknown-type entries that the row listing exceeds the read budget (with the measured factor 1, about 3,200 of them)
     const n = Math.ceil(READ_BUDGET_BYTES / READ_ESCAPE_FACTOR / 1_000) + 50;
     const old = wide(n, "old");
     const neu = wide(n, "new");
@@ -811,5 +811,16 @@ describe("demo runs and the project's setting (final fix wave, I1)", () => {
     expect(deps.jira.mirrored.at(-1)).toMatchObject({ marks: { isDemo: false, identicalInputs: false }, gate: { reason: "run_in_progress" } });
     await executeRun(deps, same.runId);
     expect(deps.jira.mirrored.at(-1)).toMatchObject({ marks: { isDemo: false, identicalInputs: true } });
+  });
+});
+
+describe("attachment names (final fix wave, M8)", () => {
+  test("a start on an attachment whose name is longer than 255 characters is refused, and nothing is stored, queued or mirrored", async () => {
+    const long = `${"x".repeat(300)}.zip`;
+    const deps = makeDeps({ jira: fakeJira([atts[0]!, { id: "2", filename: long, size: NEW.length, created: "T" }], { "1": OLD, "2": NEW }) });
+    expect(await startRun(deps, alice, issue, input())).toEqual({ ok: false, reason: "attachment_name_too_long" });
+    expect(await deps.store.latestRunForIssue(issue.id)).toBeNull();
+    expect(deps.queue.runs).toEqual([]);
+    expect(deps.jira.mirrored).toEqual([]);
   });
 });

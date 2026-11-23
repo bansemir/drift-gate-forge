@@ -3,7 +3,8 @@ import { checkDecide, waveAckTarget } from "../../src/app/domain/decisions";
 import type { WaveAckTarget } from "../../src/app/domain/decisions";
 import { auditedSomething, computeGate, effectiveRun, latestDecisions, objectKey, rowsAgreeWithRun, staleRunCode, WAVE_ACK_KEY } from "../../src/app/domain/gate";
 import {
-  buildWaveConfig, checkDemoStart, checkMayStart, checkStart, MAX_WAVE_NAME, MAX_ZIP_BYTES, PRODUCERS, RUN_CONSUMER_TIMEOUT_MS, STALE_MARGIN_MS, STALE_RUN_MS,
+  buildWaveConfig, checkDemoStart, checkMayStart, checkStart, MAX_ATTACHMENT_NAME, MAX_WAVE_NAME, MAX_ZIP_BYTES, PRODUCERS, RUN_CONSUMER_TIMEOUT_MS,
+  STALE_MARGIN_MS, STALE_RUN_MS,
   staleBefore,
 } from "../../src/app/domain/inputs";
 import {
@@ -290,6 +291,21 @@ describe("start details", () => {
     expect(checkStart(alice, null, now, atts, "3", "1")).toEqual({ ok: false, reason: "not_a_zip" });
     expect(checkStart(alice, null, now, atts, "1", "5")).toEqual({ ok: false, reason: "not_a_zip" });
   });
+  test("an attachment name longer than the run's VARCHAR(255) is refused, counted in characters (final fix wave, M8)", () => {
+    const named = (filename: string) => ({ id: "7", filename, size: 10, created: "T" });
+    const at = (filename: string) => checkStart(alice, null, now, [atts[0]!, named(filename)], "1", "7");
+    // 255 and 256 characters
+    expect(at(`${"a".repeat(251)}.zip`)).toMatchObject({ ok: true });
+    expect(at(`${"a".repeat(252)}.zip`)).toEqual({ ok: false, reason: "attachment_name_too_long" });
+    // characters outside the BMP count once each, as Forge SQL counts them (510 UTF-16 units, 255 characters)
+    const emoji = String.fromCodePoint(0x1f600);
+    expect(at(`${emoji.repeat(251)}.zip`)).toMatchObject({ ok: true });
+    expect(at(`${emoji.repeat(252)}.zip`)).toEqual({ ok: false, reason: "attachment_name_too_long" });
+    // the old (before) attachment too, and after the zip check
+    expect(checkStart(alice, null, now, [named(`${"b".repeat(300)}.zip`), atts[1]!], "7", "2")).toEqual({ ok: false, reason: "attachment_name_too_long" });
+    expect(checkStart(alice, null, now, [named(`${"b".repeat(300)}.txt`), atts[1]!], "7", "2")).toEqual({ ok: false, reason: "not_a_zip" });
+    expect(MAX_ATTACHMENT_NAME).toBe(255);
+  });
   test("a queued run counts from its start, and a run is stale only when older than STALE_RUN_MS", () => {
     // the run consumer's 900 seconds and a margin of two minutes (final fix wave, M10)
     expect(STALE_RUN_MS).toBe((900 + 120) * 1000);
@@ -557,13 +573,33 @@ describe("the read-back budgets (final fix wave, I2 and M15)", () => {
     const warnings = { ...header, footer: { ...header.footer, serializer_warnings_en: ["w".repeat(PANEL_BUDGET_BYTES)] } };
     expect(resultFitsReadBack(small, warnings)).toBe(false);
   });
+  test("with the measured factor 1, a run of wave4000's shape fits again, and so does the engine's 5,000 objects (the coordinator's ruling)", () => {
+    // rows as executeRun stores a wave program: a 32-character run id, a PROG name, two SHA-256 file hashes, counts
+    const waveRow = (i: number): ObjectRow => ({
+      runId: "0123456789abcdef0123456789abcdef", seq: i, objType: "PROG", objName: `ZCW${String(i).padStart(5, "0")}`, change: "changed", verdict: "fail",
+      fails: 8, reviews: 1, infos: 0, notAudited: false, fileHashOld: "a".repeat(64), fileHashNew: "b".repeat(64),
+    });
+    const header = { stats: {}, footer: { serializer_warnings_en: [], serializer_warnings_de: [] } } as unknown as Parameters<typeof resultFitsReadBack>[1];
+    expect(READ_ESCAPE_FACTOR).toBe(1);
+    const wave4000 = Array.from({ length: 4_000 }, (_, i) => waveRow(i));
+    expect(listingReadBytes(wave4000)).toBeLessThan(0.5 * READ_BUDGET_BYTES);
+    expect(resultFitsReadBack(wave4000, header)).toBe(true);
+    expect(resultFitsReadBack(Array.from({ length: 5_000 }, (_, i) => waveRow(i)), header)).toBe(true);
+    expect(MAX_STORED_BYTES).toBe(MAX_OBJECT_BYTES);
+  });
+
   test("decisions fit while their listing with one more stays within the budget", () => {
-    const d = (i: number, comment: string): Decision => ({ ...dec(`ZCL_${i}`, "approved", `T${i}`), id: `d${i}`, comment });
+    // decisions of one size (padded ids, names and times), so that the count that fits is exact
+    const pad = (i: number): string => String(i).padStart(6, "0");
+    const d = (i: number, comment: string): Decision => ({ ...dec(`ZCL_${pad(i)}`, "approved", `T${pad(i)}`), id: `d${pad(i)}`, comment });
     expect(decisionsFitReadBack([d(0, "ok")], d(1, "ok"))).toBe(true);
     const long = "c".repeat(2_000);
-    const per = jsonBytes([d(0, long)]);
-    const full = Array.from({ length: Math.floor(READ_BUDGET_BYTES / READ_ESCAPE_FACTOR / per) }, (_, i) => d(i, long));
-    expect(decisionsFitReadBack(full.slice(0, -2), d(9999, "short"))).toBe(true);
-    expect(decisionsFitReadBack(full, d(9999, long))).toBe(false);
+    // n entries as one listing take n * (one entry + a comma) - one comma + the brackets
+    const entry = jsonBytes([d(0, long)]) - 2;
+    const fits = Math.floor((READ_BUDGET_BYTES / READ_ESCAPE_FACTOR - 1) / (entry + 1));
+    const full = Array.from({ length: fits }, (_, i) => d(i, long));
+    expect(listingReadBytes(full)).toBeLessThanOrEqual(READ_BUDGET_BYTES);
+    expect(decisionsFitReadBack(full.slice(0, -1), d(999_999, long))).toBe(true);
+    expect(decisionsFitReadBack(full, d(999_999, long))).toBe(false);
   });
 });

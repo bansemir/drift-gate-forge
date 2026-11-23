@@ -27,6 +27,7 @@
   "refuse.run_in_progress": "Für diesen Vorgang läuft bereits ein Lauf.",
   "refuse.attachment_not_on_issue": "Wähle zwei Anhänge dieses Vorgangs.",
   "refuse.not_a_zip": "Beide Anhänge müssen mit abapGit exportierte .zip-Dateien sein.",
+  "refuse.attachment_name_too_long": "Der Dateiname eines Anhangs ist länger als 255 Zeichen; das kann die App nicht speichern. Benenne die Datei um, hänge sie erneut an und wähle sie aus.",
   "refuse.too_large": "Ein Anhang ist größer als das Limit von 20 MB.",
   "refuse.demo_disabled": "Demoläufe sind für dieses Projekt ausgeschaltet. Starte einen Lauf mit deinen eigenen Archiven.",
   "refuse.independent_approval_required": "Unabhängige Freigabe ist aktiv: Wer den Lauf gestartet hat, kann nicht darüber entscheiden.",

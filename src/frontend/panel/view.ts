@@ -42,7 +42,7 @@ export const NOTICES: Readonly<Record<Notice, true>> = {
 export type Refusal = StartRefusal | DemoStartRefusal | DecideRefusal | "unknown_run" | "unknown_object" | "too_many_decisions" | "invalid_input";
 /** Every refusal; the text is `refuse.<reason>`. An unknown reason shows `refuse.other`. */
 export const REFUSALS: Readonly<Record<Refusal, true>> = {
-  not_permitted: true, run_in_progress: true, attachment_not_on_issue: true, not_a_zip: true, too_large: true, demo_disabled: true,
+  not_permitted: true, run_in_progress: true, attachment_not_on_issue: true, not_a_zip: true, attachment_name_too_long: true, too_large: true, demo_disabled: true,
   run_superseded: true, run_not_done: true, not_a_review_object: true, independent_approval_required: true,
   unknown_run: true, unknown_object: true, too_many_decisions: true, invalid_input: true,
 };
