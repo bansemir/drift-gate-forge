@@ -4,7 +4,7 @@
 // deps.clock.advance(ms) without a cast.
 import type { Language } from "../../engine";
 import { DEMO_FIXED, DEMO_NEW, DEMO_OLD } from "../demo/demoWave";
-import type { AttachmentInfo, GateState } from "../domain/types";
+import type { AttachmentInfo, GateState, IssueRef } from "../domain/types";
 import type { Clock, Deps, Ids, IssueAccess, JiraGateway, JobQueue, Logger } from "../ports";
 import { MemoryStore } from "./memoryStore";
 
@@ -115,11 +115,12 @@ export interface FakeAccess extends IssueAccess {
 }
 
 /**
- * A user who may browse every work item except the denied ones (added in plan 2, Task 7). The fake
- * knows no work item, so a granted check answers a ref that echoes the argument as id and key; the
- * use cases read only whether the answer is null.
+ * A user who may browse every work item except the denied ones (added in plan 2, Task 7). A granted
+ * check of a work item in `issues` (named by its id or its key) answers that work item's ref, as Jira
+ * does (plan 2, Task 12: the agent's actions name work items by key and read the store by the id);
+ * any other granted check answers a ref that echoes the argument as id and key.
  */
-export function fakeAccess(): FakeAccess {
+export function fakeAccess(issues: readonly IssueRef[] = []): FakeAccess {
   const checked: string[] = [];
   const denied = new Set<string>();
   const failing = new Set<string>();
@@ -130,7 +131,9 @@ export function fakeAccess(): FakeAccess {
     async browse(issueIdOrKey) {
       checked.push(issueIdOrKey);
       if (failing.has(issueIdOrKey)) throw new Error(`fakeAccess: the check of ${issueIdOrKey} failed`);
-      return denied.has(issueIdOrKey) ? null : { id: issueIdOrKey, key: issueIdOrKey, projectId: "" };
+      if (denied.has(issueIdOrKey)) return null;
+      const known = issues.find((i) => i.id === issueIdOrKey || i.key === issueIdOrKey);
+      return known ? { ...known } : { id: issueIdOrKey, key: issueIdOrKey, projectId: "" };
     },
   };
 }

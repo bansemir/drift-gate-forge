@@ -6,7 +6,7 @@ import { staleBefore } from "../domain/inputs";
 import { RUN_ERROR_ACTIONS } from "../domain/messages";
 import type { RunErrorCode } from "../domain/messages";
 import type { Decision, GateState, IssueRef, ObjectRow, Run } from "../domain/types";
-import type { Deps, FailPatch } from "../ports";
+import type { Clock, Deps, FailPatch, Store } from "../ports";
 
 /** How an error is logged (ruling F18): its name, message and stack, never anything else it carries. */
 export function errorFields(err: unknown): { errorName: string; errorMessage: string; errorStack: string } {
@@ -28,9 +28,14 @@ export interface CurrentRun { run: Run | null; rows: ObjectRow[]; decisions: Dec
  * counts as failed, ruling F2), with that run's object rows and decisions. They are read only for a
  * done run and are empty otherwise: the gate of any other run does not depend on them, and the rows
  * that a run failed meanwhile may still hold are never shown (ruling F23). The one reader of the
- * current run for gateForIssue and the panel (plan 2, Task 7), so that both show the same gate.
+ * current run for gateForIssue, the panel (plan 2, Task 7) and the agent's actions (Task 12), so that
+ * all of them show the same gate; it needs the store's three reads and the clock only.
  */
-export async function readCurrentRun(deps: Deps, issueId: string, nowIso: string = deps.clock.now()): Promise<CurrentRun> {
+export async function readCurrentRun(
+  deps: { store: Pick<Store, "latestRunForIssue" | "listObjectRows" | "listDecisions">; clock: Clock },
+  issueId: string,
+  nowIso: string = deps.clock.now(),
+): Promise<CurrentRun> {
   const run = effectiveRun(await deps.store.latestRunForIssue(issueId), nowIso);
   if (!run || run.status !== "done") return { run, rows: [], decisions: [] };
   const [rows, decisions] = await Promise.all([deps.store.listObjectRows(run.id), deps.store.listDecisions(run.id)]);

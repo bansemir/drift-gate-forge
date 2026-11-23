@@ -1,0 +1,179 @@
+import { describe, expect, test } from "vitest";
+import {
+  ACCESS_REFUSAL, ACCESS_REFUSAL_DE, AGENT_MESSAGES, AGENT_NOTE, GATE_REASON_TEXTS, parseIssueKey, ruleTitle, toAgentFinding, toAgentObject, toAgentRule,
+} from "../../src/app/domain/agentViews";
+import type { Decision, GateReason, ObjectResult } from "../../src/app/domain/types";
+import { defaultWaveConfig, DRIFT_RULES, runAudit } from "../../src/engine";
+import type { Finding } from "../../src/engine";
+import { buildZip, progFiles } from "../engine/helpers/fixtureBuilder";
+
+// The brief's two tests (plan 2, Task 12) come first, verbatim; the tests after them come from the
+// rulings F14, F27 and F29, the Task 6 carry (the cut header's pseudo entry "\u2026" is no rule) and
+// the global constraint "actions return no customer code".
+
+const OLD = buildZip(progFiles("ZDEMO", "REPORT zdemo.\nAUTHORITY-CHECK OBJECT 'Z_SECRET_OBJ' ID 'ACTVT' FIELD '03'.\nWRITE 'x'.\n"));
+const NEW = buildZip(progFiles("ZDEMO", "REPORT zdemo.\nWRITE 'x'.\n"));
+
+test("agent views carry rule, location and status, and no source code", () => {
+  const audit = runAudit(OLD, NEW, defaultWaveConfig()).objects.find((o) => o.obj_name === "ZDEMO")!;
+  expect(audit.findings.length).toBeGreaterThan(0);
+  const result = { runId: "r", seq: 0, objType: audit.obj_type, objName: audit.obj_name, change: audit.change, verdict: audit.verdict,
+    fails: 1, reviews: 0, infos: 0, notAudited: false, fileHashOld: "", fileHashNew: "", audit, truncated: false };
+  const view = toAgentObject(result, null, "en");
+  const json = JSON.stringify(view);
+  expect(json).not.toContain("Z_SECRET_OBJ");
+  expect(json).not.toContain("AUTHORITY-CHECK OBJECT");
+  expect(Object.keys(view.findings[0]!).sort()).toEqual(["file", "line_end", "line_start", "match_confidence", "rule_id", "severity", "title"]);
+  expect(toAgentFinding(audit.findings[0]!, "de").title).not.toBe(toAgentFinding(audit.findings[0]!, "en").title);
+});
+
+test("rule explanations come from the catalog in the asked language", () => {
+  const en = toAgentRule("DR-SUP-001", "en")!;
+  expect(en.title).toBe("New check suppression added");
+  expect(toAgentRule("DR-SUP-001", "de")!.title).toBe("Neue Pr\u00fcfungs-Unterdr\u00fcckung hinzugef\u00fcgt");
+  expect(en.references.every((r) => r.url.startsWith("https://"))).toBe(true);
+  expect(toAgentRule("DR-NOPE-999", "en")).toBeNull();
+});
+
+// --- beyond the brief ---
+
+const ZDEMO = runAudit(OLD, NEW, defaultWaveConfig()).objects.find((o) => o.obj_name === "ZDEMO")!;
+const result = (over: Partial<ObjectResult> = {}): ObjectResult => ({
+  runId: "r1", seq: 0, objType: ZDEMO.obj_type, objName: ZDEMO.obj_name, change: ZDEMO.change, verdict: ZDEMO.verdict,
+  fails: 1, reviews: 0, infos: 0, notAudited: false, fileHashOld: "", fileHashNew: "", audit: ZDEMO, truncated: false, ...over,
+});
+const decision = (over: Partial<Decision> = {}): Decision => ({
+  id: "d1", runId: "r1", objType: ZDEMO.obj_type, objName: ZDEMO.obj_name, decision: "approved", accountId: "acct-bob",
+  decidedAt: "2026-12-01T10:00:00.000Z", comment: "looks fine: AUTHORITY-CHECK OBJECT 'Z_SECRET_OBJ' moved", selfApproval: false, ...over,
+});
+
+describe("toAgentFinding", () => {
+  test("rule id, severity, the catalog title, file, line range and match confidence; nothing else", () => {
+    const f = ZDEMO.findings[0]!;
+    expect(toAgentFinding(f, "en")).toEqual({
+      rule_id: "DR-AUTH-001", severity: f.severity, title: "AUTHORITY-CHECK removed", file: f.evidence.file,
+      line_start: f.evidence.line_start, line_end: f.evidence.line_end, match_confidence: f.match_confidence,
+    });
+    expect(toAgentFinding(f, "de").title).toBe("AUTHORITY-CHECK entfernt");
+  });
+
+  test("the title is the catalog's, never the finding's own texts", () => {
+    const f: Finding = { ...ZDEMO.findings[0]!, title_en: "AUTHORITY-CHECK OBJECT 'Z_SECRET_OBJ'", title_de: "x", detail_en: "secret", detail_de: "secret" };
+    expect(toAgentFinding(f, "en").title).toBe("AUTHORITY-CHECK removed");
+    expect(JSON.stringify(toAgentFinding(f, "de"))).not.toContain("Z_SECRET_OBJ");
+  });
+
+  test("a rule id the catalog does not hold is its own title (no text of the finding is used)", () => {
+    const f: Finding = { ...ZDEMO.findings[0]!, rule_id: "DR-OLD-007", title_en: "AUTHORITY-CHECK OBJECT 'Z_SECRET_OBJ'" };
+    expect(toAgentFinding(f, "en").title).toBe("DR-OLD-007");
+    expect(ruleTitle("DR-OLD-007", "de")).toBe("DR-OLD-007");
+    // the cut header's count line (Task 6 carry) is a pseudo entry, never a rule
+    expect(ruleTitle("\u2026", "en")).toBe("\u2026");
+  });
+
+  test("the match confidence is the finding's, null included (ruling F14)", () => {
+    const f = ZDEMO.findings[0]!;
+    expect(toAgentFinding({ ...f, match_confidence: "ambiguous" }, "en").match_confidence).toBe("ambiguous");
+    expect(toAgentFinding({ ...f, match_confidence: null }, "en").match_confidence).toBeNull();
+  });
+});
+
+describe("toAgentObject", () => {
+  test("type, name, change, verdict, decision state and findings; exactly these keys", () => {
+    const view = toAgentObject(result(), null, "en");
+    expect(Object.keys(view).sort()).toEqual(["change", "decided_by", "decision", "findings", "name", "type", "verdict"]);
+    expect(view).toMatchObject({ type: "PROG", name: "ZDEMO", change: "changed", verdict: ZDEMO.verdict, decision: null, decided_by: null });
+    expect(view.findings.map((f) => f.rule_id)).toEqual(ZDEMO.findings.map((f) => f.rule_id));
+  });
+
+  test("the object's own decision gives its state and decider, never its comment", () => {
+    const view = toAgentObject(result(), decision({ decision: "rejected" }), "en");
+    expect(view).toMatchObject({ decision: "rejected", decided_by: "acct-bob" });
+    expect(JSON.stringify(view)).not.toContain("looks fine");
+    expect(JSON.stringify(view)).not.toContain("Z_SECRET_OBJ");
+  });
+
+  test("a decision of another run, type or object is not this object's (fail closed: no decision)", () => {
+    for (const d of [decision({ runId: "r2" }), decision({ objType: "CLAS" }), decision({ objName: "ZOTHER" })]) {
+      expect(toAgentObject(result(), d, "en")).toMatchObject({ decision: null, decided_by: null });
+    }
+  });
+
+  test("no excerpt and no detail text of any finding reaches the view, in either language", () => {
+    for (const lang of ["en", "de"] as const) {
+      const strings = JSON.stringify(toAgentObject(result(), decision(), lang));
+      for (const f of ZDEMO.findings) {
+        for (const s of [f.detail_en, f.detail_de, f.evidence.old_excerpt, f.evidence.new_excerpt]) {
+          if (s.trim().length >= 6) expect(strings).not.toContain(JSON.stringify(s).slice(1, -1));
+        }
+      }
+    }
+  });
+});
+
+describe("toAgentRule", () => {
+  test("every catalog rule explains itself in both languages with its documentation references", () => {
+    for (const r of DRIFT_RULES) {
+      const en = toAgentRule(r.rule_id, "en")!;
+      const de = toAgentRule(r.rule_id, "de")!;
+      expect(Object.keys(en).sort()).toEqual(["rationale", "references", "rule_id", "severity", "title"]);
+      expect(en).toMatchObject({ rule_id: r.rule_id, severity: r.default_severity, title: r.title_en, rationale: r.rationale_en });
+      expect(de).toMatchObject({ title: r.title_de, rationale: r.rationale_de });
+      expect(en.references.length).toBeLessThanOrEqual(r.anchor_refs.length);
+      for (const ref of [...en.references, ...de.references]) {
+        expect(Object.keys(ref).sort()).toEqual(["label", "url"]);
+        expect(ref.url.startsWith("https://")).toBe(true);
+      }
+    }
+    expect(toAgentRule("DR-AUTH-001", "de")!.references[0]!.label).not.toBe(toAgentRule("DR-AUTH-001", "en")!.references[0]!.label);
+  });
+
+  test("only an exact catalog id is a rule: the pseudo entry, case variants and inherited names are not", () => {
+    for (const id of ["\u2026", "dr-auth-001", " DR-AUTH-001", "toString", "__proto__", "constructor", ""]) expect(toAgentRule(id, "en"), id).toBeNull();
+  });
+});
+
+describe("parseIssueKey", () => {
+  test("a Jira key, upper-cased", () => {
+    expect(parseIssueKey("CCR-2")).toBe("CCR-2");
+    expect(parseIssueKey("ccr-12")).toBe("CCR-12");
+    expect(parseIssueKey(" SAP_X-7 ")).toBe("SAP_X-7");
+    expect(parseIssueKey("A1-1")).toBe("A1-1");
+  });
+
+  test("anything else is no key", () => {
+    for (const v of ["", "this work item", "CCR", "CCR-", "CCR-0", "-1", "1-CCR", "CCR-2/../x", "CCR-2?x", "CCR 2", "C\u00c4R-1", 12, null, undefined, {}, ["CCR-2"], `CCR-${"9".repeat(19)}`]) {
+      expect(parseIssueKey(v), String(v)).toBeNull();
+    }
+  });
+});
+
+describe("the agent's own texts (rulings F27 and F29, handoff section 7)", () => {
+  const reasons: GateReason[] = ["no_run", "run_in_progress", "run_failed", "nothing_audited", "fail_objects", "review_rejected", "reviews_open", "cleared"];
+
+  test("a text in both languages for every gate reason and every refusal, and the two languages differ", () => {
+    expect(Object.keys(GATE_REASON_TEXTS).sort()).toEqual([...reasons].sort());
+    const texts = [...Object.values(GATE_REASON_TEXTS), ...Object.values(AGENT_MESSAGES), AGENT_NOTE];
+    for (const t of texts) {
+      expect(t.en.trim()).not.toBe("");
+      expect(t.de.trim()).not.toBe("");
+      expect(t.de).not.toBe(t.en);
+    }
+    expect(AGENT_MESSAGES.access_not_verified).toEqual({ en: ACCESS_REFUSAL, de: ACCESS_REFUSAL_DE });
+    expect(ACCESS_REFUSAL).toBe("I could not verify your access to this work item, so I cannot show its acceptance data. Open the work item in Jira and ask again from there.");
+  });
+
+  test("the wording rules: a heuristic audit with REVIEW escalation, never a guarantee, and approval in the panel", () => {
+    const all = [...Object.values(GATE_REASON_TEXTS), ...Object.values(AGENT_MESSAGES), AGENT_NOTE].flatMap((t) => [t.en, t.de]);
+    for (const t of all) {
+      expect(t).not.toMatch(/guarantee|garantier|verified correct|AI-powered|KI-gest\u00fctzt/i);
+      // "proof"/"Beweis" only in a denial
+      if (/proof/i.test(t)) expect(t).toMatch(/not a proof/i);
+      if (/Beweis/.test(t)) expect(t).toMatch(/kein Beweis/);
+    }
+    expect(AGENT_NOTE.en).toContain("deterministic heuristic audit with REVIEW escalation");
+    expect(AGENT_NOTE.en).toContain("without an LLM");
+    expect(AGENT_NOTE.en).toContain("Drift Gate panel");
+    expect(GATE_REASON_TEXTS.fail_objects.en).toMatch(/new run/);
+  });
+});

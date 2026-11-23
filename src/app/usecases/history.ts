@@ -3,10 +3,13 @@
 // decision there, newest first. Each item carries the run's demo flag and step, so that the demo is
 // marked in the history as everywhere else (ruling F25, spec 5.9). The history spans work items and
 // projects, so it keeps only the work items the reader may browse, checked as the user (security fix,
-// plan 2, Task 7, with ruling F11's rule for the agent). The panel's object detail and the agent's
-// object-history action (Task 12) read it here. No Forge import (test/app/layering.test.ts).
+// plan 2, Task 7, with ruling F11's rule for the agent). The panel's object detail reads it through
+// listHistory, the agent's object-history action (Task 12) through visibleHistory, and the agent's
+// issue-scoped actions check the work item through browseAsUser, the same check. No Forge import
+// (test/app/layering.test.ts).
 import type { ObjType } from "../../engine";
-import type { Deps, HistoryEntry, IssueAccess } from "../ports";
+import type { IssueRef } from "../domain/types";
+import type { HistoryEntry, IssueAccess, Logger, Store } from "../ports";
 import { errorFields } from "./common";
 
 /** The most history items one call returns. */
@@ -36,40 +39,64 @@ export interface HistoryOptions {
  * browse, or whose check fails (logged as `access_check_failed`), are left out (fail closed).
  */
 export async function listHistory(
-  deps: Pick<Deps, "store" | "access" | "log">,
+  deps: { store: Pick<Store, "objectHistory">; access: IssueAccess; log: Logger },
   objType: ObjType,
   objName: string,
   options: HistoryOptions = {},
 ): Promise<HistoryEntry[]> {
   // the empty string is no run id (ids are 32 hex characters), so it excludes nothing
   const entries = await deps.store.objectHistory(objType, objName, options.excludeRunId ?? "", options.limit ?? HISTORY_LIMIT);
-  const viewer = options.viewerIssueId ?? null;
-  // per work item to check, its id; in the order of its newest item, at most MAX_ACCESS_CHECKS of them
-  const toCheck: string[] = [];
-  for (const e of entries) {
-    if (e.issueId === viewer || toCheck.includes(e.issueId)) continue;
-    if (toCheck.length === MAX_ACCESS_CHECKS) break;
-    toCheck.push(e.issueId);
-  }
-  const checks = await Promise.all(toCheck.map(async (issueId) => [issueId, await mayBrowse(deps, issueId)] as const));
-  const visible = new Set(checks.filter(([, ok]) => ok).map(([issueId]) => issueId));
-  return entries.filter((e) => e.issueId === viewer || visible.has(e.issueId));
+  return visibleHistory(deps, entries, options.viewerIssueId ?? null);
 }
 
 /**
- * Whether the reader may browse the work item: only an explicit ref with a non-empty string id grants
- * it (hardening of plan 2, Task 9: an answer such as undefined or `{}` denies). False when the check
- * throws, which is logged (ruling F18).
+ * The items of `entries` (newest first) that the reader may see: the items of the viewed work item
+ * (`viewerIssueId`, kept without a check; null for none) and of the work items the reader may browse,
+ * checked as the user through `deps.access` by the stored issue id, at most MAX_ACCESS_CHECKS distinct
+ * work items in the order of their newest item, the checks at once. The items of a work item that is
+ * not checked, that the reader may not browse, or whose check fails (logged as `access_check_failed`)
+ * are left out (fail closed). A denied work item still uses its check, so one call makes at most ten
+ * requests. listHistory's filter, and the agent's object-history action's over the items of several
+ * object types at once (plan 2, Task 12: one budget of ten for all of them; ruling F11).
  */
-async function mayBrowse(deps: { access: IssueAccess; log: Deps["log"] }, issueId: string): Promise<boolean> {
+export async function visibleHistory<E extends Pick<HistoryEntry, "issueId">>(
+  deps: { access: IssueAccess; log: Logger },
+  entries: readonly E[],
+  viewerIssueId: string | null,
+): Promise<E[]> {
+  // per work item to check, its id; in the order of its newest item, at most MAX_ACCESS_CHECKS of them
+  const toCheck: string[] = [];
+  for (const e of entries) {
+    if (e.issueId === viewerIssueId || toCheck.includes(e.issueId)) continue;
+    if (toCheck.length === MAX_ACCESS_CHECKS) break;
+    toCheck.push(e.issueId);
+  }
+  const checks = await Promise.all(toCheck.map(async (issueId) => [issueId, (await browseAsUser(deps, issueId, { issueId })) !== null] as const));
+  const visible = new Set(checks.filter(([, ok]) => ok).map(([issueId]) => issueId));
+  return entries.filter((e) => e.issueId === viewerIssueId || visible.has(e.issueId));
+}
+
+/**
+ * The work item `issueIdOrKey` as the reader may browse it, or null. Only an explicit ref with a
+ * non-empty string id grants it (hardening of plan 2, Task 9: an answer such as undefined or `{}`
+ * denies); a ref's key or project id that is not a string reads as "". Null when the check throws,
+ * which is logged as `access_check_failed` with `logFields` (the issue id or key) and the error's
+ * name, message and stack (ruling F18). The history's check and the agent's (plan 2, Task 12).
+ */
+export async function browseAsUser(
+  deps: { access: IssueAccess; log: Logger },
+  issueIdOrKey: string,
+  logFields: Readonly<Record<string, string>>,
+): Promise<IssueRef | null> {
   try {
-    const ref: unknown = await deps.access.browse(issueId);
-    if (typeof ref !== "object" || ref === null) return false;
-    const id: unknown = (ref as { id?: unknown }).id;
-    return typeof id === "string" && id !== "";
+    const ref: unknown = await deps.access.browse(issueIdOrKey);
+    if (typeof ref !== "object" || ref === null) return null;
+    const { id, key, projectId } = ref as { id?: unknown; key?: unknown; projectId?: unknown };
+    if (typeof id !== "string" || id === "") return null;
+    return { id, key: typeof key === "string" ? key : "", projectId: typeof projectId === "string" ? projectId : "" };
   } catch (err) {
-    deps.log.error("access_check_failed", { issueId, ...errorFields(err) });
-    return false;
+    deps.log.error("access_check_failed", { ...logFields, ...errorFields(err) });
+    return null;
   }
 }
 

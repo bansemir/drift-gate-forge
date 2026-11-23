@@ -10,7 +10,7 @@ import {
   type JiraRequest,
 } from "../../src/app/adapters/jiraGateway";
 import type { GateState } from "../../src/app/domain/types";
-import { fixedClock } from "../../src/app/testing/fakes";
+import { fakeLog, fixedClock } from "../../src/app/testing/fakes";
 
 type Call = { path: string; init: RequestInit | undefined };
 
@@ -186,8 +186,10 @@ describe("ForgeJiraGateway (as the app)", () => {
 describe("UserIssueAccess (as the user)", () => {
   test("a 200 that names an id answers the ref; the path asks for the project only", async () => {
     const { calls, request } = scripted(json({ id: "10002", key: "SAP-2", fields: { project: { id: "10000", key: "SAP" } } }));
-    expect(await new UserIssueAccess(request).browse("10002")).toEqual({ id: "10002", key: "SAP-2", projectId: "10000" });
+    const log = fakeLog();
+    expect(await new UserIssueAccess(request, log).browse("10002")).toEqual({ id: "10002", key: "SAP-2", projectId: "10000" });
     expect(calls).toEqual([{ path: "/rest/api/3/issue/10002?fields=project", init: { headers: { Accept: "application/json" } } }]);
+    expect(log.entries).toEqual([]);
   });
 
   test("anything but an explicit 200 with a string id answers null: other statuses, bodies without an id, exceptions", async () => {
@@ -199,16 +201,29 @@ describe("UserIssueAccess (as the user)", () => {
       new Error("fetch failed"), new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key"),
     ];
     const count = answers.length;
-    const access = new UserIssueAccess(scripted(...answers).request);
+    const log = fakeLog();
+    const access = new UserIssueAccess(scripted(...answers).request, log);
     for (let i = 0; i < count; i += 1) expect(await access.browse("10002"), `answer ${i}`).toBeNull();
     // a ref without a key or project still has its id (the history needs only the id)
-    expect(await new UserIssueAccess(scripted(json({ id: "10002" })).request).browse("10002")).toEqual({ id: "10002", key: "", projectId: "" });
+    expect(await new UserIssueAccess(scripted(json({ id: "10002" })).request, fakeLog()).browse("10002")).toEqual({ id: "10002", key: "", projectId: "" });
+    // every null is logged with the work item asked about: a status, or the error (plan 2, Task 12; ruling F18)
+    expect(log.entries.map((e) => `${e.event} ${e.fields.status ?? e.fields.errorName}`)).toEqual([
+      "access_check_denied 403", "access_check_denied 404", "access_check_denied 401", "access_check_denied 204", "access_check_denied 201",
+      "access_check_denied 200 without an id", "access_check_denied 200 without an id", "access_check_denied 200 without an id",
+      "access_check_denied 200 without an id", "access_check_error SyntaxError", "access_check_error Error", "access_check_error NEEDS_AUTHENTICATION_ERR",
+    ]);
+    expect(log.entries.every((e) => e.fields.issue === "10002")).toBe(true);
+    expect(log.entries.at(-2)!.fields).toMatchObject({ errorMessage: "fetch failed" });
+    // no answer body reaches the log
+    expect(JSON.stringify(log.entries)).not.toContain("permission to see");
   });
 
   test("a path parameter that tries to leave its segment answers null without a request", async () => {
     const { calls, request } = scripted(json({ id: "1" }));
-    expect(await new UserIssueAccess(request).browse("../../rest/api/3/myself")).toBeNull();
+    const log = fakeLog();
+    expect(await new UserIssueAccess(request, log).browse("../../rest/api/3/myself")).toBeNull();
     expect(calls).toEqual([]);
+    expect(log.entries.map((e) => e.event)).toEqual(["access_check_error"]);
   });
 });
 

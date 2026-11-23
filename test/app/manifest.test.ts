@@ -110,3 +110,81 @@ test("every function's handler is exported by src/index.ts", () => {
     expect(typeof exported[name!], f.handler).toBe("function");
   }
 });
+
+// plan 2, Task 12: the Rovo agent and its five read-only actions (digest section 9, checked against the
+// live module pages of 2026-11-23).
+const ACTIONS: Record<string, { fn: string; handler: string; inputs: Record<string, boolean> }> = {
+  "gate-status": { fn: "act-gate-status", handler: "index.actGateStatus", inputs: { issueKey: false, language: false } },
+  "object-findings": { fn: "act-object-findings", handler: "index.actObjectFindings", inputs: { issueKey: false, objectName: true, objectType: false, language: false } },
+  "open-reviews": { fn: "act-open-reviews", handler: "index.actOpenReviews", inputs: { issueKey: false, language: false } },
+  "explain-rule": { fn: "act-explain-rule", handler: "index.actExplainRule", inputs: { ruleId: true, language: false } },
+  "object-history": { fn: "act-object-history", handler: "index.actObjectHistory", inputs: { objectName: true, objectType: false, language: false } },
+};
+
+test("one Rovo agent: its key, name, prompt resource, the three conversation starters and the five actions", () => {
+  const m = manifest();
+  const agents = m.modules["rovo:agent"];
+  expect(agents).toHaveLength(1);
+  const a = agents[0];
+  expect(a.key).toBe("drift-gate-agent");
+  expect(a.name).toBe("Drift Gate");
+  expect(a.name.length).toBeLessThanOrEqual(30);
+  expect(String(a.description).trim()).not.toBe("");
+  expect(a.prompt).toBe("resource:agent-assets;prompts/agent-prompt.txt");
+  expect(a.conversationStarters).toEqual(["Why is this work item blocked?", "Which objects still need a decision?", "Explain rule DR-AUTH-001"]);
+  expect(a.actions).toEqual(Object.keys(ACTIONS));
+  expect(a.skills).toBeUndefined();
+  const res = (m.resources as { key: string; path: string }[]).find((r) => r.key === "agent-assets");
+  expect(res).toEqual({ key: "agent-assets", path: "resources/agent" });
+  expect(readFileSync("resources/agent/prompts/agent-prompt.txt", "utf8").trim()).not.toBe("");
+});
+
+test("every action is read-only (GET), has its own function and exactly the inputs of the brief plus language", () => {
+  const m = manifest();
+  const actions: { key: string; name: string; function: string; actionVerb: string; description: string; inputs: Record<string, { title: string; type: string; required: boolean; description: string }> }[] = m.modules.action;
+  expect(actions.map((x) => x.key)).toEqual(Object.keys(ACTIONS));
+  for (const act of actions) {
+    const want = ACTIONS[act.key]!;
+    expect(act.actionVerb, act.key).toBe("GET");
+    expect(act.function, act.key).toBe(want.fn);
+    expect(act.key.length).toBeLessThan(64);
+    expect(String(act.name).trim()).not.toBe("");
+    expect(act.description, act.key).toMatch(/Read-only\.$/);
+    expect(Object.fromEntries(Object.entries(act.inputs).map(([k, v]) => [k, v.required])), act.key).toEqual(want.inputs);
+    for (const [k, v] of Object.entries(act.inputs)) {
+      expect(v.type, `${act.key}.${k}`).toBe("string");
+      expect(String(v.title).trim()).not.toBe("");
+      expect(String(v.description).trim()).not.toBe("");
+    }
+    const fn = (m.modules.function as Fn[]).find((f) => f.key === want.fn);
+    expect(fn, want.fn).toEqual({ key: want.fn, handler: want.handler });
+    expect(referencesTo(m, want.fn)).toEqual([`action:${act.key}`]);
+  }
+});
+
+test("the agent's prompt: the brief's text, the language input, the audit's wording and the agent's limits", () => {
+  const prompt = readFileSync("resources/agent/prompts/agent-prompt.txt", "utf8");
+  const brief = [
+    "You are the Drift Gate assistant. You explain the results of acceptance runs on SAP ABAP code changes that are stored for Jira work items.",
+    "What you do:",
+    "- Report the gate status of a work item and why it is blocked or cleared.",
+    "- List objects and their findings by rule id, severity, file and line range.",
+    "- Explain what a rule detects and why it matters, using only the rule explanation tool.",
+    "- Report earlier acceptance decisions for an object.",
+    "Rules you never break:",
+    "- You never approve, reject or change anything. Decisions are made by people in the Drift Gate panel.",
+    "- You never state that code is correct or safe. The audit is a deterministic heuristic check with REVIEW escalation, not a proof of correctness. A PASS means no rule found drift.",
+    "- You do not show or invent source code. The tools return rule, location and status only. For the code, point the user to the object in the Drift Gate panel.",
+    "- If a tool reports that access could not be verified, say so and stop. Do not guess.",
+    "- Answer in the language of the user's question. Cite rule ids exactly as returned.",
+  ];
+  const lines = prompt.split("\n");
+  for (const l of brief) expect(lines, l).toContain(l);
+  expect(prompt).toContain("deterministic heuristic audit with REVIEW escalation");
+  expect(prompt).toContain("rule-based, deterministic and runs without an LLM");
+  expect(prompt).toMatch(/"language"/);
+  expect(prompt).toMatch(/refuse/i);
+  expect(prompt).not.toMatch(/guarantee|verified correct|AI-powered/i);
+  // proof only in the brief's denial
+  expect(prompt.match(/proof/gi)).toHaveLength(1);
+});

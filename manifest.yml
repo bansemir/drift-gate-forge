@@ -19,6 +19,132 @@ modules:
         i18n: validator.description
       function: gate-validator
       projectTypes: ['company-managed', 'team-managed']
+  rovo:agent:
+    - key: drift-gate-agent
+      name: Drift Gate
+      description: >-
+        Explains Drift Gate acceptance results for SAP ABAP changes on Jira work items: gate status,
+        findings by rule and location, open reviews, rules and object history. Read-only: decisions are
+        made by people in the Drift Gate panel.
+      prompt: resource:agent-assets;prompts/agent-prompt.txt
+      conversationStarters:
+        - Why is this work item blocked?
+        - Which objects still need a decision?
+        - Explain rule DR-AUTH-001
+      actions:
+        - gate-status
+        - object-findings
+        - open-reviews
+        - explain-rule
+        - object-history
+  action:
+    - key: gate-status
+      name: Get the gate status
+      function: act-gate-status
+      actionVerb: GET
+      description: >-
+        Returns the Drift Gate acceptance gate of a Jira work item: blocked, cleared or no run, the reason,
+        the counts of FAIL objects and of rejected and open reviews, the wave verdict, whether the run is
+        demo data, and the objects that hold the gate. Read-only.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: false
+          description: Jira work item key such as ABC-123, only when the user names one. Leave empty to use the work item the user is viewing.
+        language:
+          title: Language
+          type: string
+          required: false
+          description: Language of the user's question, de for German or en for English (the default).
+    - key: object-findings
+      name: Get the findings of an object
+      function: act-object-findings
+      actionVerb: GET
+      description: >-
+        Returns one object of the work item's current acceptance run: its verdict, its decision state and
+        its findings by rule id, severity, rule title, file and line range. Never returns source code.
+        Read-only.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: false
+          description: Jira work item key such as ABC-123, only when the user names one. Leave empty to use the work item the user is viewing.
+        objectName:
+          title: Object name
+          type: string
+          required: true
+          description: SAP object name as Drift Gate lists it, for example ZCL_PM_AUTH.
+        objectType:
+          title: Object type
+          type: string
+          required: false
+          description: SAP object type CLAS, INTF, PROG or FUGR, only when two objects share the name. Leave empty otherwise.
+        language:
+          title: Language
+          type: string
+          required: false
+          description: Language of the user's question, de for German or en for English (the default).
+    - key: open-reviews
+      name: List the open reviews
+      function: act-open-reviews
+      actionVerb: GET
+      description: >-
+        Lists the REVIEW objects of the work item's current acceptance run that no person has approved
+        yet, with their decision state, and the number of FAIL objects. Read-only.
+      inputs:
+        issueKey:
+          title: Work item key
+          type: string
+          required: false
+          description: Jira work item key such as ABC-123, only when the user names one. Leave empty to use the work item the user is viewing.
+        language:
+          title: Language
+          type: string
+          required: false
+          description: Language of the user's question, de for German or en for English (the default).
+    - key: explain-rule
+      name: Explain a rule
+      function: act-explain-rule
+      actionVerb: GET
+      description: >-
+        Explains a Drift Gate rule by its id, for example DR-AUTH-001: what it detects, why it matters,
+        its default severity and its documentation references. Read-only.
+      inputs:
+        ruleId:
+          title: Rule id
+          type: string
+          required: true
+          description: Drift Gate rule id such as DR-AUTH-001, exactly as a tool returned it or the user wrote it.
+        language:
+          title: Language
+          type: string
+          required: false
+          description: Language of the user's question, de for German or en for English (the default).
+    - key: object-history
+      name: Get the history of an object
+      function: act-object-history
+      actionVerb: GET
+      description: >-
+        Lists earlier acceptance runs of an SAP object across the Jira work items the user may browse:
+        the work item, when, the verdict, the decision and whether it was demo data. Read-only.
+      inputs:
+        objectName:
+          title: Object name
+          type: string
+          required: true
+          description: SAP object name as Drift Gate lists it, for example ZCL_PM_AUTH.
+        objectType:
+          title: Object type
+          type: string
+          required: false
+          description: SAP object type CLAS, INTF, PROG or FUGR. Leave empty to look at every type.
+        language:
+          title: Language
+          type: string
+          required: false
+          description: Language of the user's question, de for German or en for English (the default).
   sql:
     - key: main
       engine: mysql
@@ -54,9 +180,21 @@ modules:
       timeoutSeconds: 900
     - key: migrate-enqueue
       handler: index.enqueueMigration
+    - key: act-gate-status
+      handler: index.actGateStatus
+    - key: act-object-findings
+      handler: index.actObjectFindings
+    - key: act-open-reviews
+      handler: index.actOpenReviews
+    - key: act-explain-rule
+      handler: index.actExplainRule
+    - key: act-object-history
+      handler: index.actObjectHistory
 resources:
   - key: panel
     path: src/frontend/panel/index.tsx
+  - key: agent-assets
+    path: resources/agent
 translations:
   resources:
     - key: en-US

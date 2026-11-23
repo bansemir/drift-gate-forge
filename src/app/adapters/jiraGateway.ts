@@ -5,10 +5,11 @@
 //   reads of the viewed work item's attachments need none). Attachments of a work item, the bytes of
 //   one, the mirror (the issue property `aiGate`, ruling F3; the store stays the truth), and a text file
 //   attached to the work item (multipart/form-data, field `file`, header `X-Atlassian-Token: no-check`).
-// - UserIssueAccess: may the user of the current resolver invocation browse a work item? Read as the
-//   user (`api.asUser()`, never as the app), a ref only on an explicit 200 that names an id; null on any
-//   other status and on any exception (plan 2, Task 7's security fix; the Task 9 carry). Built per
-//   resolver invocation; a queue consumer has no user and never gets one.
+// - UserIssueAccess: may the user of the current invocation (a resolver or a Rovo action) browse a work
+//   item? Read as the user (`api.asUser()`, never as the app), a ref only on an explicit 200 that names
+//   an id; null on any other status and on any exception, each logged (plan 2, Task 7's security fix;
+//   the Task 9 carry; the log since Task 12). Built per invocation; a queue consumer has no user and
+//   never gets one.
 // - readMyPermissions: EDIT_ISSUES and TRANSITION_ISSUES of the user on a work item, through
 //   `GET /rest/api/3/mypermissions` as the user (digest 7.4), for the resolvers' actorFor.
 //
@@ -17,8 +18,8 @@
 import api, { NeedsAuthenticationError, route } from "@forge/api";
 import type { APIResponse, RequestInit, Route } from "@forge/api";
 import type { AttachmentInfo, GateState, IssueRef } from "../domain/types";
-import type { Clock, IssueAccess, JiraGateway } from "../ports";
-import { systemClock } from "./system";
+import type { Clock, IssueAccess, JiraGateway, Logger } from "../ports";
+import { consoleLog, systemClock } from "./system";
 
 /** A product request of `@forge/api`: `api.asApp().requestJira` or `api.asUser().requestJira`. */
 export type JiraRequest = (path: Route, init?: RequestInit) => Promise<APIResponse>;
@@ -204,24 +205,39 @@ export class ForgeJiraGateway implements JiraGateway {
 }
 
 /**
- * The IssueAccess of the user of the current resolver invocation: `GET /rest/api/3/issue/{idOrKey}
- * ?fields=project` as the user. A ref only on an explicit 200 whose body names a string id (and key);
- * null on any other status (403, 404, ...) and on any exception, a refused consent included: the history
- * then leaves the work item out (fail closed), and actorFor, which runs first in every resolver, is
- * where a missing consent reaches the platform.
+ * The IssueAccess of the user of the current invocation (a resolver or a Rovo action): `GET
+ * /rest/api/3/issue/{idOrKey}?fields=project` as the user. A ref only on an explicit 200 whose body
+ * names a string id (and key); null on any other status (403, 404, ...) and on any exception, a
+ * refused consent included: the history then leaves the work item out and the agent refuses (fail
+ * closed), and actorFor, which runs first in every resolver, is where a missing consent reaches the
+ * platform. Each null is logged with the id or key asked about (ruling F18; plan 2, Task 12, so that
+ * the site can tell Jira's 404 from a request that could not be made as the user): another status as
+ * `access_check_denied` with the status, an exception as `access_check_error` with its name, message
+ * and stack. Never anything of the answer's body.
  */
 export class UserIssueAccess implements IssueAccess {
-  constructor(private readonly request: JiraRequest = asUser) {}
+  constructor(
+    private readonly request: JiraRequest = asUser,
+    private readonly log: Logger = consoleLog,
+  ) {}
 
   async browse(issueIdOrKey: string): Promise<IssueRef | null> {
     try {
       const res = await this.request(route`/rest/api/3/issue/${issueIdOrKey}?fields=project`, { headers: { Accept: "application/json" } });
-      if (res.status !== 200) return null;
+      if (res.status !== 200) {
+        this.log.error("access_check_denied", { issue: issueIdOrKey, status: String(res.status) });
+        return null;
+      }
       const body: unknown = await res.json();
-      if (!isObject(body) || typeof body.id !== "string" || body.id === "") return null;
+      if (!isObject(body) || typeof body.id !== "string" || body.id === "") {
+        this.log.error("access_check_denied", { issue: issueIdOrKey, status: "200 without an id" });
+        return null;
+      }
       const project = isObject(body.fields) && isObject(body.fields.project) ? body.fields.project : {};
       return { id: body.id, key: typeof body.key === "string" ? body.key : "", projectId: typeof project.id === "string" ? project.id : "" };
-    } catch {
+    } catch (err) {
+      const e = err instanceof Error ? err : new Error(String(err));
+      this.log.error("access_check_error", { issue: issueIdOrKey, errorName: e.name, errorMessage: e.message, errorStack: e.stack ?? "" });
       return null;
     }
   }

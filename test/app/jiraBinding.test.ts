@@ -6,7 +6,9 @@
 //   the invocation, never an impersonation), and never as the app;
 // - ForgeJiraGateway calls as the app only;
 // - the resolvers' Forge wiring gives every invocation a UserIssueAccess and reads the actor's
-//   permissions through readMyPermissions as the user.
+//   permissions through readMyPermissions as the user;
+// - the Rovo actions' Forge wiring (plan 2, Task 12) gives every invocation a UserIssueAccess too, so
+//   the agent's access check is made as the user, never as the app.
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const fake = vi.hoisted(() => {
@@ -43,6 +45,8 @@ vi.mock("@forge/api", async (importOriginal) => {
 import { ForgeJiraGateway, readMyPermissions, UserIssueAccess } from "../../src/app/adapters/jiraGateway";
 import { actorFor } from "../../src/app/forge/context";
 import { forgeResolverEnv } from "../../src/app/forge/resolvers";
+import { actionHandlers, forgeActionEnv } from "../../src/app/forge/actions";
+import { MemoryStore } from "../../src/app/testing/memoryStore";
 
 const GATE = { status: "none", reason: "no_run", runId: null, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 } as const;
 const CONTEXT = { accountId: "acct-alice", accountType: "licensed", extension: { issue: { id: "10001", key: "CCR-1" }, project: { id: "10000" } } };
@@ -112,6 +116,27 @@ describe("the resolvers' Forge wiring", () => {
   test("the env's actor reads the permissions through mypermissions as the user", async () => {
     expect(await forgeResolverEnv().actor(CONTEXT)).toEqual({ accountId: "acct-alice", canEdit: true, canTransition: true });
     expect(fake.calls).toEqual([{ as: "user", path: "/rest/api/3/mypermissions?issueId=10001&permissions=EDIT_ISSUES,TRANSITION_ISSUES", method: "GET" }]);
+    expect(fake.asApp).not.toHaveBeenCalled();
+  });
+});
+
+describe("the Rovo actions' Forge wiring (plan 2, Task 12)", () => {
+  test("every invocation's ports carry a fresh UserIssueAccess that calls as the user only", async () => {
+    const env = forgeActionEnv();
+    const a = env.deps();
+    const b = env.deps();
+    expect(a.access).toBeInstanceOf(UserIssueAccess);
+    expect(b.access).not.toBe(a.access);
+    expect(await a.access.browse("CCR-2")).toEqual({ id: "10002", key: "CCR-2", projectId: "10000" });
+    expect(fake.calls).toEqual([{ as: "user", path: "/rest/api/3/issue/CCR-2?fields=project", method: "GET" }]);
+    expect(fake.asApp).not.toHaveBeenCalled();
+    for (const args of fake.asUser.mock.calls) expect(args).toEqual([]);
+  });
+
+  test("a gate-status action reads the work item as the user and nothing as the app", async () => {
+    const h = actionHandlers({ ...forgeActionEnv(), deps: () => ({ ...forgeActionEnv().deps(), store: new MemoryStore() }) });
+    expect(await h.actGateStatus({ context: { jira: { issueKey: "CCR-2" } } })).toMatchObject({ ok: true, issue_key: "CCR-2", gate: { status: "none" } });
+    expect(principals()).toEqual(["user"]);
     expect(fake.asApp).not.toHaveBeenCalled();
   });
 });
