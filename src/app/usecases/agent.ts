@@ -104,7 +104,7 @@ export type GateStatusAnswer =
 export type ObjectFindingsAnswer =
   | { ok: true; issue_key: string; run: AgentRunMark; object: AgentObject; findings_total: number; findings_shown: number; note: string }
   | (AgentRefused & { reason: "no_finished_run"; issue_key: string; gate: Pick<AgentGateView, "status" | "reason" | "explanation"> })
-  | (AgentRefused & { reason: "unknown_object"; issue_key: string; objects: AgentObjectRef[] })
+  | (AgentRefused & { reason: "unknown_object"; issue_key: string; objects: AgentObjectRef[]; objects_total: number })
   | (AgentRefused & { reason: "ambiguous_object"; issue_key: string; candidates: AgentObjectRef[] })
   | AgentRefused;
 export type OpenReviewsAnswer =
@@ -235,8 +235,29 @@ function noFinishedRun(key: string, gate: GateState, lang: Language) {
   return { ...refused("no_finished_run", lang), reason: "no_finished_run" as const, issue_key: key, gate: { status: g.status, reason: g.reason, explanation: g.explanation } };
 }
 
+/**
+ * The refusal of an object the run does not hold: the run's objects, at most MAX_AGENT_OBJECTS, and how
+ * many it holds (plan 3, Task 6, the Task 12 minor: on a 400-object run only 50 are listed, and without
+ * the total the agent may conclude that the object is absent).
+ */
+function unknownObject(key: string, rows: readonly ObjectRow[], lang: Language) {
+  return {
+    ...refused("unknown_object", lang), reason: "unknown_object" as const, issue_key: key,
+    objects: rows.slice(0, MAX_AGENT_OBJECTS).map((r) => objectRef(r, lang)), objects_total: rows.length,
+  };
+}
+
 const SEVERITY_RANK: Readonly<Record<string, number>> = { fail: 0, review: 1, info: 2 };
 const rank = (s: string): number => (Object.hasOwn(SEVERITY_RANK, s) ? SEVERITY_RANK[s]! : 0);
+
+/**
+ * `findings` fail first, then review, then info, each group in the given order (a severity outside
+ * the three counts as fail: fail closed). A new array; the argument is not changed. Shared with the
+ * single-object check (objectCheck.ts, plan 3, Task 6).
+ */
+export function failFirst<T extends { severity: string }>(findings: readonly T[]): T[] {
+  return findings.map((f, i) => ({ f, i })).sort((a, b) => rank(a.f.severity) - rank(b.f.severity) || a.i - b.i).map((x) => x.f);
+}
 
 /**
  * object-findings: one object of the work item's current run, by its name (exactly, else regardless of
@@ -261,17 +282,17 @@ export async function agentObjectFindings(
     let matches = ofType.filter((r) => r.objName === name);
     if (matches.length === 0) matches = ofType.filter((r) => r.objName.toUpperCase() === name.toUpperCase());
     if (matches.length === 0) {
-      return { ...refused("unknown_object", lang), reason: "unknown_object", issue_key: checked.key, objects: rows.slice(0, MAX_AGENT_OBJECTS).map((r) => objectRef(r, lang)) };
+      return unknownObject(checked.key, rows, lang);
     }
     if (matches.length > 1) {
       return { ...refused("ambiguous_object", lang), reason: "ambiguous_object", issue_key: checked.key, candidates: matches.slice(0, MAX_AGENT_OBJECTS).map((r) => objectRef(r, lang)) };
     }
     const row = matches[0]!;
     const result = await deps.store.getObjectResult(run.id, row.objType, row.objName);
-    if (!result) return { ...refused("unknown_object", lang), reason: "unknown_object", issue_key: checked.key, objects: rows.slice(0, MAX_AGENT_OBJECTS).map((r) => objectRef(r, lang)) };
+    if (!result) return unknownObject(checked.key, rows, lang);
     const latest = latestDecisions(decisions.filter((d) => d.runId === run.id)).get(objectKey(row.objType, row.objName)) ?? null;
     const view = toAgentObject(result, latest, lang);
-    const ordered = view.findings.map((f, i) => ({ f, i })).sort((a, b) => rank(a.f.severity) - rank(b.f.severity) || a.i - b.i).map((x) => x.f);
+    const ordered = failFirst(view.findings);
     const shown = ordered.slice(0, MAX_AGENT_FINDINGS);
     return {
       ok: true, issue_key: checked.key, run: runMark(run), object: { ...view, findings: shown },

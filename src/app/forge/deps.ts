@@ -11,7 +11,7 @@ import { SqlStore } from "../adapters/sqlStore";
 import { ForgeJobQueue } from "../adapters/jobQueue";
 import { consoleLog, randomIds, systemClock } from "../adapters/system";
 import { DEMO_FIXED, DEMO_NEW, DEMO_OLD } from "../demo/demoWave";
-import type { Deps, IssueAccess, UserSearch } from "../ports";
+import { noUserError, type Deps, type IssueAccess, type UserSearch } from "../ports";
 
 /** The access check of an invocation without a user: no work item may be browsed (fail closed). */
 export const denyAllAccess: IssueAccess = {
@@ -20,16 +20,20 @@ export const denyAllAccess: IssueAccess = {
   },
 };
 
-/** The searches of an invocation without a user (plan 3, Task 1; ruling F5): every search finds nothing, and no page may be created anywhere (fail closed). */
+/**
+ * The searches of an invocation without a user (plan 3, Task 1; ruling F5): every search refuses with
+ * the NO_USER error (since plan 3, Task 6: an empty answer would read as "nothing found"), and no page
+ * may be created anywhere (fail closed).
+ */
 export const denyAllSearch: UserSearch = {
   async listSpaces() {
-    return [];
+    throw noUserError("listSpaces");
   },
   async searchPages() {
-    return [];
+    throw noUserError("searchPages");
   },
   async searchIssues() {
-    return [];
+    throw noUserError("searchIssues");
   },
   async canCreatePages() {
     return false;

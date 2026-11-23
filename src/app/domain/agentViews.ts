@@ -56,15 +56,20 @@ export const ACCESS_REFUSAL_DE =
   "Hast du das Drift-Gate-Panel noch an keinem Vorgang ge\u00f6ffnet, \u00f6ffne es einmal und erlaube den Zugriff.";
 
 /**
- * An object name as abapGit writes it, once the engine has unescaped it (filenameLogic.ts): upper-case
- * ASCII letters, digits, `_`, the namespace slashes (`/NS/`, `#` in a file name) and the characters a
- * repository object name may carry and abapGit escapes as %xx (`# % . < = > ?`), plus `$ & ! -`; at
- * most 40 characters (TADIR's OBJ_NAME). Every name of the demo's two steps, of the site's own pair
- * and of the golden corpus's real-shaped objects has it; what does not is a hazard input of the corpus
- * (blanks, control characters, line breaks, Markdown, characters outside ASCII, over-long names) or a
- * crafted archive member. No blank, colon, quote, bracket or line break passes.
+ * An object name of the four types the engine audits (CLAS, INTF, PROG, FUGR) as abapGit writes it,
+ * once the engine has unescaped it (filenameLogic.ts): upper-case ASCII letters, digits, `_` and the
+ * namespace slashes (`/NS/`); at most 40 characters (TADIR's OBJ_NAME). Narrowed in plan 3, Task 6
+ * (ruling F16, the final review's carry before the tools are exposed over MCP, where coding agents
+ * with tools read the answers): until then the guard also let through the characters abapGit escapes
+ * in file names (`# % . < = > ?`) and `$ & ! -`, so a name shaped like an HTML tag or a run of symbols
+ * passed. No real-shaped name needs them: in the golden corpus (5,115 records) the only object names
+ * outside `[A-Z0-9_/]` are the filename-escape cases of `unescape_name` (`ZCL_A=B`, `#NS#CL_Y`, a
+ * backslash), hazard inputs of the report and parser tests (blanks, line breaks, Markdown, HTML,
+ * characters outside ASCII, lower case, over-long names) and file paths of UNKNOWN entries; every name
+ * of the demo's two steps and of the site's own pair is `[A-Z0-9_]`. A name with any other character
+ * is a flagged placeholder (agentName), and the panel still shows it.
  */
-const OBJECT_NAME_RE = /^[A-Z0-9_/#%.<=>?$&!-]{1,40}$/;
+const OBJECT_NAME_RE = /^[A-Z0-9_/]{1,40}$/;
 /**
  * A file path inside an abapGit archive: ASCII letters, digits, `_`, `-`, `.`, `/` (folders), `#`
  * (a namespace), `%` (an escape), `(` `)` (the AFF namespace form `(ns)`), `$ & !`; at most 260

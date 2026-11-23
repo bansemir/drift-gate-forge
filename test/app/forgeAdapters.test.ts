@@ -12,6 +12,11 @@ import { costShape, COST_SHAPE_IDS, COST_SHAPES, mixedWave, noiseComment, source
 import { runCostJob, timedStore, type CostEnv } from "../../src/app/forge/costJob";
 import { ForgeJiraGateway, type UploadVariant } from "../../src/app/adapters/jiraGateway";
 import { denyAllAccess, denyAllSearch, makeForgeDeps } from "../../src/app/forge/deps";
+import { OBJECT_COST_SHAPES } from "../../src/app/forge/costShapes";
+import { DEV_QUEUE, enqueueObjectCost } from "../../src/app/adapters/jobQueue";
+import { MAX_SOURCE_CHARS } from "../../src/app/usecases/objectCheck";
+import { isNoUser, NO_USER } from "../../src/app/ports";
+import { isConfluenceNotConnected } from "../../src/app/domain/products";
 import { ForgeConfluenceGateway } from "../../src/app/adapters/confluenceGateway";
 import { DIAG_ATTACH_TEXT, runDiag, type DiagConfluence, type DiagContext, type DiagEnv } from "../../src/app/forge/diag";
 import { MAX_PAGE_REQUEST_BYTES } from "../../src/app/domain/recordPage";
@@ -76,10 +81,18 @@ describe("the wiring of the ports", () => {
     expect(await denyAllAccess.browse("CCR-1")).toBeNull();
   });
 
-  test("the searches without a user find nothing (fail closed; plan 3, Task 1)", async () => {
-    expect(await denyAllSearch.listSpaces()).toEqual([]);
-    expect(await denyAllSearch.searchPages("type = page", 5)).toEqual([]);
-    expect(await denyAllSearch.searchIssues("project = SAP", 5)).toEqual([]);
+  test("the searches without a user refuse with the recognisable no_user error, never an empty answer (fail closed; plan 3, Task 6, the Task 1 minor)", async () => {
+    for (const call of [() => denyAllSearch.listSpaces(), () => denyAllSearch.searchPages("type = page", 5), () => denyAllSearch.searchIssues("project = SAP", 5)]) {
+      const err = await call().then(() => null, (e: unknown) => e);
+      expect(isNoUser(err)).toBe(true);
+      expect(err).toMatchObject({ code: NO_USER });
+      expect(isConfluenceNotConnected(err)).toBe(false);
+    }
+    // without a user nobody may create pages anywhere: a refusal as before
+    expect(await denyAllSearch.canCreatePages("98306")).toBe(false);
+    expect(isNoUser(new Error("other"))).toBe(false);
+    expect(isNoUser(null)).toBe(false);
+    expect(isNoUser({ code: "no_user" })).toBe(true);
   });
 
   test("makeForgeDeps wires the SQL store, the Jira gateway, the job queue, the bundled demo, the deny-all access check and searches, and Confluence as the app", () => {
@@ -197,6 +210,8 @@ describe("diag (ruling F28)", () => {
     forged: { issueId: string; value: unknown }[]; deleted: string[]; costs: string[]; uploads: { variant: UploadVariant; issueId: string; filename: string; text: string }[];
     /** The spaces asked for by the Confluence probe's read (null: the first space), and the consumer probes enqueued (plan 3, Task 1). */
     spaceReads: (string | null)[]; contextProbes: number[];
+    /** The object cost events enqueued, as `shape:chars` (plan 3, Task 6). */
+    objectCosts: string[];
   };
   /** The user of the context may edit and transition; the gateway records uploads and answers a mirror. */
   function env(deps: TestDeps, over: Partial<DiagEnv> = {}): Env {
@@ -206,8 +221,10 @@ describe("diag (ruling F28)", () => {
     const forged: Env["forged"] = [];
     const spaceReads: Env["spaceReads"] = [];
     const contextProbes: Env["contextProbes"] = [];
+    const objectCosts: string[] = [];
     return {
-      forged, deleted, costs, uploads, spaceReads, contextProbes,
+      forged, deleted, costs, uploads, spaceReads, contextProbes, objectCosts,
+      enqueueObjectCost: async (shape, chars) => void objectCosts.push(`${shape}:${chars}`),
       // plan 3, Task 1: the deps' Confluence (a FakeConfluence, not connected unless a test says so) with the space DGR = 98306
       confluence: () => ({
         connected: () => deps.confluence.connected(),
@@ -255,7 +272,7 @@ describe("diag (ruling F28)", () => {
     const off = { ok: false, error: "diag is available in the development environment only, with DRIFT_GATE_DEV_CHECKS=on" };
     const checks = [
       "storeContract", "queue", "run", "cost", "sizeProbe", "readProbe", "varcharProbe", "migrations", "cleanup", "actor", "mirror", "attach", "forgeMirror", "projectAdmin",
-      "contexts", "confluenceProbe", "pageRenderProbe",
+      "contexts", "confluenceProbe", "pageRenderProbe", "objectCost",
     ];
     for (const environmentType of ["PRODUCTION", "STAGING", "development", undefined]) {
       for (const check of checks) expect(await runDiag({ check, shape: "demo", runId: "r" }, { ...DEV, environmentType }, e)).toEqual(off);
@@ -271,7 +288,31 @@ describe("diag (ruling F28)", () => {
     expect(e.uploads).toEqual([]);
     expect(e.spaceReads).toEqual([]);
     expect(e.contextProbes).toEqual([]);
+    expect(e.objectCosts).toEqual([]);
     expect(deps.confluence.created).toEqual([]);
+  });
+
+  test("objectCost enqueues one event per shape of the single-object check at MAX_SOURCE_CHARS, or the one shape and size asked for (plan 3, Task 6; ruling F17)", async () => {
+    const e = env(makeDeps());
+    const ids = OBJECT_COST_SHAPES.map((x) => x.id);
+    expect(ids).toEqual(["execsql", "renamed", "longkeys", "suppress", "statement", "forms"]);
+    expect(await runDiag({ check: "objectCost" }, DEV, e)).toMatchObject({ ok: true, enqueued: ids, chars: MAX_SOURCE_CHARS });
+    expect(e.objectCosts).toEqual(ids.map((id) => `${id}:${MAX_SOURCE_CHARS}`));
+    expect(await runDiag({ check: "objectCost", shape: "renamed", chars: 20_000 }, DEV, e)).toMatchObject({ ok: true, enqueued: ["renamed"], chars: 20_000 });
+    expect(e.objectCosts.at(-1)).toBe("renamed:20000");
+    const before = e.objectCosts.length;
+    for (const chars of [999, MAX_SOURCE_CHARS + 1, 1.5, "5000", null]) {
+      expect(await runDiag({ check: "objectCost", chars }, DEV, e), String(chars)).toEqual({ ok: false, error: `chars must be a whole number from 1000 to ${MAX_SOURCE_CHARS}` });
+    }
+    for (const shape of ["nope", "", 7, null]) expect(await runDiag({ check: "objectCost", shape }, DEV, e)).toMatchObject({ ok: false });
+    expect(e.objectCosts).toHaveLength(before);
+  });
+
+  test("an object cost event's body names the kind, the shape and the size (plan 3, Task 6)", async () => {
+    const pushed: unknown[] = [];
+    await enqueueObjectCost("execsql", 5_000, { push: async (x) => void pushed.push(x) });
+    expect(pushed).toEqual([{ body: { kind: "objectCost", shape: "execsql", chars: 5_000 } }]);
+    expect(DEV_QUEUE).toBe("drift-gate-dev-checks");
   });
 
   test("projectAdmin answers what the settings page's admin check sees for this context, reading only (plan 2, Task 13)", async () => {

@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
-import { JOB_QUEUE } from "../../src/app/adapters/jobQueue";
+import { DEV_QUEUE, JOB_QUEUE } from "../../src/app/adapters/jobQueue";
 import { MIGRATION_QUEUE } from "../../src/app/forge/migrations";
 import { MIRROR_PROPERTY } from "../../src/app/adapters/jiraGateway";
 import { RUN_CONSUMER_TIMEOUT_MS } from "../../src/app/domain/inputs";
 import * as index from "../../src/index";
+import { MAX_SOURCE_CHARS } from "../../src/app/usecases/objectCheck";
 
 const manifest = () => parse(readFileSync("manifest.yml", "utf8"));
 // plan 3, Task 1: the four Confluence scopes, added in one major version (the plan's Global Constraints;
@@ -138,6 +139,20 @@ test("the audit consumer: queue drift-gate-jobs, function run-consumer with 900 
   expect(referencesTo(m, "run-consumer")).toEqual([`consumer:${consumer.key}`]);
 });
 
+test("the dev checks' consumer (plan 3, Task 6; ruling F17): queue drift-gate-dev-checks, function dev-check of an action's size, used by nothing else", () => {
+  const m = manifest();
+  const consumer = m.modules.consumer.find((c: { queue: string }) => c.queue === DEV_QUEUE);
+  expect(consumer).toEqual({ key: "dev-check-consumer", queue: "drift-gate-dev-checks", function: "dev-check" });
+  const fns: Fn[] = m.modules.function;
+  // no timeoutSeconds and no runtime: the async-event default of 55 s and the default 512 MB, exactly
+  // what the check-object action's function declares (an action may run 55 s)
+  expect(fns.find((f) => f.key === "dev-check")).toEqual({ key: "dev-check", handler: "index.runDevCheck" });
+  const check = fns.find((f) => f.key === "act-check-object")!;
+  expect(Object.keys(check).sort()).toEqual(["handler", "key"]);
+  expect(m.app.runtime).toEqual({ name: "nodejs24.x" });
+  expect(referencesTo(m, "dev-check")).toEqual(["consumer:dev-check-consumer"]);
+});
+
 test("the migrations: an install and upgrade trigger and an hourly scheduled trigger enqueue, a 900 s consumer runs them", () => {
   const m = manifest();
   const consumer = m.modules.consumer.find((c: { queue: string }) => c.queue === MIGRATION_QUEUE);
@@ -162,16 +177,32 @@ test("every function's handler is exported by src/index.ts", () => {
 });
 
 // plan 2, Task 12: the Rovo agent and its five read-only actions (digest section 9, checked against the
-// live module pages of 2026-11-23).
+// live module pages of 2026-11-23); plan 3, Task 6: check-object and list-rules, and the rovo:mcp module
+// (ruling F16: MCP lists all seven, the agent all but check-object; live module page of 2026-11-24).
 const ACTIONS: Record<string, { fn: string; handler: string; inputs: Record<string, boolean> }> = {
   "gate-status": { fn: "act-gate-status", handler: "index.actGateStatus", inputs: { issueKey: false, language: false } },
   "object-findings": { fn: "act-object-findings", handler: "index.actObjectFindings", inputs: { issueKey: false, objectName: true, objectType: false, language: false } },
   "open-reviews": { fn: "act-open-reviews", handler: "index.actOpenReviews", inputs: { issueKey: false, language: false } },
   "explain-rule": { fn: "act-explain-rule", handler: "index.actExplainRule", inputs: { ruleId: true, language: false } },
   "object-history": { fn: "act-object-history", handler: "index.actObjectHistory", inputs: { objectName: true, objectType: false, language: false } },
+  "check-object": {
+    fn: "act-check-object", handler: "index.actCheckObject", inputs: { objectType: true, objectName: true, oldSource: true, newSource: true, language: false },
+  },
+  "list-rules": { fn: "act-list-rules", handler: "index.actListRules", inputs: { language: false } },
 };
+/** The Rovo agent's actions: all but check-object, whose answer carries code (ruling F16). */
+const AGENT_ACTIONS = ["gate-status", "object-findings", "open-reviews", "explain-rule", "object-history", "list-rules"];
+/** The tools of the rovo:mcp module: all seven actions. */
+const MCP_TOOLS = ["gate-status", "object-findings", "open-reviews", "explain-rule", "object-history", "check-object", "list-rules"];
 
-test("one Rovo agent: its key, name, prompt resource, the three conversation starters and the five actions", () => {
+test("the tool sets of ruling F16: six agent actions, seven MCP tools, every one an action of the manifest", () => {
+  expect(AGENT_ACTIONS).toHaveLength(6);
+  expect(MCP_TOOLS).toHaveLength(7);
+  expect(AGENT_ACTIONS).not.toContain("check-object");
+  expect([...MCP_TOOLS].sort()).toEqual(Object.keys(ACTIONS).sort());
+});
+
+test("one Rovo agent: its key, name, prompt resource, the three conversation starters and its six actions", () => {
   const m = manifest();
   const agents = m.modules["rovo:agent"];
   expect(agents).toHaveLength(1);
@@ -182,11 +213,19 @@ test("one Rovo agent: its key, name, prompt resource, the three conversation sta
   expect(String(a.description).trim()).not.toBe("");
   expect(a.prompt).toBe("resource:agent-assets;prompts/agent-prompt.txt");
   expect(a.conversationStarters).toEqual(["Why is this work item blocked?", "Which objects still need a decision?", "Explain rule DR-AUTH-001"]);
-  expect(a.actions).toEqual(Object.keys(ACTIONS));
+  expect(a.actions).toEqual(AGENT_ACTIONS);
   expect(a.skills).toBeUndefined();
   const res = (m.resources as { key: string; path: string }[]).find((r) => r.key === "agent-assets");
   expect(res).toEqual({ key: "agent-assets", path: "resources/agent" });
   expect(readFileSync("resources/agent/prompts/agent-prompt.txt", "utf8").trim()).not.toBe("");
+});
+
+test("every action text fits forge lint's 255 characters (plan 3, Task 6: a longer description failed forge lint)", () => {
+  const actions: { key: string; name: string; description: string; inputs: Record<string, { title: string; description: string }> }[] = manifest().modules.action;
+  for (const a of actions) {
+    for (const t of [a.name, a.description]) expect(t.length, a.key).toBeLessThanOrEqual(255);
+    for (const [k, v] of Object.entries(a.inputs)) for (const t of [v.title, v.description]) expect(t.length, `${a.key}.${k}`).toBeLessThanOrEqual(255);
+  }
 });
 
 test("every action is read-only (GET), has its own function and exactly the inputs of the brief plus language", () => {
@@ -243,6 +282,43 @@ test("the agent's prompt: the brief's text, the language input, the audit's word
   expect(prompt).toMatch(/"unusual_name" or "unusual_file"/);
   expect(prompt).toContain("never state that code is safe, approved, verified or correct");
   expect(prompt).toContain("Never write ABAP code or ABAP statements, not even as an example");
+  // plan 3, Task 6 (the plan-2 carries before MCP exposure; ruling F16): not_compared defined, the list
+  // totals named, the rule list tool, and the agent has no single-object check
+  expect(lines).toContain('- An object whose change is "not_compared" is a file of a type Drift Gate does not compare. It was present before and after, but its content was not compared, so never call it unchanged.');
+  for (const total of ["attention_total", "reviews_total", "objects_total", "findings_total"]) expect(prompt).toContain(total);
+  expect(prompt).toContain("never conclude that an object is missing because a cut list does not show it");
+  expect(lines).toContain("- List the rules Drift Gate applies, using the rule list tool.");
+  expect(prompt).not.toMatch(/check-object|single-object/i);
+});
+
+test("one rovo:mcp module (plan 3, Task 6): its key, a name of at most 30 characters and exactly the seven tools", () => {
+  const m = manifest();
+  const servers = m.modules["rovo:mcp"];
+  expect(servers).toHaveLength(1);
+  const s = servers[0];
+  expect(Object.keys(s).sort()).toEqual(["key", "name", "tools"]);
+  expect(s.key).toBe("drift-gate-mcp");
+  expect(s.key).toMatch(/^[a-zA-Z0-9_-]+$/);
+  expect(s.name).toBe("Drift Gate");
+  expect(s.name.length).toBeLessThanOrEqual(30);
+  expect(s.tools).toEqual(MCP_TOOLS);
+  // the live module page: each tool an action key under 64 characters, at most 50 tools
+  expect(s.tools.length).toBeLessThanOrEqual(50);
+  const keys = (m.modules.action as { key: string }[]).map((x) => x.key);
+  for (const t of s.tools) {
+    expect(keys, t).toContain(t);
+    expect(t.length).toBeLessThan(64);
+  }
+});
+
+test("the work item input says it is required from outside Jira; the check's sources name the bound (plan 3, Task 6)", () => {
+  const actions: { key: string; inputs: Record<string, { description: string }> }[] = manifest().modules.action;
+  const withKey = actions.filter((x) => x.inputs.issueKey);
+  expect(withKey.map((x) => x.key)).toEqual(["gate-status", "object-findings", "open-reviews"]);
+  for (const x of withKey) expect(x.inputs.issueKey!.description, x.key).toContain("Required when called from outside Jira");
+  const check = actions.find((x) => x.key === "check-object")!;
+  const bound = MAX_SOURCE_CHARS.toString().replace(/\B(?=(\d{3})+$)/g, ",");
+  for (const k of ["oldSource", "newSource"]) expect(check.inputs[k]!.description, k).toContain(`At most ${bound} characters.`);
 });
 
 test("no example in the prompt or the input descriptions is shaped like a work item key (ruling P20: a named key wins)", () => {

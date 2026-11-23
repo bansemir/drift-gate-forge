@@ -43,11 +43,15 @@
 //   buildRecordPage from a synthetic record, into the space `space` of the payload, a space id or key;
 //   `language` `abap`, `text` or `none` for the code macro, `person` `mention`, `profile` or `text`, and
 //   with `targetBytes` one full page of about that many request bytes without the budget's fallback.
-//   The same variant again updates its page. It writes as the app, so it needs the actor's canEdit).
+//   The same variant again updates its page. It writes as the app, so it needs the actor's canEdit);
+// - since plan 3, Task 6: `objectCost` (ruling F17: one event per shape of the single-object check's
+//   cost shapes, or only `shape`, at `chars` characters per source, MAX_SOURCE_CHARS by default, into
+//   the dev queue, whose consumer has an action's size; objectCost.ts. The figures are in the log
+//   lines `object_cost_start` and `object_cost`. It writes nothing and reads nothing).
 import { randomBytes } from "node:crypto";
 import { CATALOG_VERSION, defaultWaveConfig, ENGINE_VERSION } from "../../engine";
 import { deleteByPrefix, forgeSql, objKey, SqlStore, type SqlExecutor } from "../adapters/sqlStore";
-import { ForgeJobQueue } from "../adapters/jobQueue";
+import { enqueueObjectCost, ForgeJobQueue } from "../adapters/jobQueue";
 import { describeInstallation, ForgeConfluenceGateway, readInstallation } from "../adapters/confluenceGateway";
 import { ForgeJiraGateway, readProjectAdmin, type ProjectAdminReadResult, type UploadVariant } from "../adapters/jiraGateway";
 import type { Actor, Run } from "../domain/types";
@@ -57,9 +61,11 @@ import { gateForIssue } from "../usecases/common";
 import { startDemoRun } from "../usecases/startRun";
 import { transitionCheck } from "../usecases/transition";
 import { actorFor, idOf, issueFromContext, projectAdminFor, projectFromContext, type ResolverContext } from "./context";
-import { COST_PREFIX, COST_SHAPE_IDS } from "./costShapes";
+import { COST_PREFIX, COST_SHAPE_IDS, OBJECT_COST_SHAPES } from "./costShapes";
 import { makeForgeDeps } from "./deps";
 import { devChecksOn } from "./devChecks";
+import { costChars, MIN_COST_CHARS } from "./objectCost";
+import { MAX_SOURCE_CHARS } from "../usecases/objectCheck";
 import { migrations } from "./migrations";
 import { forgeProbeEnv, READ_PROBE_PREFIX, readProbe, type ProbeEnv } from "./readProbe";
 import { MAX_PROBE_BYTES, MIN_PROBE_BYTES, probePage, writeProbePage } from "./renderProbe";
@@ -109,6 +115,8 @@ export interface DiagEnv {
   installation: () => unknown;
   /** Enqueues the consumer's contexts probe (ForgeJobQueue.enqueueContextsProbe on Forge). */
   enqueueContextsProbe: () => Promise<void>;
+  /** Enqueues one shape of the single-object check's cost check into the dev queue (plan 3, Task 6). */
+  enqueueObjectCost: (shape: string, chars: number) => Promise<void>;
 }
 
 const forgeDiagEnv = (): DiagEnv => ({
@@ -127,6 +135,7 @@ const forgeDiagEnv = (): DiagEnv => ({
   confluence: () => new ForgeConfluenceGateway(),
   installation: readInstallation,
   enqueueContextsProbe: () => new ForgeJobQueue().enqueueContextsProbe(),
+  enqueueObjectCost: (shape, chars) => enqueueObjectCost(shape, chars),
 });
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
@@ -182,12 +191,32 @@ export async function runDiag(payload: unknown, context: DiagContext | undefined
         return await confluenceProbe(env, context, p.space);
       case "pageRenderProbe":
         return await pageRenderProbe(env, context, p);
+      case "objectCost":
+        return await objectCostCheck(env, p.shape, p.chars);
       default:
         return { ok: false, error: `unknown check ${JSON.stringify(p.check ?? null)}` };
     }
   } catch (err) {
     return { ok: false, error: message(err) };
   }
+}
+
+/**
+ * The single-object check's cost check (plan 3, Task 6; ruling F17): one dev-queue event per shape
+ * (or only `shape`) at `chars` characters per source. Refused for an unknown shape or a `chars` that is
+ * not a whole number from MIN_COST_CHARS to MAX_SOURCE_CHARS.
+ */
+async function objectCostCheck(env: DiagEnv, shape: unknown, charsInput: unknown) {
+  const chars = costChars(charsInput);
+  if (chars === null) return { ok: false, error: `chars must be a whole number from ${MIN_COST_CHARS} to ${MAX_SOURCE_CHARS}` };
+  const ids = OBJECT_COST_SHAPES.map((s) => s.id);
+  if (shape !== undefined && (typeof shape !== "string" || !ids.includes(shape))) return { ok: false, error: `unknown shape ${JSON.stringify(shape)}; known: ${ids.join(", ")}` };
+  const enqueued = shape === undefined ? ids : [shape];
+  for (const id of enqueued) await env.enqueueObjectCost(id, chars);
+  return {
+    ok: true, enqueued, chars,
+    read: "the log lines object_cost_start and object_cost of the function dev-check (npx forge logs -e development); a start line without its end line is a shape the platform stopped",
+  };
 }
 
 /**

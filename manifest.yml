@@ -76,6 +76,18 @@ modules:
         - open-reviews
         - explain-rule
         - object-history
+        - list-rules
+  rovo:mcp:
+    - key: drift-gate-mcp
+      name: Drift Gate
+      tools:
+        - gate-status
+        - object-findings
+        - open-reviews
+        - explain-rule
+        - object-history
+        - check-object
+        - list-rules
   action:
     - key: gate-status
       name: Get the gate status
@@ -90,7 +102,7 @@ modules:
           title: Work item key
           type: string
           required: false
-          description: The Jira work item key (project key, hyphen, number) exactly as the user wrote it, only when the user names one. Leave empty to use the work item the user is viewing.
+          description: The Jira work item key (project key, hyphen, number) exactly as the user wrote it, only when the user names one. Leave empty to use the work item the user is viewing. Required when called from outside Jira, such as from an MCP client.
         language:
           title: Language
           type: string
@@ -109,7 +121,7 @@ modules:
           title: Work item key
           type: string
           required: false
-          description: The Jira work item key (project key, hyphen, number) exactly as the user wrote it, only when the user names one. Leave empty to use the work item the user is viewing.
+          description: The Jira work item key (project key, hyphen, number) exactly as the user wrote it, only when the user names one. Leave empty to use the work item the user is viewing. Required when called from outside Jira, such as from an MCP client.
         objectName:
           title: Object name
           type: string
@@ -137,7 +149,7 @@ modules:
           title: Work item key
           type: string
           required: false
-          description: The Jira work item key (project key, hyphen, number) exactly as the user wrote it, only when the user names one. Leave empty to use the work item the user is viewing.
+          description: The Jira work item key (project key, hyphen, number) exactly as the user wrote it, only when the user names one. Leave empty to use the work item the user is viewing. Required when called from outside Jira, such as from an MCP client.
         language:
           title: Language
           type: string
@@ -184,6 +196,53 @@ modules:
           type: string
           required: false
           description: Language of the user's question, de for German or en for English (the default).
+    - key: check-object
+      name: Check one object before and after a change
+      function: act-check-object
+      actionVerb: GET
+      description: >-
+        Audits one SAP ABAP source file (PROG, CLAS or INTF) before and after a change with Drift Gate's
+        deterministic heuristic rules. Returns the verdict PASS, REVIEW or FAIL and the findings with excerpts
+        of the given sources. Nothing is stored. Read-only.
+      inputs:
+        objectType:
+          title: Object type
+          type: string
+          required: true
+          description: SAP object type of the source, PROG for a program, CLAS for the main source of a class or INTF for an interface.
+        objectName:
+          title: Object name
+          type: string
+          required: true
+          description: The SAP object name of the source, such as the program, class or interface name.
+        oldSource:
+          title: Source before the change
+          type: string
+          required: true
+          description: The complete source of the object before the change, as plain text. At most 200,000 characters.
+        newSource:
+          title: Source after the change
+          type: string
+          required: true
+          description: The complete source of the object after the change, as plain text. At most 200,000 characters.
+        language:
+          title: Language
+          type: string
+          required: false
+          description: Language of the answer, de for German or en for English (the default).
+    - key: list-rules
+      name: List the rules
+      function: act-list-rules
+      actionVerb: GET
+      description: >-
+        Lists the rules that Drift Gate's deterministic heuristic audit applies: rule id, default severity,
+        title and category. Read-only.
+      inputs:
+        language:
+          title: Language
+          type: string
+          required: false
+          description: Language of the user's question, de for German or en for English (the default).
   sql:
     - key: main
       engine: mysql
@@ -194,6 +253,9 @@ modules:
     - key: schema-migration-consumer
       queue: schema-migration-queue
       function: migrate-run
+    - key: dev-check-consumer
+      queue: drift-gate-dev-checks
+      function: dev-check
   trigger:
     - key: app-installed-trigger
       function: migrate-enqueue
@@ -229,6 +291,12 @@ modules:
       handler: index.actExplainRule
     - key: act-object-history
       handler: index.actObjectHistory
+    - key: act-check-object
+      handler: index.actCheckObject
+    - key: act-list-rules
+      handler: index.actListRules
+    - key: dev-check
+      handler: index.runDevCheck
 resources:
   - key: panel
     path: src/frontend/panel/index.tsx

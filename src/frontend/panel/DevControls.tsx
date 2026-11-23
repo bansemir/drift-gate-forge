@@ -3,7 +3,8 @@
 // admin read, the applied migrations and the store contract on Forge SQL; since the final fix wave the
 // read-back probe, step by step, and the VARCHAR(255) probe; since plan 3, Task 1 the installation's
 // contexts and the Confluence probe, with a field for the space; since plan 3, Task 3 the page render
-// probe in its variants and the page size probe, with a field for the request bytes). `dev` is true only in the DEVELOPMENT
+// probe in its variants and the page size probe, with a field for the request bytes; since plan 3, Task 6
+// the single-object check's cost check, with a field for the characters per source). `dev` is true only in the DEVELOPMENT
 // environment (ruling F28) AND with the Forge environment variable DRIFT_GATE_DEV_CHECKS set to "on"
 // for it (final fix wave, M14; src/app/forge/devChecks.ts); absent or any other value, the controls
 // are hidden on development too. Each control calls getPanel or the dev-only `diag` resolver, which
@@ -40,6 +41,7 @@ export function DevControls({ call, t }: { call: Call; t: T }) {
   // the Confluence probes' space and the size probe's bytes, read when a button is pressed (view.ts readOnPress)
   const space = useRef("");
   const bytes = useRef("");
+  const chars = useRef("");
   const busy = out !== null && out.running;
 
   const run = (label: string, key: string, payload: Record<string, unknown> = {}) => {
@@ -148,6 +150,21 @@ export function DevControls({ call, t }: { call: Call; t: T }) {
                 onClick={readOnPress(bytes, (b) => run(t("panel.dev.sizeProbe"), "diag", { check: "pageRenderProbe", space: space.current, targetBytes: Number(b.trim()) }))}
               >
                 {t("panel.dev.sizeProbe")}
+              </Button>
+            </Inline>
+            <Label labelFor="drift-gate-dev-chars">{t("panel.dev.objectCostChars")}</Label>
+            <Textfield
+              id="drift-gate-dev-chars" defaultValue="" maxLength={7} isDisabled={busy}
+              onChange={(e) => {
+                chars.current = inputValue(e);
+              }}
+            />
+            <Inline>
+              <Button
+                spacing="compact" isDisabled={busy}
+                onClick={readOnPress(chars, (c) => run(t("panel.dev.objectCost"), "diag", { check: "objectCost", ...(c.trim() === "" ? {} : { chars: Number(c.trim()) }) }))}
+              >
+                {t("panel.dev.objectCost")}
               </Button>
             </Inline>
           </Stack>

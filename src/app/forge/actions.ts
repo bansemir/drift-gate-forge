@@ -1,33 +1,42 @@
-// The Rovo agent's five actions on Forge (plan 2, Task 12; digest 9.2, checked against the live module
-// page "Action" of 2026-11-23). Each handler only translates arguments: an action function receives
+// The app's seven actions on Forge: the Rovo agent's five of plan 2, Task 12 (digest 9.2, checked
+// against the live module page "Action" of 2026-11-23), and since plan 3, Task 6 `check-object` and
+// `list-rules`. The rovo:mcp module lists all seven as tools for external MCP clients; the agent has six
+// of them, not check-object (ruling F16). Each handler only translates arguments: an action function receives
 // `(payload, context)`, the declared inputs at the top level of `payload` and, when the user is viewing
 // a work item, `payload.context.jira` with its `issueKey` and `issueId` (the documentation's sample
 // shows them as numbers, so a number is read as its decimal string). The use cases in
-// usecases/agent.ts decide everything else (ruling F11). The invocation's `context.principal` is not
-// read: no action acts for anyone, and the access check is made as the user by the adapter.
+// usecases/agent.ts and usecases/objectCheck.ts decide everything else (ruling F11). The invocation's
+// `context.principal` is not read: no action acts for anyone, and the access check is made as the user
+// by the adapter. An external MCP client has no work item open, so its calls carry no
+// `payload.context.jira`; the issue-scoped actions then need the `issueKey` input, and without it they
+// answer the `no_work_item` refusal (plan 2's access rule, unchanged; ruling F16).
 //
 // Every invocation gets its own ports, limited to what the actions read (the Task 12 review: read-only
-// structurally): the SQL store's five reads (agentStoreOf), the user's access check (UserIssueAccess:
+// structurally): the SQL store's seven reads (agentStoreOf), the user's access check (UserIssueAccess:
 // the work item read as the user, never as the app, like the resolvers), the log and the clock; no Jira
-// gateway, no queue, no store write exist in them. test/app/jiraBinding.test.ts pins that. The
-// language input (ruling F27) is "de" for a German question: `de`, `de-DE`, `de_CH` (languageOf) or the
-// words German and Deutsch, any case; anything else is English. One log line per invocation: the
+// gateway, no queue, no store write exist in them, and no Confluence gateway and no search either (the
+// Task 1 minor of plan 3: no action can reach UserSearch). check-object and list-rules build no ports at
+// all. test/app/jiraBinding.test.ts pins that. The language input (ruling F27) is "de" for a German
+// question: `de`, `de-DE`, `de_CH` (languageOf) or the words German and Deutsch, any case; anything
+// else is English (domain/language.ts actionLanguage). One log line per invocation: the
 // action, the work item asked about when it looks like a key, the language, the outcome and the time
-// (no other payload content, as the validator's line). An error that escapes a use case (or the ports'
-// construction) is logged by name, message and stack (`agent_action_failed`, ruling F18), its line says
+// (no other payload content, as the validator's line; a refusal of check-object, which has no reason
+// code, logs `reason=refused`). An error that escapes a use case (or the ports' construction) is logged
+// by name, message and stack (`agent_action_failed`, ruling F18), its line says
 // `reason=internal_error`, and the answer is the refusal `internal_error` (fail closed).
 import type { Language } from "../../engine";
 import { UserIssueAccess } from "../adapters/jiraGateway";
 import { SqlStore } from "../adapters/sqlStore";
 import { consoleLog, systemClock } from "../adapters/system";
 import { AGENT_MESSAGES, agentText } from "../domain/agentViews";
+import { actionLanguage } from "../domain/language";
 import type { Logger } from "../ports";
 import {
   agentExplainRule, agentGateStatus, agentObjectFindings, agentObjectHistory, agentOpenReviews, agentStoreOf, chooseIssue,
   type AgentDeps, type AgentIssueQuery,
 } from "../usecases/agent";
 import { errorFields } from "../usecases/common";
-import { languageOf } from "./context";
+import { checkObjectTool, rulesAnswer } from "../usecases/objectCheck";
 
 /** What the handlers need from outside, replaceable in the unit tests. */
 export interface ActionEnv {
@@ -67,11 +76,8 @@ function contextIssue(payload: Fields): string | null {
   return contextValue(jira.issueKey) ?? contextValue(jira.issueId);
 }
 
-/** The language input (ruling F27). */
-export function actionLanguage(v: unknown): Language {
-  if (typeof v === "string" && /^(german|deutsch)$/i.test(v.trim())) return "de";
-  return languageOf(v);
-}
+/** The language input (ruling F27; pure, in domain/language.ts since plan 3, Task 6). */
+export { actionLanguage };
 
 const issueQuery = (p: Fields): AgentIssueQuery => ({ contextIssue: contextIssue(p), issueKey: p.issueKey });
 
@@ -79,11 +85,14 @@ const issueQuery = (p: Fields): AgentIssueQuery => ({ contextIssue: contextIssue
 const loggable = (key: string | null): string => (key !== null && /^[A-Za-z0-9_-]{1,64}$/.test(key) ? key : "none");
 
 export type ActionHandler = (payload: unknown, context?: unknown) => Promise<unknown>;
-export type ActionHandlers = Record<"actGateStatus" | "actObjectFindings" | "actOpenReviews" | "actExplainRule" | "actObjectHistory", ActionHandler>;
+export type ActionHandlers = Record<
+  "actGateStatus" | "actObjectFindings" | "actOpenReviews" | "actExplainRule" | "actObjectHistory" | "actCheckObject" | "actListRules", ActionHandler
+>;
 
-/** The five handlers over `env` (a test passes fakes). */
+/** The seven handlers over `env` (a test passes fakes). */
 export function actionHandlers(env: ActionEnv = forgeActionEnv()): ActionHandlers {
-  const run = (action: string, issueOf: (p: Fields) => string | null, call: (deps: AgentDeps, p: Fields, lang: Language) => Promise<unknown> | unknown): ActionHandler =>
+  // an action without ports (check-object, list-rules): the answer of `answerOf`, logged
+  const handle = (action: string, issueOf: (p: Fields) => string | null, answerOf: (p: Fields, lang: Language) => Promise<unknown> | unknown): ActionHandler =>
     async (payload) => {
       const t0 = env.nowMs();
       const p = fieldsOf(payload);
@@ -92,7 +101,7 @@ export function actionHandlers(env: ActionEnv = forgeActionEnv()): ActionHandler
       let answer: Fields;
       try {
         issue = loggable(issueOf(p));
-        answer = fieldsOf(await call(env.deps(), p, lang));
+        answer = fieldsOf(await answerOf(p, lang));
       } catch (err) {
         try {
           env.errors.error("agent_action_failed", { action, issueKey: issue, ...errorFields(err) });
@@ -101,10 +110,13 @@ export function actionHandlers(env: ActionEnv = forgeActionEnv()): ActionHandler
         }
         answer = { ok: false, reason: "internal_error", message: agentText(AGENT_MESSAGES.internal_error, lang) };
       }
-      const outcome = answer.ok === true ? "ok" : String(answer.reason);
+      const outcome = answer.ok === true ? "ok" : typeof answer.reason === "string" ? answer.reason : "refused";
       env.log(`drift-gate-action action=${action} issue=${issue} lang=${lang} ok=${answer.ok === true} reason=${loggable(outcome)} ms=${Math.round(env.nowMs() - t0)}`);
       return answer;
     };
+  // an action over the invocation's ports, built before its use case runs (a failure there is internal_error)
+  const run = (action: string, issueOf: (p: Fields) => string | null, call: (deps: AgentDeps, p: Fields, lang: Language) => Promise<unknown> | unknown): ActionHandler =>
+    handle(action, issueOf, (p, lang) => call(env.deps(), p, lang));
   const asked = (p: Fields): string | null => chooseIssue(issueQuery(p));
   const none = (): null => null;
   return {
@@ -114,6 +126,9 @@ export function actionHandlers(env: ActionEnv = forgeActionEnv()): ActionHandler
     actOpenReviews: run("open-reviews", asked, (deps, p, lang) => agentOpenReviews(deps, issueQuery(p), lang)),
     actExplainRule: run("explain-rule", none, (_deps, p, lang) => agentExplainRule({ ruleId: p.ruleId }, lang)),
     actObjectHistory: run("object-history", none, (deps, p, lang) => agentObjectHistory(deps, { objectName: p.objectName, objectType: p.objectType }, lang)),
+    actCheckObject: handle("check-object", none, (p, lang) =>
+      checkObjectTool({ objectType: p.objectType, objectName: p.objectName, oldSource: p.oldSource, newSource: p.newSource, language: lang })),
+    actListRules: handle("list-rules", none, (_p, lang) => rulesAnswer(lang)),
   };
 }
 
@@ -123,3 +138,5 @@ export const actObjectFindings = handlers.actObjectFindings;
 export const actOpenReviews = handlers.actOpenReviews;
 export const actExplainRule = handlers.actExplainRule;
 export const actObjectHistory = handlers.actObjectHistory;
+export const actCheckObject = handlers.actCheckObject;
+export const actListRules = handlers.actListRules;

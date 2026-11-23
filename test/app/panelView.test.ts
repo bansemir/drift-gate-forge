@@ -317,9 +317,9 @@ describe("text fields (SITE step 4 of plan 2, Task 10: a controlled field lost k
         }
       }
     }
-    // the wave name, the decision comment, the acknowledgement comment, (plan 3, Task 1) the dev-only Confluence probe's space and
-    // (plan 3, Task 3) the dev-only size probe's request bytes
-    expect(found).toBe(5);
+    // the wave name, the decision comment, the acknowledgement comment, (plan 3, Task 1) the dev-only Confluence probe's space,
+    // (plan 3, Task 3) the dev-only size probe's request bytes and (plan 3, Task 6) the dev-only object cost check's characters
+    expect(found).toBe(6);
   });
 
   test("the start form's state is updated functionally, so quick events never undo each other", () => {

@@ -47,3 +47,21 @@ export class ForgeJobQueue implements JobQueue {
     await this.queue.push({ body: { kind: "contexts" } });
   }
 }
+
+/**
+ * The queue of the dev-only checks that must run in a function of an action's size (plan 3, Task 6,
+ * ruling F17): its consumer `dev-check` declares no timeout and no memory, so it has an action's 55
+ * seconds and 512 MB (src/app/forge/objectCost.ts). `diag` checks the environment before it pushes.
+ */
+export const DEV_QUEUE = "drift-gate-dev-checks";
+
+/** The body of a dev-check event: one shape of the single-object check's cost check at `chars` characters per source. */
+export type DevCheckBody = { kind: "objectCost"; shape: string; chars: number };
+
+/** What the dev queue needs of a Forge queue (its push), so that a test can stand in for it. */
+export interface DevQueuePush { push(event: { body: DevCheckBody }): Promise<unknown> }
+
+/** Enqueues one object cost event (`diag` objectCost). */
+export async function enqueueObjectCost(shape: string, chars: number, queue: DevQueuePush = new Queue<DevCheckBody>({ key: DEV_QUEUE })): Promise<void> {
+  await queue.push({ body: { kind: "objectCost", shape, chars } });
+}

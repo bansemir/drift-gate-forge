@@ -175,14 +175,14 @@ describe("Confluence and the user's searches (plan 3, Task 1; ruling F5)", () =>
     for (const args of fake.asUser.mock.calls) expect(args).toEqual([]);
   });
 
-  test("makeForgeDeps' searches find nothing and request nothing; its Confluence gateway is the app's", async () => {
+  test("makeForgeDeps' searches refuse (no_user) and request nothing; its Confluence gateway is the app's", async () => {
     const d = makeForgeDeps();
     expect(d.search).toBe(denyAllSearch);
-    expect(await d.search.listSpaces()).toEqual([]);
-    expect(await d.search.searchPages("type = page", 5)).toEqual([]);
+    await expect(d.search.listSpaces()).rejects.toMatchObject({ code: "no_user" });
+    await expect(d.search.searchPages("type = page", 5)).rejects.toMatchObject({ code: "no_user" });
     // without a user nobody may create pages anywhere (fail closed)
     expect(await d.search.canCreatePages("98306")).toBe(false);
-    expect(await d.search.searchIssues("project = SAP", 5)).toEqual([]);
+    await expect(d.search.searchIssues("project = SAP", 5)).rejects.toMatchObject({ code: "no_user" });
     expect(d.confluence).toBeInstanceOf(ForgeConfluenceGateway);
     expect(fake.calls).toEqual([]);
   });
@@ -240,7 +240,17 @@ describe("the Rovo actions' Forge wiring (plan 2, Task 12)", () => {
     for (const m of ["createRun", "claimRun", "finishRun", "failStaleRun", "setRunRecord", "claimRecordJob", "replaceObjectResults", "appendDecision", "updateSettings"]) {
       expect((d.store as unknown as Record<string, unknown>)[m], m).toBeUndefined();
     }
-    for (const k of ["jira", "queue", "ids", "demo"]) expect((d as unknown as Record<string, unknown>)[k], k).toBeUndefined();
+    // plan 3, Task 6 (the Task 1 minor): no action, inside Jira or over MCP, can reach a search or the Confluence gateway
+    for (const k of ["jira", "queue", "ids", "demo", "search", "confluence"]) expect((d as unknown as Record<string, unknown>)[k], k).toBeUndefined();
+  });
+
+  test("check-object and list-rules make no request, as the user or as the app (plan 3, Task 6)", async () => {
+    const h = actionHandlers(forgeActionEnv());
+    expect(await h.actCheckObject({ objectType: "PROG", objectName: "Z", oldSource: "REPORT z.\n", newSource: "REPORT z.\nWRITE 1.\n" })).toMatchObject({ ok: true });
+    expect(await h.actListRules({ language: "de" })).toMatchObject({ ok: true, rules_total: 12 });
+    expect(fake.calls).toEqual([]);
+    expect(fake.asUser).not.toHaveBeenCalled();
+    expect(fake.asApp).not.toHaveBeenCalled();
   });
 
   test("every invocation's ports carry a fresh UserIssueAccess that calls as the user only", async () => {

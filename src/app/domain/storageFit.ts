@@ -84,8 +84,8 @@ export interface HeaderFit { header: AuditHeader; truncated: boolean; fits: bool
 const isHigh = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
 const isLow = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;
 
-/** The first `n` code points of `s` when it has more than `n`, else null. A surrogate pair is never split. */
-function firstCodePoints(s: string, n: number): string | null {
+/** The first `n` code points of `s` when it has more than `n`, else null. A surrogate pair is never split (also the single-object check's cut, plan 3, Task 6). */
+export function firstCodePoints(s: string, n: number): string | null {
   if (s.length <= n) return null; // n code units hold at most n code points
   let i = 0;
   for (let count = 0; count < n && i < s.length; count += 1) {

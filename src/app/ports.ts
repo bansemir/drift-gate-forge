@@ -220,7 +220,11 @@ export interface ConfluenceGateway {
  * Searches as the user of the current invocation (plan 3, Task 1; ruling F5), in the shape of
  * IssueAccess: built per invocation by the resolvers only, so that a search never shows a space, page
  * or work item the reader may not see. The default of every other invocation (a queue consumer, the
- * workflow validator) finds nothing and may do nothing (deps.ts denyAllSearch: fail closed). The three
+ * workflow validator, and the actions, which get no search at all) may do nothing (deps.ts
+ * denyAllSearch: fail closed): since plan 3, Task 6 (the Task 1 minor) its three searches throw the
+ * NO_USER error instead of answering an empty list, which a caller could not tell from "nothing
+ * found"; a caller that may meet it refuses (isNoUser), as the plan's rule says: when the caller's
+ * access cannot be verified as the user, the tool refuses. The three
  * searches throw when the request fails or is refused, a missing consent included (so that the platform
  * asks the user to allow access); the caller decides what a failure shows.
  * - listSpaces(): the current spaces the user may view, sorted by name, at most a bounded number.
@@ -231,6 +235,19 @@ export interface ConfluenceGateway {
  *   space where that admin may create pages (no confused deputy). True only when the check says so; any
  *   failure answers false (refused), except a missing consent, which passes on as above.
  */
+/** The `code` of the error a search without a user throws (deps.ts denyAllSearch; plan 3, Task 6). */
+export const NO_USER = "no_user" as const;
+
+/** The error of a search made where no user can be verified: `code` NO_USER. */
+export function noUserError(what: string): Error & { code: typeof NO_USER } {
+  return Object.assign(new Error(`${what}: this invocation has no user to search as, so nothing may be searched`), { code: NO_USER });
+}
+
+/** Whether an error carries NO_USER as its `code`. */
+export function isNoUser(err: unknown): boolean {
+  return typeof err === "object" && err !== null && (err as { code?: unknown }).code === NO_USER;
+}
+
 export interface UserSearch {
   listSpaces(): Promise<SpaceInfo[]>;
   searchPages(cql: string, limit: number): Promise<PageHit[]>;

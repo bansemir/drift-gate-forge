@@ -11,7 +11,6 @@
 // to be used for authorization" (its resolver reference adds that not every value is; the two values
 // that decide anything here, the account and the work item, are checked again as the user through
 // mypermissions).
-import type { Language } from "../../engine";
 import type { PermissionReadResult, ProjectAdminReadResult } from "../adapters/jiraGateway";
 import { readMyPermissions, readProjectAdmin } from "../adapters/jiraGateway";
 import { consoleLog, consoleNote } from "../adapters/system";
@@ -64,10 +63,8 @@ export function projectFromContext(context: ResolverContext | undefined): string
   return idOf(context?.extension?.project?.id);
 }
 
-/** `de` for a German locale (`de`, `de-DE`, `de_CH`, any case), otherwise `en`. */
-export function languageOf(locale: unknown): Language {
-  return typeof locale === "string" && locale.length <= MAX_ID_CHARS && /^de(?:[-_]|$)/i.test(locale) ? "de" : "en";
-}
+/** `de` for a German locale (`de`, `de-DE`, `de_CH`, any case), otherwise `en` (pure, in domain/language.ts since plan 3, Task 6). */
+export { languageOf } from "../domain/language";
 
 /** Reads the user's two permissions on a work item (readMyPermissions as the user, or a test's stand-in). */
 export type PermissionReader = (issueId: string) => Promise<PermissionReadResult>;
