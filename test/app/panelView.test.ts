@@ -13,8 +13,8 @@ import { defaultWaveConfig } from "../../src/engine";
 import type { Finding } from "../../src/engine";
 import {
   attachmentLabel, attachmentPath, browsePath, decideArea, inputValue, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive,
-  locationText, objectSubline, phaseOf, RECORD_MAX_POLLS, recordRefusalKey, recordWaitStep, refusalKey, runErrorText, runLines, shownNotices,
-  startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally,
+  independentApprovalLine, locationText, notCompared, objectSubline, phaseOf, RECORD_MAX_POLLS, recordRefusalKey, recordWaitStep, refusalKey, runErrorText,
+  runLines, shownNotices, startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally, waveAckArea,
 } from "../../src/frontend/panel/view";
 import { listFiles } from "../helpers/files";
 import { STALE_RUN_MS } from "../../src/app/domain/inputs";
@@ -79,7 +79,7 @@ describe("the gate line", () => {
       status: "CLEARED", appearance: "success", text: "Cleared: every object passed or was approved.",
     });
     expect(gateLine(gate({ reason: "nothing_audited" }), t).text).toMatch(/^Blocked: the run audited no object/);
-    expect(gateLine(gate({ fails: 6 }), tde).text).toBe("Gesperrt: 6 Objekt(e) nicht bestanden. Code korrigieren und erneut pr\u00fcfen.");
+    expect(gateLine(gate({ fails: 6 }), tde).text).toBe("Gesperrt: 6 Objekt(e) nicht bestanden. Korrigiere den Code und starte einen neuen Lauf.");
   });
 
   test("a status or reason outside the types reads as blocked and failed (fail closed)", () => {
@@ -349,5 +349,70 @@ describe("the acceptance record (plan 2, Task 13)", () => {
     const editor: PanelState = await getPanelState(deps, { accountId: "b", canEdit: true, canTransition: false }, issue);
     expect(editor.can).toEqual({ start: false, decide: false, record: true });
     expect(editor.run?.recordAttachmentId).toBeNull();
+  });
+});
+
+// ---- the final fix wave --------------------------------------------------------------------------
+
+describe("files the engine does not compare (final fix wave, M5)", () => {
+  test("an unknown-type file on both sides reads 'not compared', never 'unchanged'; on one side its change stands", () => {
+    expect(notCompared({ objType: "UNKNOWN", change: "unchanged" })).toBe(true);
+    expect(notCompared({ objType: "CLAS", change: "unchanged" })).toBe(false);
+    expect(objectSubline({ objType: "UNKNOWN", change: "unchanged" }, t)).toBe("UNKNOWN \u00b7 not compared");
+    expect(objectSubline({ objType: "UNKNOWN", change: "unchanged" }, tde)).toBe("UNKNOWN \u00b7 nicht verglichen");
+    expect(objectSubline({ objType: "UNKNOWN", change: "new" }, t)).toBe("UNKNOWN \u00b7 new");
+    expect(objectSubline({ objType: "CLAS", change: "unchanged" }, t)).toBe("CLAS \u00b7 unchanged");
+  });
+  test("the summary counts them apart from the unchanged objects", () => {
+    const o = (objType: ObjectView["objType"], change: ObjectView["change"]) => ({ objType, change, verdict: "pass", decision: null }) as ObjectView;
+    const stats = { objects_total: 4, objects_changed: 1, objects_new: 0, objects_deleted: 0, objects_unchanged: 3, objects_not_audited: 2, findings_fail: 0, findings_review: 0, findings_info: 0 };
+    const lines = summaryLines({ objects: [o("CLAS", "changed"), o("CLAS", "unchanged"), o("UNKNOWN", "unchanged"), o("UNKNOWN", "unchanged")], stats }, t);
+    expect(lines[1]).toBe("1 changed \u00b7 0 new \u00b7 0 deleted \u00b7 1 unchanged \u00b7 2 not compared \u00b7 2 not audited");
+  });
+});
+
+describe("the independent-approval line under the objects (final fix wave, M9)", () => {
+  test("shown to whoever may not decide while a REVIEW object of a run on attachments waits; never for the demo, a reader who may decide, or nothing open", async () => {
+    const atts = [{ id: "1", filename: "before.zip", size: DEMO_OLD.length, created: "T" }, { id: "2", filename: "after.zip", size: DEMO_NEW.length, created: "T" }];
+    const deps = makeDeps({ jira: fakeJira(atts, { "1": DEMO_OLD, "2": DEMO_NEW }) });
+    const r = await startRun(deps, alice, issue, { oldAttachmentId: "1", newAttachmentId: "2", config: defaultWaveConfig() });
+    if (!r.ok) throw new Error(r.reason);
+    await executeRun(deps, r.runId);
+    // the starter: independent approval keeps them from deciding
+    expect(independentApprovalLine(await getPanelState(deps, alice, issue))).toBe(true);
+    // another person who may decide does not see it
+    expect(independentApprovalLine(await getPanelState(deps, bob, issue))).toBe(false);
+    // switched off, the starter may decide: no line
+    await deps.store.updateSettings(issue.projectId, { independentApproval: false });
+    expect(independentApprovalLine(await getPanelState(deps, alice, issue))).toBe(false);
+    await deps.store.updateSettings(issue.projectId, { independentApproval: true });
+    // every REVIEW object approved: nothing waits
+    for (const o of (await getPanelState(deps, bob, issue)).objects.filter((x) => x.verdict === "review")) {
+      await decide(deps, bob, issue, { runId: r.runId, objType: o.objType, objName: o.objName, decision: "approved", comment: "" });
+    }
+    expect(independentApprovalLine(await getPanelState(deps, alice, issue))).toBe(false);
+    // the demo is exempt from independent approval
+    const { state } = await demoState(1);
+    expect(independentApprovalLine({ ...state, can: { ...state.can, decide: false } })).toBe(false);
+  });
+});
+
+describe("the acknowledgement of a run that audited nothing (final fix wave, M2)", () => {
+  const ok = { ok: true } as const;
+  test("before: the call to action and the controls, or the refusal; after: the short acknowledged state and the decision's line", () => {
+    expect(waveAckArea({ decision: null, decide: ok })).toEqual({ notice: "notice.nothing_audited", decisionLine: false, controls: true, refusal: null });
+    expect(waveAckArea({ decision: null, decide: { ok: false, reason: "not_permitted" } })).toEqual({
+      notice: "notice.nothing_audited", decisionLine: false, controls: false, refusal: "refuse.not_permitted",
+    });
+    expect(waveAckArea({ decision: "approved", decide: ok })).toEqual({ notice: "notice.acknowledged", decisionLine: true, controls: false, refusal: null });
+    expect(waveAckArea({ decision: "approved", decide: { ok: false, reason: "independent_approval_required" } })).toEqual({
+      notice: "notice.acknowledged", decisionLine: true, controls: false, refusal: null,
+    });
+    // a rejected acknowledgement (the API allows it) shows its line and the call to action again
+    expect(waveAckArea({ decision: "rejected", decide: ok })).toEqual({ notice: "notice.nothing_audited", decisionLine: true, controls: true, refusal: null });
+  });
+  test("the acknowledged notice names no time and no person: the decision's line shows both", () => {
+    expect(t("notice.acknowledged")).not.toMatch(/\{|by$/);
+    expect(tde("notice.acknowledged")).not.toMatch(/\{|von$/);
   });
 });

@@ -36,11 +36,19 @@ export interface AgentText { en: string; de: string }
 
 const pick = (lang: Language, t: AgentText): string => (lang === "de" ? t.de : t.en);
 
-/** The refusal of every action that touches stored data when the access check as the user does not grant the work item (the brief's text). */
-export const ACCESS_REFUSAL = "I could not verify your access to this work item, so I cannot show its acceptance data. Open the work item in Jira and ask again from there.";
+/**
+ * The refusal of every action that touches stored data when the access check as the user does not
+ * grant the work item (the brief's text). Since the final fix wave (M7) it ends with the way out of a
+ * missing consent, which the check cannot tell from a denial: the app reads the work item as the user
+ * only after the user allowed access, which the Drift Gate panel asks for the first time it opens.
+ */
+export const ACCESS_REFUSAL =
+  "I could not verify your access to this work item, so I cannot show its acceptance data. Open the work item in Jira and ask again from there. " +
+  "If you have not opened the Drift Gate panel on a work item yet, open it once and allow access.";
 /** ACCESS_REFUSAL in German (ruling F27). */
 export const ACCESS_REFUSAL_DE =
-  "Ich konnte deinen Zugriff auf diesen Vorgang nicht pr\u00fcfen und kann daher seine Abnahmedaten nicht zeigen. \u00d6ffne den Vorgang in Jira und frage dort erneut.";
+  "Ich konnte deinen Zugriff auf diesen Vorgang nicht pr\u00fcfen und kann daher seine Abnahmedaten nicht zeigen. \u00d6ffne den Vorgang in Jira und frage dort erneut. " +
+  "Hast du das Drift-Gate-Panel noch an keinem Vorgang ge\u00f6ffnet, \u00f6ffne es einmal und erlaube den Zugriff.";
 
 /**
  * An object name as abapGit writes it, once the engine has unescaped it (filenameLogic.ts): upper-case
@@ -200,7 +208,7 @@ export const GATE_REASON_TEXTS: Readonly<Record<GateReason, AgentText>> = {
   },
   cleared: {
     en: "Cleared: every object passed or was approved by a person. This is the result of a deterministic heuristic audit with REVIEW escalation, not a proof of correctness.",
-    de: "Freigegeben: Jedes Objekt hat bestanden oder wurde von einer Person freigegeben. Das ist das Ergebnis einer deterministischen heuristischen Pr\u00fcfung mit REVIEW-Eskalation, kein Beweis f\u00fcr Korrektheit.",
+    de: "Freigegeben: Jedes Objekt hat bestanden oder wurde von einer Person freigegeben. Das ist das Ergebnis eines deterministischen Heuristik-Audits mit REVIEW-Eskalation, kein Beweis f\u00fcr Korrektheit.",
   },
 };
 
@@ -249,7 +257,7 @@ export const AGENT_MESSAGES: Readonly<Record<AgentRefusal, AgentText>> = {
 /** What every issue-scoped answer reminds the agent of: what the audit is, who decides, where the code is. */
 export const AGENT_NOTE: AgentText = {
   en: "Drift Gate's audit is a deterministic heuristic audit with REVIEW escalation: rule-based, deterministic, without an LLM. It is not a proof of correctness. Only people decide, in the Drift Gate panel on the work item, which also shows the code.",
-  de: "Die Pr\u00fcfung von Drift Gate ist eine deterministische heuristische Pr\u00fcfung mit REVIEW-Eskalation: regelbasiert, deterministisch, ohne LLM. Sie ist kein Beweis f\u00fcr Korrektheit. Nur Personen entscheiden, im Drift-Gate-Panel des Vorgangs, das auch den Code zeigt.",
+  de: "Das Audit von Drift Gate ist ein deterministisches Heuristik-Audit mit REVIEW-Eskalation: regelbasiert, deterministisch, ohne LLM. Es ist kein Beweis f\u00fcr Korrektheit. Nur Personen entscheiden, im Drift-Gate-Panel des Vorgangs, das auch den Code zeigt.",
 };
 
 /** What the object-history answer says about what it leaves out (it never says how much). */

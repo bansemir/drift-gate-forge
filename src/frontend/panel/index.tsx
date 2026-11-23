@@ -14,15 +14,15 @@ import ForgeReconciler, {
 import { events } from "@forge/bridge";
 import type { DecisionKind } from "../../app/domain/types";
 import type { Notice, ObjectView, PanelRun } from "../../app/usecases/panel";
-import { fmt, formatTime, type Lang, langOf } from "../shared/i18n";
+import { fmt, type Lang, langOf } from "../shared/i18n";
 import { type DecideAnswer, makeCall, type Panel, type RecordAnswer, type StartAnswer } from "./api";
 import { DevControls } from "./DevControls";
 import { DecisionLine, ObjectModal } from "./ObjectModal";
 import { StartControls } from "./StartControls";
 import {
-  attachmentPath, COMMENT_MAX, decisionState, DECISION_STATES, demoSteps, findingCounts, gateLine, isActive, MAX_POLLS, noticeKey, objectSubline,
-  phaseOf, POLL_MS, inputValue, recordFileName, recordRefusalKey, type RecordWait, recordWaitStep, refusalKey, rowKey, runErrorText, runLines,
-  shownNotices, summaryLines, type T, verdictAppearance, verdictKey, errorKey,
+  attachmentPath, COMMENT_MAX, decisionState, DECISION_STATES, demoSteps, findingCounts, gateLine, independentApprovalLine, isActive, MAX_POLLS,
+  noticeKey, objectSubline, phaseOf, POLL_MS, inputValue, recordFileName, recordRefusalKey, type RecordWait, recordWaitStep, refusalKey, rowKey,
+  runErrorText, runLines, shownNotices, summaryLines, type T, verdictAppearance, verdictKey, errorKey, waveAckArea, waveAckPayload,
 } from "./view";
 
 type Load = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; panel: Panel };
@@ -148,8 +148,8 @@ const App = () => {
   };
   const acknowledge = (runId: string, comment: string) => {
     setBusy("ack");
-    // the wave-level acknowledgement is a decision on the key (UNKNOWN, "") under the decide rules (ruling F1)
-    call<DecideAnswer>("decide", { runId, objType: "UNKNOWN", objName: "", decision: "approved", comment })
+    // the wave-level acknowledgement is a decision on its key under the decide rules (ruling F1; view.ts waveAckPayload)
+    call<DecideAnswer>("decide", waveAckPayload(runId, comment))
       .then((a) => {
         setMessage(a.ok ? null : { appearance: "warning", text: t(refusalKey(a.reason)) });
         return refresh();
@@ -256,6 +256,7 @@ const App = () => {
             ))}
           </Stack>
           <ObjectsTable objects={panel.objects} t={t} onOpen={setOpened} />
+          {independentApprovalLine(panel) && <Text size="small" color="color.text.subtle">{t("notice.independent_approval")}</Text>}
           <RecordSection run={run} canRecord={panel.can.record} t={t} busy={recordBusy || recordWait !== null} onRecord={askRecord} />
           {demoSteps(panel).includes(2) && !newRun && startControls(false)}
           <Inline>
@@ -352,24 +353,29 @@ function RecordSection({ run, canRecord, t, busy, onRecord }: RecordSectionProps
 
 interface WaveAckProps { panel: Panel; run: PanelRun; t: T; locale: string; lang: Lang; busy: boolean; onAcknowledge: (runId: string, comment: string) => void }
 
-/** A done run that audited nothing (ruling F1): the notice with the reader's warnings and one wave-level acknowledgement. */
+/**
+ * A done run that audited nothing (ruling F1): the notice with the reader's warnings and one wave-level
+ * acknowledgement; once acknowledged, a short notice in place of the call to action, and the decision's
+ * line with the person and the time (view.ts waveAckArea; final fix wave, M2).
+ */
 function WaveAck({ panel, run, t, locale, lang, busy, onAcknowledge }: WaveAckProps) {
   const [comment, setComment] = useState("");
   const ack = panel.waveAck!;
+  const area = waveAckArea(ack);
   const warnings = lang === "de" && panel.serializerWarnings.de.length > 0 ? panel.serializerWarnings.de : panel.serializerWarnings.en;
   return (
     <Stack space="space.150">
-      <SectionMessage appearance="warning">
+      <SectionMessage appearance={area.notice === "notice.acknowledged" ? "information" : "warning"}>
         <Stack space="space.050">
-          <Text>{t("notice.nothing_audited")}</Text>
+          <Text>{t(area.notice)}</Text>
           {warnings.length > 0 && <Text size="small" weight="medium">{t("notice.nothing_audited_warnings")}</Text>}
           {warnings.map((w, i) => <Text key={`w-${i}`} size="small">{w}</Text>)}
         </Stack>
       </SectionMessage>
-      {ack.decision !== null && ack.decidedBy !== null && ack.decidedAt !== null && (
+      {area.decisionLine && ack.decision !== null && ack.decidedBy !== null && ack.decidedAt !== null && (
         <DecisionLine d={{ decision: ack.decision, accountId: ack.decidedBy, decidedAt: ack.decidedAt, comment: "", selfApproval: ack.selfApproval }} t={t} locale={locale} />
       )}
-      {ack.decision !== "approved" && ack.decide.ok && (
+      {area.controls && (
         <Stack space="space.100">
           <Label labelFor="drift-gate-ack-comment">{t("label.comment")}</Label>
           <TextArea
@@ -383,8 +389,7 @@ function WaveAck({ panel, run, t, locale, lang, busy, onAcknowledge }: WaveAckPr
           </Inline>
         </Stack>
       )}
-      {ack.decision !== "approved" && !ack.decide.ok && <Text color="color.text.subtle">{t(refusalKey(ack.decide.reason))}</Text>}
-      {ack.decision === "approved" && <Text size="small" color="color.text.subtle">{fmt(t("notice.acknowledged"), { time: formatTime(ack.decidedAt, locale) })}</Text>}
+      {area.refusal !== null && <Text color="color.text.subtle">{t(area.refusal)}</Text>}
     </Stack>
   );
 }

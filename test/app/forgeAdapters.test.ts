@@ -175,17 +175,22 @@ describe("diag (ruling F28)", () => {
       probe: () => {
         throw new Error("the probe is tested in readProbe.test.ts");
       },
+      variables: () => ({ DRIFT_GATE_DEV_CHECKS: "on" }),
       ...over,
     };
   }
 
-  test("every check refuses outside the development environment, and nothing is read or written", async () => {
+  test("every check refuses outside the development environment, and without DRIFT_GATE_DEV_CHECKS=on (M14); nothing is read or written", async () => {
     const deps = makeDeps();
     const e = env(deps);
+    const off = { ok: false, error: "diag is available in the development environment only, with DRIFT_GATE_DEV_CHECKS=on" };
+    const checks = ["storeContract", "queue", "run", "cost", "sizeProbe", "readProbe", "varcharProbe", "migrations", "cleanup", "actor", "mirror", "attach", "forgeMirror", "projectAdmin"];
     for (const environmentType of ["PRODUCTION", "STAGING", "development", undefined]) {
-      for (const check of ["storeContract", "queue", "run", "cost", "sizeProbe", "readProbe", "varcharProbe", "migrations", "cleanup", "actor", "mirror", "attach", "forgeMirror", "projectAdmin"]) {
-        expect(await runDiag({ check, shape: "demo", runId: "r" }, { ...DEV, environmentType }, e)).toEqual({ ok: false, error: "diag is available in the development environment only" });
-      }
+      for (const check of checks) expect(await runDiag({ check, shape: "demo", runId: "r" }, { ...DEV, environmentType }, e)).toEqual(off);
+    }
+    // DEVELOPMENT alone is not enough: the variable must be exactly "on"
+    for (const variables of [{}, { DRIFT_GATE_DEV_CHECKS: "true" }, { DRIFT_GATE_DEV_CHECKS: "ON" }, { DRIFT_GATE_DEV_CHECKS: "" }]) {
+      for (const check of checks) expect(await runDiag({ check, shape: "demo", runId: "r" }, DEV, env(deps, { variables: () => variables }))).toEqual(off);
     }
     expect(await runDiag({ check: "queue" }, undefined, e)).toMatchObject({ ok: false });
     expect(deps.queue.runs).toEqual([]);

@@ -7,11 +7,21 @@
 // untrusted text. The record therefore writes the app's own sections first (the demo marker, the
 // notices, the gate status, the decisions table and the input hashes), then one line that says what
 // follows, then the engine report as renderMarkdown wrote it, and nothing after it: a broken code
-// fence or table in the report can only spoil the report itself. Every value the app writes into its
-// own sections (object names, comments, account ids, file and wave names, the stored error texts of a
+// fence or table in the report spoils only what follows it in Markdown, which is the report itself.
+// A renderer that renders raw HTML is another matter: HTML in the report (a <style> element, for
+// example) can change how the whole file looks, the app's sections included. That residual risk is
+// accepted (ruling F9) and listed in SETUP's known limits. Every value the app writes into its own
+// sections (object names, comments, account ids, file and wave names, the stored error texts of a
 // run) goes through escapeRecordText. The cut header of ruling F8 needs nothing here: its count lines
 // are rendered by the engine as entries of its lists, and no rule id of `policy_result.dropped`
 // (the cut's pseudo entry has the rule id "\u2026") is ever looked up as a rule.
+//
+// The engine report is reproduced without its opening scope line (the user's decision of
+// 2026-11-23; the engine is not changed): renderMarkdown always starts with its title, a blank line,
+// the catalog's report_intro in italics and a blank line, and that intro names the author's internal
+// toolkit numbering. withoutScopeLine removes exactly that prefix, by position, and keeps the title;
+// a test pins that renderMarkdown starts with it in both languages, so a catalog change fails the test
+// instead of leaving the line in or cutting archive text. Plan 3's Confluence page reuses the helper.
 import { renderMarkdown } from "../../engine";
 import type { Language, WaveAudit } from "../../engine";
 import { auditedSomething, computeGate, latestDecisions, objectKey, WAVE_ACK_OBJ_NAME, WAVE_ACK_OBJ_TYPE } from "./gate";
@@ -42,6 +52,8 @@ export function recordFilename(runId: string): string {
 /**
  * `text` as the app writes it into the record (ruling F9): a line break (CR, LF, CRLF, and the line
  * and paragraph separators) becomes one space, so that a value stays on its table row or list line;
+ * the bidirectional embedding, override and isolate controls (U+202A to U+202E, U+2066 to U+2069) are
+ * left out (final fix wave), so that an archive's name cannot reorder what a reader sees around it;
  * a backslash, a pipe, a backtick and a square bracket get a backslash, so that a value can neither
  * end its table cell, open a code span or fence, nor make a link or an image; and `<` is written as
  * `&lt;`, so that a value cannot be HTML or an autolink. Every other character stays as it is.
@@ -49,18 +61,52 @@ export function recordFilename(runId: string): string {
 export function escapeRecordText(text: string): string {
   return text
     .replace(/\r\n|[\r\n\u0085\u2028\u2029]/g, " ")
+    .replace(/[\u202a-\u202e\u2066-\u2069]/g, "")
     .replace(/[\\|`[\]]/g, (c) => `\\${c}`)
     .replace(/</g, "&lt;");
 }
 
-/** The line between the app's sections and the engine report (ruling F9). */
+/** The line between the app's sections and the engine report (ruling F9), which is reproduced without its scope line. */
 export const RECORD_ENGINE_LINE: Readonly<Record<Language, string>> = {
+  en: "The engine report below is reproduced verbatim, without its opening scope line, and quotes text from the archives.",
+  de: "Der folgende Bericht der Engine ist unver\u00e4ndert wiedergegeben, ohne seine einleitende Abgrenzungszeile, und zitiert Text aus den Archiven.",
+};
+/** The line when the report does not start as expected and is reproduced whole (never on the pinned catalog). */
+export const RECORD_ENGINE_LINE_WHOLE: Readonly<Record<Language, string>> = {
   en: "The engine report below is reproduced verbatim and quotes text from the archives.",
   de: "Der folgende Bericht der Engine ist unver\u00e4ndert wiedergegeben und zitiert Text aus den Archiven.",
 };
 
+/** How renderMarkdown starts (src/engine/formatter/output.ts): the title and the catalog's report_intro in italics, each followed by a blank line. */
+export const ENGINE_REPORT_START: Readonly<Record<Language, { title: string; scope: string }>> = {
+  en: {
+    title: "# SAP ABAP AI-Remediation Drift Audit",
+    scope:
+      "_Scope (SAP toolkit app #2 vs. app #8): #2 reviews one artifact and yields findings for developers; #8 compares two states and yields " +
+      "an acceptance verdict for QS/transport owners. This report is an app-#8 acceptance audit of one AI-remediation wave._",
+  },
+  de: {
+    title: "# SAP ABAP KI-Remediierungs-Drift-Audit",
+    scope:
+      "_Abgrenzung (SAP-Toolkit-App #2 vs. App #8): #2 pr\u00fcft ein einzelnes Artefakt und liefert Befunde f\u00fcr Entwickler; #8 vergleicht " +
+      "zwei St\u00e4nde und liefert ein Abnahme-Verdikt f\u00fcr QS-/Transport-Verantwortliche. Dieser Report ist ein Abnahme-Audit der App #8 " +
+      "f\u00fcr eine KI-Remediierungs-Welle._",
+  },
+};
+
+/**
+ * `report` (renderMarkdown's text in `lang`) without its opening scope line: the title is kept, the
+ * blank line, the scope line and the blank line after it are removed, by position. Null when the
+ * report does not start with exactly ENGINE_REPORT_START[lang], so that nothing else can be cut.
+ */
+export function withoutScopeLine(report: string, lang: Language): string | null {
+  const start = ENGINE_REPORT_START[lang === "de" ? "de" : "en"];
+  const prefix = `${start.title}\n\n${start.scope}\n\n`;
+  return report.startsWith(prefix) ? `${start.title}\n\n${report.slice(prefix.length)}` : null;
+}
+
 interface RecordTexts {
-  title: string; intro: string; demo: string; identical: string; nothingAudited: string; truncated: string; notDone: string;
+  title: string; intro: string; demo: string; superseded: string; identical: string; nothingAudited: string; truncated: string; notDone: string;
   runHeading: string; workItem: string; run: string; demoStep: string; wave: string; before: string; after: string;
   started: string; finished: string; versions: string; written: string;
   gateHeading: string; status: Record<GateStatus, string>; reasons: Record<GateReason, string>; counts: string;
@@ -79,6 +125,9 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
     demo:
       "**Demo data:** the bundled sample archives, not your code. The demo run is exempt from independent approval, so the " +
       "person who started it may decide on it; such decisions are marked as self-approval.",
+    superseded:
+      "**Superseded:** a newer run was started on this work item after this record was requested. The gate status below is this " +
+      "run's, not the work item's.",
     identical: "**Before and after are identical.** Both archives have the same SHA-256. Nothing was changed between them; the engine's verdict stands.",
     nothingAudited:
       "**Nothing was audited.** The archives hold no class, interface, program or function group that the engine audits. " +
@@ -113,18 +162,23 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
     noDecisions: "No decisions were recorded in this run.",
     hashesHeading: "## Input hashes",
     hashColumns: ["Archive", "File", "SHA-256"],
-    trademark: "SAP and ABAP are trademarks or registered trademarks of SAP SE. Drift Gate is an independent app.",
+    trademark:
+      "SAP and ABAP are trademarks or registered trademarks of SAP SE. Other product names are trademarks of their respective owners. " +
+      "Drift Gate is an independent app.",
     noReport: "No engine report is stored for this run.",
   },
   de: {
     title: "# Drift Gate: Abnahmeprotokoll",
     intro:
       "Drift Gate ist ein deterministisches Heuristik-Audit mit REVIEW-Eskalation. Es ist kein Korrektheitsbeweis. Das Gate h\u00e4lt " +
-      "den Lauf, die Entscheidungen und die entscheidenden Personen fest, dazu die Hashwerte beider Archive. Es beweist nicht, dass " +
+      "den Lauf fest, die Entscheidungen und die Personen, die entschieden haben, sowie die Hashwerte beider Archive. Es beweist nicht, dass " +
       "die Archive die tats\u00e4chlichen Vorher- und Nachher-St\u00e4nde sind: Wie der Erzeuger sind sie angegeben, nicht gepr\u00fcft.",
     demo:
       "**Demodaten:** die mitgelieferten Beispielarchive, nicht dein Code. Der Demolauf ist von der unabh\u00e4ngigen Freigabe " +
       "ausgenommen: Wer ihn gestartet hat, darf \u00fcber ihn entscheiden; solche Entscheidungen sind als Selbstfreigabe markiert.",
+    superseded:
+      "**Abgel\u00f6st:** Nachdem dieses Protokoll angefordert wurde, wurde an diesem Vorgang ein neuerer Lauf gestartet. Der Gate-Status " +
+      "unten ist der dieses Laufs, nicht der des Vorgangs.",
     identical:
       "**Vorher und Nachher sind identisch.** Beide Archive haben denselben SHA-256-Wert. Zwischen ihnen wurde nichts ge\u00e4ndert; " +
       "das Urteil der Engine gilt.",
@@ -165,7 +219,9 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
     noDecisions: "In diesem Lauf wurden keine Entscheidungen festgehalten.",
     hashesHeading: "## Hashwerte der Eingaben",
     hashColumns: ["Archiv", "Datei", "SHA-256"],
-    trademark: "SAP und ABAP sind Marken oder eingetragene Marken der SAP SE. Drift Gate ist eine unabh\u00e4ngige App.",
+    trademark:
+      "SAP und ABAP sind Marken oder eingetragene Marken der SAP SE. Andere Produktnamen sind Marken ihrer jeweiligen Inhaber. " +
+      "Drift Gate ist eine unabh\u00e4ngige App.",
     noReport: "F\u00fcr diesen Lauf ist kein Bericht der Engine gespeichert.",
   },
 };
@@ -183,20 +239,22 @@ const row = (cells: readonly string[]): string => `| ${cells.join(" | ")} |`;
 
 /**
  * What the record needs besides the run's data: the gate's rules (the project's "Allow demo runs",
- * final fix wave I1: the record's gate status is the one gate computation's), and the time it is
- * written, when given.
+ * final fix wave I1: the record's gate status is the one gate computation's), the time it is written,
+ * when given, and whether a newer run of the work item exists (final fix wave, M4: the record then
+ * says that its gate status is not the work item's).
  */
-export interface RecordOptions { rules: GateRules; writtenAt?: string }
+export interface RecordOptions { rules: GateRules; writtenAt?: string; superseded?: boolean }
 
 /**
  * The record of `run` (spec 5.7; ruling F9's order) in `lang` (`de` German, anything else English):
- * the title and the honesty boundary; the demo marker, the identical-inputs, nothing-audited and
+ * the title and the honesty boundary; the superseded notice, the demo marker, the identical-inputs, nothing-audited and
  * shortened-for-storage notices that apply (and, for a run that is not done, its status and stored
  * error text); the run; the gate status computed from `objects` and `decisions` under `options.rules`
  * (computeGate: apply effectiveRun to `run` first); the decisions table (every decision of the run in the given order,
  * the store's: object, decision, person, time, comment, and a note for a self-approval or a decision
  * that a later one replaced); the input hashes; the trademark line; then RECORD_ENGINE_LINE and the
- * engine's renderMarkdown over the run's header and `objects` (in `seq` order), or a line that no
+ * engine's renderMarkdown over the run's header and `objects` (in `seq` order) without its scope line
+ * (withoutScopeLine; whole, with RECORD_ENGINE_LINE_WHOLE, if it does not start as pinned), or a line that no
  * report is stored. `options.writtenAt`, when given, is the time the record was written. `run` carries
  * its header (Store.getRunHeader; getRun answers it as null).
  */
@@ -210,6 +268,7 @@ export function buildRecordMarkdown(run: Run, objects: readonly ObjectResult[], 
   const parts: string[] = [x.title, x.intro];
 
   // the notices
+  if (options.superseded === true) parts.push(x.superseded);
   if (run.isDemo) parts.push(x.demo);
   if (!done) {
     const error = language === "de" && run.errorDe !== "" ? run.errorDe : run.errorEn;
@@ -272,10 +331,12 @@ export function buildRecordMarkdown(run: Run, objects: readonly ObjectResult[], 
   );
   parts.push(x.trademark, "---");
 
-  // the engine report, untrusted, last
+  // the engine report, untrusted, last, without its scope line
   if (done && run.auditHeader !== null) {
     const audit: WaveAudit = { ...run.auditHeader, objects: ordered.map((o) => o.audit) };
-    parts.push(RECORD_ENGINE_LINE[language], renderMarkdown(audit, language));
+    const report = renderMarkdown(audit, language);
+    const cut = withoutScopeLine(report, language);
+    parts.push(cut === null ? RECORD_ENGINE_LINE_WHOLE[language] : RECORD_ENGINE_LINE[language], cut ?? report);
   } else {
     parts.push(x.noReport);
   }

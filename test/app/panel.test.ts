@@ -113,17 +113,22 @@ test("a run id from another issue opens nothing", async () => {
   expect(await decide(deps, bob, other, { runId, objType: o.objType, objName: o.objName, decision: "approved", comment: "" })).toEqual({ ok: false, reason: "unknown_run" });
 });
 
+// The brief's test; since the final fix wave (M3) the earlier acceptance is a run on attachments (the
+// demo's archives attached), because a demo run's approval no longer suggests a reviewer.
 test("history shows earlier acceptances of the same object and suggests the last approver", async () => {
-  const deps = makeDeps();
-  const first = await demoDone(deps, other, alice);
+  const atts = [{ id: "1", filename: "before.zip", size: DEMO_OLD.length, created: "T" }, { id: "2", filename: "after.zip", size: DEMO_NEW.length, created: "T" }];
+  const deps = makeDeps({ jira: fakeJira(atts, { "1": DEMO_OLD, "2": DEMO_NEW }) });
+  const started = await startRun(deps, alice, other, { oldAttachmentId: "1", newAttachmentId: "2", config: defaultWaveConfig() });
+  if (!started.ok) throw new Error(started.reason);
+  await executeRun(deps, started.runId);
   const review = (await getPanelState(deps, alice, other)).objects.find((o) => o.verdict === "review")!;
-  await decide(deps, bob, other, { runId: first.runId, objType: review.objType, objName: review.objName, decision: "approved", comment: "" });
+  await decide(deps, bob, other, { runId: started.runId, objType: review.objType, objName: review.objName, decision: "approved", comment: "" });
   const second = await demoDone(deps, issue, alice);
   const d = (await getObjectDetail(deps, alice, issue, second.runId, review.objType, review.objName))!;
   expect(d.history).toHaveLength(1);
   expect(d.history[0]).toMatchObject({ issueKey: "SAP-2", decision: "approved", decidedBy: "bob" });
   // ruling F25: each history item says whether it was the demo, and which step
-  expect(d.history[0]).toMatchObject({ isDemo: true, demoStep: 1 });
+  expect(d.history[0]).toMatchObject({ isDemo: false, demoStep: null });
   expect(d.suggestedReviewer).toBe("bob");
 });
 
@@ -520,7 +525,8 @@ describe("object detail", () => {
       [own, "SAP-1", false, null, await verdictIn(own), null, null],
       [demo.runId, "SAP-1", true, 1, await verdictIn(demo.runId), "approved", "bob"],
     ]);
-    expect(d.suggestedReviewer).toBe("bob");
+    // the only approval is the demo run's, which suggests nobody (final fix wave, M3)
+    expect(d.suggestedReviewer).toBeNull();
     // the work item being viewed is visible to its reader: its own earlier runs need no check
     expect(deps.access.checked).toEqual([]);
   });
@@ -634,6 +640,21 @@ describe("object detail", () => {
     expect(suggestedReviewer([e("rejected", "carol"), e(null, null), e("approved", "bob"), e("approved", "dave")])).toBe("bob");
     expect(suggestedReviewer([e("rejected", "carol"), e(null, null)])).toBeNull();
     expect(suggestedReviewer([])).toBeNull();
+    // a demo run's approval and a self-approval suggest nobody (final fix wave, M3)
+    expect(suggestedReviewer([{ ...e("approved", "trier"), isDemo: true, demoStep: 2 }, { ...e("approved", "self"), selfApproval: true }, e("approved", "bob")])).toBe("bob");
+    expect(suggestedReviewer([{ ...e("approved", "trier"), isDemo: true, demoStep: 1 }, { ...e("approved", "self"), selfApproval: true }])).toBeNull();
+  });
+
+  test("whoever tried the demo is not suggested for a real object of the same name (final fix wave, M3)", async () => {
+    const deps = makeDeps();
+    const { runId } = await demoDone(deps, other, alice, 2);
+    const review = (await getPanelState(deps, alice, other)).objects.find((o) => o.verdict === "review")!;
+    expect(await decide(deps, alice, other, { runId, objType: review.objType, objName: review.objName, decision: "approved", comment: "" })).toMatchObject({ ok: true });
+    // a real run on the issue that holds an object of the same name: its detail shows the demo in the history, and no suggestion
+    const { runId: real } = await demoDone(deps, issue, bob, 2);
+    const detail = await getObjectDetail(deps, bob, issue, real, review.objType, review.objName);
+    expect(detail!.history.map((h) => [h.issueKey, h.isDemo, h.decidedBy])).toEqual([["SAP-2", true, "alice"]]);
+    expect(detail!.suggestedReviewer).toBeNull();
   });
 });
 

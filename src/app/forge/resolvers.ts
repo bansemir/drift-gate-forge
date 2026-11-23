@@ -5,8 +5,8 @@
 // case. The payload carries `locale` (the frontend's; the resolver context has none) and the fields
 // below. A payload that does not validate is refused as `invalid_input` and reaches no use case.
 //
-// - getPanel {locale} -> the PanelState (Task 7) and `dev` (the development environment: the panel's
-//   temporary developer checks, Task 9, are shown there only).
+// - getPanel {locale} -> the PanelState (Task 7) and `dev` (the panel's developer checks, Task 9, are
+//   shown only in the development environment with DRIFT_GATE_DEV_CHECKS=on; final fix wave, M14).
 // - startRun {locale, oldAttachmentId, newAttachmentId, waveName, producer} -> startRun's result. The
 //   configuration is built from the two typed values only (buildWaveConfig, ruling F7); a config object
 //   in the payload is never read.
@@ -45,6 +45,7 @@ import { requestRecord } from "../usecases/record";
 import { getSettingsPage, setAllowDemoRuns, setIndependentApproval } from "../usecases/settings";
 import { actorFor, contextOf, idOf, issueFromContext, languageOf, projectAdminFor, projectFromContext, type ResolverContext } from "./context";
 import { makeForgeDeps } from "./deps";
+import { devChecksOn } from "./devChecks";
 import { runDiag } from "./diag";
 
 export { actorFor, projectAdminFor } from "./context";
@@ -57,6 +58,8 @@ export interface ResolverEnv {
   /** Whether the user administers the context's project (plan 2, Task 13). */
   projectAdmin(context: ResolverContext): Promise<boolean>;
   diag(payload: unknown, context: ResolverContext): Promise<unknown>;
+  /** Whether the developer checks are on for this invocation (devChecksOn over the function's variables on Forge). */
+  devChecks(context: ResolverContext): boolean;
   log: Logger;
 }
 
@@ -66,6 +69,7 @@ export const forgeResolverEnv = (): ResolverEnv => ({
   actor: (context) => actorFor(context),
   projectAdmin: (context) => projectAdminFor(context),
   diag: (payload, context) => runDiag(payload, context),
+  devChecks: (context) => devChecksOn(context.environmentType),
   log: consoleLog,
 });
 
@@ -125,7 +129,7 @@ export function resolverHandlers(env: ResolverEnv = forgeResolverEnv()): Record<
       const issue = requireIssue(c);
       const actor = await env.actor(c);
       const state = await getPanelState(env.deps(), actor, issue);
-      return { ...state, dev: c.environmentType === "DEVELOPMENT" };
+      return { ...state, dev: env.devChecks(c) };
     }),
 
     startRun: guarded("startRun", async (p, c) => {
@@ -188,7 +192,7 @@ export function resolverHandlers(env: ResolverEnv = forgeResolverEnv()): Record<
         : setAllowDemoRuns(env.deps(), admin, projectId, demo!);
     }),
 
-    // Development only (ruling F28): always defined, refuses outside DEVELOPMENT (diag.ts).
+    // Development only (ruling F28): always defined, refuses outside DEVELOPMENT or without DRIFT_GATE_DEV_CHECKS=on (diag.ts, M14).
     diag: async ({ payload, context }) => env.diag(payload, contextOf(context)),
   };
 }

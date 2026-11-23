@@ -3,6 +3,8 @@ import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { JOB_QUEUE } from "../../src/app/adapters/jobQueue";
 import { MIGRATION_QUEUE } from "../../src/app/forge/migrations";
+import { MIRROR_PROPERTY } from "../../src/app/adapters/jiraGateway";
+import { RUN_CONSUMER_TIMEOUT_MS } from "../../src/app/domain/inputs";
 import * as index from "../../src/index";
 
 const manifest = () => parse(readFileSync("manifest.yml", "utf8"));
@@ -86,6 +88,28 @@ function referencesTo(m: { modules: Record<string, unknown[]> }, fnKey: string):
   }
   return refs;
 }
+
+test("the mirror aiGate is indexed for JQL: its gate fields and its two marks, each with a search alias (final fix wave, M6)", () => {
+  const m = manifest();
+  expect(m.modules["jira:entityProperty"]).toEqual([{
+    key: "ai-gate-index", entityType: "issue", propertyKey: MIRROR_PROPERTY,
+    values: [
+      { path: "status", type: "string", searchAlias: "aiGateStatus" },
+      { path: "reason", type: "string", searchAlias: "aiGateReason" },
+      { path: "fails", type: "number", searchAlias: "aiGateFails" },
+      { path: "rejected", type: "number", searchAlias: "aiGateRejected" },
+      { path: "openReviews", type: "number", searchAlias: "aiGateOpenReviews" },
+      { path: "isDemo", type: "string", searchAlias: "aiGateDemo" },
+      { path: "identicalInputs", type: "string", searchAlias: "aiGateIdentical" },
+    ],
+  }]);
+  expect(m.modules["jira:entityProperty"][0].key.length).toBeLessThanOrEqual(23);
+});
+
+test("a run is stale two minutes after the run consumer's time limit (final fix wave, M10)", () => {
+  const fn = manifest().modules.function.find((f: Fn) => f.key === "run-consumer");
+  expect(fn.timeoutSeconds * 1000).toBe(RUN_CONSUMER_TIMEOUT_MS);
+});
 
 test("Forge SQL: one sql module, key main, engine mysql", () => {
   expect(manifest().modules.sql).toEqual([{ key: "main", engine: "mysql" }]);
@@ -186,7 +210,7 @@ test("the agent's prompt: the brief's text, the language input, the audit's word
     "- Report earlier acceptance decisions for an object.",
     "Rules you never break:",
     "- You never approve, reject or change anything. Decisions are made by people in the Drift Gate panel.",
-    "- You never state that code is correct or safe. The audit is a deterministic heuristic check with REVIEW escalation, not a proof of correctness. A PASS means no rule found drift.",
+    "- You never state that code is correct or safe. The audit is a deterministic heuristic audit with REVIEW escalation, not a proof of correctness. A PASS means no rule found drift.",
     "- You do not show or invent source code. The tools return rule, location and status only. For the code, point the user to the object in the Drift Gate panel.",
     "- If a tool reports that access could not be verified, say so and stop. Do not guess.",
     "- Answer in the language of the user's question. Cite rule ids exactly as returned.",

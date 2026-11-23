@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { DEMO_FIXED, DEMO_NEW, DEMO_OLD } from "../../src/app/demo/demoWave";
-import { checkRecord, escapeRecordText, RECORD_ENGINE_LINE, recordFilename } from "../../src/app/domain/record";
+import {
+  checkRecord, ENGINE_REPORT_START, escapeRecordText, RECORD_ENGINE_LINE, RECORD_ENGINE_LINE_WHOLE, recordFilename, withoutScopeLine,
+} from "../../src/app/domain/record";
 import { fitHeaderForStorage } from "../../src/app/domain/storageFit";
 import type { Decision, ObjectResult, Run, Settings } from "../../src/app/domain/types";
 import { fakeJira, makeDeps, type TestDeps } from "../../src/app/testing/fakes";
@@ -121,7 +123,7 @@ describe("the record's order and escaping (ruling F9)", () => {
     const record = buildRecordMarkdown(s.run, objects, decisions, "en", { rules: ALLOWED, writtenAt: "2026-12-01T10:06:00.000Z" });
     const app = appPart(record);
     // the order: the app's Decisions heading, then the line, then the engine report, which ends the record
-    const engine = renderMarkdown({ ...s.run.auditHeader!, objects: objects.map((o) => o.audit) }, "en");
+    const engine = withoutScopeLine(renderMarkdown({ ...s.run.auditHeader!, objects: objects.map((o) => o.audit) }, "en"), "en")!;
     expect(record.indexOf("\n## Decisions\n")).toBeLessThan(record.indexOf(RECORD_ENGINE_LINE.en));
     expect(record.indexOf(RECORD_ENGINE_LINE.en)).toBeLessThan(record.indexOf(engine));
     expect(record.endsWith(engine)).toBe(true);
@@ -200,7 +202,7 @@ describe("the record's content", () => {
     expect(rows[0]).toMatch(/\| APPROVED \| bob \| .* \| \u2014 \| replaced by a later decision \|$/);
     expect(rows[1]).toMatch(/\| REJECTED \| bob \| .* \| on second thought \| \u2014 \|$/);
     // the engine report is the report of the same objects
-    expect(record).toContain(renderMarkdown({ ...s.run.auditHeader!, objects: s.objects.map((o) => o.audit) }, "en"));
+    expect(record).toContain(withoutScopeLine(renderMarkdown({ ...s.run.auditHeader!, objects: s.objects.map((o) => o.audit) }, "en"), "en")!);
   });
 
   test("demo step 2 with both reviews approved is CLEARED; a record without decisions says so", async () => {
@@ -225,10 +227,12 @@ describe("the record's content", () => {
     expect(en).toContain("deterministic heuristic audit with REVIEW escalation");
     expect(en).toContain("The gate records the run, the decisions and the people who made them, and the hashes of both archives.");
     expect(en).toContain("It does not prove that the archives are the true before and after states");
-    expect(en).toContain("SAP and ABAP are trademarks or registered trademarks of SAP SE. Drift Gate is an independent app.");
+    expect(en).toContain(
+      "SAP and ABAP are trademarks or registered trademarks of SAP SE. Other product names are trademarks of their respective owners. Drift Gate is an independent app.",
+    );
     expect(de).toContain("Heuristik-Audit mit REVIEW-Eskalation");
     expect(de).toContain("Es beweist nicht, dass die Archive die tats\u00e4chlichen Vorher- und Nachher-St\u00e4nde sind");
-    expect(de).toContain("SAP und ABAP sind Marken oder eingetragene Marken der SAP SE.");
+    expect(de).toContain("SAP und ABAP sind Marken oder eingetragene Marken der SAP SE. Andere Produktnamen sind Marken ihrer jeweiligen Inhaber.");
     for (const text of [en, de]) {
       expect(text).not.toMatch(/guarantee|garantie|verified correct|nachweislich korrekt|ai-powered|ki-gest\u00fctzt/i);
       // "proof" only where it is denied
@@ -426,3 +430,71 @@ function objectResult(runId: string, seq: number, objType: ObjectResult["objType
     ...over,
   };
 }
+
+// ---- the final fix wave --------------------------------------------------------------------------
+
+describe("the engine report without its scope line (the user's decision of 2026-11-23)", () => {
+  test("renderMarkdown starts with the pinned title and scope line in both languages, so a catalog change fails here", async () => {
+    const { deps, runId } = await demoDone();
+    const s = await stored(deps, runId);
+    for (const lang of ["en", "de"] as const) {
+      const report = renderMarkdown({ ...s.run.auditHeader!, objects: s.objects.map((o) => o.audit) }, lang);
+      const { title, scope } = ENGINE_REPORT_START[lang];
+      expect(report.startsWith(`${title}\n\n${scope}\n\n`), lang).toBe(true);
+      // the title is kept; exactly the scope line and one blank line go
+      expect(withoutScopeLine(report, lang)).toBe(`${title}\n\n${report.slice(title.length + 2 + scope.length + 2)}`);
+      expect(withoutScopeLine(report, lang)!.length).toBe(report.length - scope.length - 2);
+    }
+    expect(ENGINE_REPORT_START.en.scope).toMatch(/^_Scope \(SAP toolkit app #2 vs\. app #8\)/);
+    expect(ENGINE_REPORT_START.de.scope).toMatch(/^_Abgrenzung \(SAP-Toolkit-App #2 vs\. App #8\)/);
+  });
+
+  test("removal is by position: a report that does not start exactly so is left whole", () => {
+    const { title, scope } = ENGINE_REPORT_START.en;
+    expect(withoutScopeLine(`${title}\n\nsomething else\n\n${scope}\n\n`, "en")).toBeNull();
+    expect(withoutScopeLine(`${scope}\n\n`, "en")).toBeNull();
+    expect(withoutScopeLine(`${ENGINE_REPORT_START.de.title}\n\n${ENGINE_REPORT_START.de.scope}\n\nrest`, "en")).toBeNull();
+  });
+
+  test("the record names the cut, holds the title and no scope line, in both languages", async () => {
+    const { deps, runId } = await demoDone();
+    const s = await stored(deps, runId);
+    for (const lang of ["en", "de"] as const) {
+      const record = buildRecordMarkdown(s.run, s.objects, s.decisions, lang, { rules: ALLOWED });
+      expect(record).toContain(RECORD_ENGINE_LINE[lang]);
+      expect(record).not.toContain(RECORD_ENGINE_LINE_WHOLE[lang]);
+      expect(record).toContain(`${RECORD_ENGINE_LINE[lang]}\n\n${ENGINE_REPORT_START[lang].title}\n\n`);
+      expect(record).not.toContain("toolkit app #2");
+      expect(record).not.toContain("App #8");
+    }
+    expect(RECORD_ENGINE_LINE.en).toBe("The engine report below is reproduced verbatim, without its opening scope line, and quotes text from the archives.");
+    expect(RECORD_ENGINE_LINE.de).toBe(
+      "Der folgende Bericht der Engine ist unver\u00e4ndert wiedergegeben, ohne seine einleitende Abgrenzungszeile, und zitiert Text aus den Archiven.",
+    );
+  });
+});
+
+describe("the record's own text (final fix wave)", () => {
+  test("bidirectional controls in archive-derived values are left out of the app's sections", () => {
+    const rlo = String.fromCodePoint(0x202e);
+    const values = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069].map((c) => String.fromCodePoint(c)).join("");
+    expect(escapeRecordText(`ZCL_${values}A`)).toBe("ZCL_A");
+    expect(escapeRecordText(`src/${rlo}txt.exe`)).toBe("src/txt.exe");
+    // other format characters stay as they are
+    expect(escapeRecordText("a\u200bb")).toBe("a\u200bb");
+  });
+
+  test("a record of a run that a newer start superseded says so (M4); the current run's record does not", async () => {
+    const { deps, runId } = await demoDone();
+    expect(await exportRecord(deps, runId, "en", "job-a")).toBe("attached");
+    expect(deps.jira.attached.at(-1)!.text).not.toContain("**Superseded:**");
+    deps.clock.advance(1000);
+    await startDemoRun(deps, alice, issue, 2);
+    expect(await exportRecord(deps, runId, "en", "job-b")).toBe("attached");
+    expect(appPart(deps.jira.attached.at(-1)!.text)).toContain(
+      "**Superseded:** a newer run was started on this work item after this record was requested. The gate status below is this run's, not the work item's.",
+    );
+    expect(await exportRecord(deps, runId, "de", "job-c")).toBe("attached");
+    expect(appPart(deps.jira.attached.at(-1)!.text, "de")).toContain("**Abgel\u00f6st:**");
+  });
+});

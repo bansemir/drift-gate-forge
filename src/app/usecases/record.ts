@@ -41,9 +41,10 @@ export type RecordResult = "attached" | "skipped" | "failed";
 
 /**
  * The record job (the consumer's `record` event). Reads the run (through effectiveRun) and its header,
- * its object rows and then every object result one by one, its decisions, and for a demo run the run's
- * project's settings (the gate's rules, final fix wave I1: the consumer knows no other project);
- * builds the record in `lang`;
+ * its object rows and then every object result one by one, its decisions, for a demo run the run's
+ * project's settings (the gate's rules, final fix wave I1: the consumer knows no other project), and
+ * the work item's latest run (final fix wave, M4: a newer run started since the request makes the
+ * record say that its gate status is not the work item's); builds the record in `lang`;
  * claims `jobId` for the run (Store.claimRecordJob, ruling F23: a redelivered event finds its own job
  * id and attaches nothing); attaches the record to the run's work item as recordFilename(run id), as
  * the app; and stores the new attachment's id as the run's record. Without `jobId` the job is a new
@@ -71,7 +72,9 @@ export async function exportRecord(deps: Deps, runId: string, lang: Language, jo
   }
   const decisions = await deps.store.listDecisions(run.id);
   const demoRunsAllowed = !run.isDemo || (await deps.store.getSettings(run.projectId)).allowDemoRuns === true;
-  const text = buildRecordMarkdown(run, objects, decisions, lang, { rules: { demoRunsAllowed }, writtenAt: deps.clock.now() });
+  const latest = await deps.store.latestRunForIssue(run.issueId);
+  const superseded = latest !== null && latest.id !== run.id;
+  const text = buildRecordMarkdown(run, objects, decisions, lang, { rules: { demoRunsAllowed }, writtenAt: deps.clock.now(), superseded });
   if (!(await deps.store.claimRecordJob(run.id, jobId))) return "skipped";
   let attachmentId: string;
   try {

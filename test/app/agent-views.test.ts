@@ -164,7 +164,19 @@ describe("the agent's own texts (rulings F27 and F29, handoff section 7)", () =>
       expect(t.de).not.toBe(t.en);
     }
     expect(AGENT_MESSAGES.access_not_verified).toEqual({ en: ACCESS_REFUSAL, de: ACCESS_REFUSAL_DE });
-    expect(ACCESS_REFUSAL).toBe("I could not verify your access to this work item, so I cannot show its acceptance data. Open the work item in Jira and ask again from there.");
+    // the brief's text, and since the final fix wave (M7) the way out of a missing consent
+    expect(ACCESS_REFUSAL).toBe(
+      "I could not verify your access to this work item, so I cannot show its acceptance data. Open the work item in Jira and ask again from there. " +
+      "If you have not opened the Drift Gate panel on a work item yet, open it once and allow access.",
+    );
+    expect(ACCESS_REFUSAL_DE).toMatch(/Drift-Gate-Panel noch an keinem Vorgang ge\u00f6ffnet, \u00f6ffne es einmal und erlaube den Zugriff\.$/);
+  });
+
+  test("German says Heuristik-Audit throughout, never heuristische Pr\u00fcfung (final fix wave, M1)", () => {
+    const de = [...Object.values(GATE_REASON_TEXTS), ...Object.values(AGENT_MESSAGES), AGENT_NOTE].map((t) => t.de);
+    expect(de.filter((t) => /heuristische|heuristischen/.test(t))).toEqual([]);
+    expect(AGENT_NOTE.de).toContain("deterministisches Heuristik-Audit mit REVIEW-Eskalation");
+    expect(GATE_REASON_TEXTS.cleared.de).toContain("Heuristik-Audits mit REVIEW-Eskalation");
   });
 
   test("the wording rules: a heuristic audit with REVIEW escalation, never a guarantee, and approval in the panel", () => {

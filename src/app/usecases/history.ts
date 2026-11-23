@@ -100,7 +100,12 @@ export async function browseAsUser(
   }
 }
 
-/** The person who approved the object most recently in `history` (newest first, as listHistory gives it), or null. */
+/**
+ * The person who approved the object most recently in `history` (newest first, as listHistory gives
+ * it), or null. A demo run's approval and a self-approval suggest nobody (final fix wave, M3): the demo
+ * names objects that real packages may share, and whoever tried it would become the reviewer of a real
+ * object; a self-approval is no review.
+ */
 export function suggestedReviewer(history: readonly HistoryEntry[]): string | null {
-  return history.find((e) => e.decision === "approved" && e.decidedBy !== null)?.decidedBy ?? null;
+  return history.find((e) => !e.isDemo && !e.selfApproval && e.decision === "approved" && e.decidedBy !== null)?.decidedBy ?? null;
 }

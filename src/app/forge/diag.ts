@@ -1,6 +1,7 @@
 // The dev-only `diag` resolver (plan 2, Task 8; ruling F28): defined always, it refuses unless the
-// invocation's `context.environmentType` is DEVELOPMENT. Its checks, which the temporary controls of
-// the issue panel call on the demo site:
+// invocation's `context.environmentType` is DEVELOPMENT and (since the final fix wave, M14) the Forge
+// environment variable DRIFT_GATE_DEV_CHECKS is "on" (devChecks.ts). Its checks, which the temporary
+// controls of the issue panel call on the demo site:
 // - `storeContract`: the store contract against the Forge SQL store, then the deletion of every row
 //   whose id starts with `contract-` (the contract's prefix; its object names carry it too);
 // - `queue`: a demo run (step 1, or `step` 2) for the current work item through startDemoRun, which
@@ -42,6 +43,7 @@ import { transitionCheck } from "../usecases/transition";
 import { actorFor, idOf, issueFromContext, projectAdminFor, projectFromContext, type ResolverContext } from "./context";
 import { COST_PREFIX, COST_SHAPE_IDS } from "./costShapes";
 import { makeForgeDeps } from "./deps";
+import { devChecksOn } from "./devChecks";
 import { migrations } from "./migrations";
 import { forgeProbeEnv, READ_PROBE_PREFIX, readProbe, type ProbeEnv } from "./readProbe";
 
@@ -78,6 +80,8 @@ export interface DiagEnv {
   projectAdmin: (context: DiagContext) => Promise<boolean>;
   /** The read-back probe's SQL, clock and ids (forgeProbeEnv over `sql` on Forge). */
   probe: () => ProbeEnv;
+  /** The function's environment variables (process.env on Forge), for DRIFT_GATE_DEV_CHECKS. */
+  variables: () => Readonly<Record<string, string | undefined>>;
 }
 
 const forgeDiagEnv = (): DiagEnv => ({
@@ -92,6 +96,7 @@ const forgeDiagEnv = (): DiagEnv => ({
   projectAdminRead: (projectId) => readProjectAdmin(projectId),
   projectAdmin: (context) => projectAdminFor(context),
   probe: () => forgeProbeEnv(forgeSql),
+  variables: () => process.env,
 });
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
@@ -102,8 +107,11 @@ const elapsed = (from: string | null, to: string | null): number | null =>
 /** The answer of `diag` to anything but a known check in DEVELOPMENT. */
 export type DiagRefusal = { ok: false; error: string };
 
+/** What `diag` answers outside DEVELOPMENT, or without DRIFT_GATE_DEV_CHECKS=on (M14); nothing is read or written then. */
+export const DIAG_OFF = { ok: false, error: "diag is available in the development environment only, with DRIFT_GATE_DEV_CHECKS=on" } as const;
+
 export async function runDiag(payload: unknown, context: DiagContext | undefined, env: DiagEnv = forgeDiagEnv()): Promise<unknown> {
-  if (context?.environmentType !== "DEVELOPMENT") return { ok: false, error: "diag is available in the development environment only" };
+  if (!context || !devChecksOn(context.environmentType, env.variables())) return DIAG_OFF;
   const p = (payload ?? {}) as Record<string, unknown>;
   try {
     switch (p.check) {

@@ -45,12 +45,16 @@ export function formatTime(iso: string | null, locale: string, timeZone?: string
   }
 }
 
-/** A size in bytes for a person: bytes below 1 KB, else KB or MB with one decimal below 10. */
-export function formatSize(bytes: number): string {
+/**
+ * A size in bytes for a person: bytes below 1 KB, else KB or MB with one decimal below 10, the decimal
+ * separator of `lang` (a comma in German; the final fix wave's German pass).
+ */
+export function formatSize(bytes: number, lang: Lang = "en"): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "";
   if (bytes < 1024) return `${bytes} B`;
+  const decimal = (n: number): string => (lang === "de" ? n.toFixed(1).replace(".", ",") : n.toFixed(1));
   const kb = bytes / 1024;
-  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  if (kb < 1024) return `${kb < 10 ? decimal(kb) : Math.round(kb)} KB`;
   const mb = kb / 1024;
-  return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
+  return `${mb < 10 ? decimal(mb) : Math.round(mb)} MB`;
 }

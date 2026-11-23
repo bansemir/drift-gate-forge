@@ -14,7 +14,7 @@ import type { AttachmentInfo, DecisionKind, GateReason, GateState, GateStatus, R
 import type { DocLink, ObjectDetail } from "../../app/usecases/objectDetail";
 import type { Notice, ObjectView, PanelRun, PanelState } from "../../app/usecases/panel";
 import type { Finding, FindingSeverity, ObjectChange, ObjectVerdict, Producer } from "../../engine";
-import { fmt, formatSize, formatTime, type Lang, pick } from "../shared/i18n";
+import { fmt, formatSize, formatTime, type Lang, langOf, pick } from "../shared/i18n";
 
 /** The domain's MAX_WAVE_NAME (domain/inputs.ts): the wave name field's limit. */
 export const WAVE_NAME_MAX = 120;
@@ -163,14 +163,23 @@ export function verdictTally(objects: readonly Pick<ObjectView, "verdict" | "dec
   return tally;
 }
 
-/** The summary lines of a done run: objects per verdict, the changes and the findings of the wave statistics. */
+/**
+ * Whether an object is a file of a type the engine does not compare, present on both sides: the engine
+ * calls it "unchanged" without having compared its content, so the panel says "not compared" (final fix
+ * wave, M5; the engine is not changed).
+ */
+export const notCompared = (o: Pick<ObjectView, "objType" | "change">): boolean => o.objType === "UNKNOWN" && o.change === "unchanged";
+
+/** The summary lines of a done run: objects per verdict, the changes and the findings of the wave statistics; the files not compared are counted apart from the unchanged objects. */
 export function summaryLines(state: Pick<PanelState, "objects" | "stats">, t: T): string[] {
   const v = verdictTally(state.objects);
   const lines = [fmt(t("summary.objects"), { total: v.total, fail: v.fail, review: v.review, pass: v.pass })];
   const s = state.stats;
   if (s) {
+    const unknown = state.objects.filter(notCompared).length;
     lines.push(fmt(t("summary.changes"), {
-      changed: s.objects_changed, new: s.objects_new, deleted: s.objects_deleted, unchanged: s.objects_unchanged, notAudited: s.objects_not_audited,
+      changed: s.objects_changed, new: s.objects_new, deleted: s.objects_deleted, unchanged: Math.max(0, s.objects_unchanged - unknown), notCompared: unknown,
+      notAudited: s.objects_not_audited,
     }));
     lines.push(fmt(t("summary.findings"), { fail: s.findings_fail, review: s.findings_review, info: s.findings_info }));
   }
@@ -194,8 +203,50 @@ export function findingCounts(o: Pick<ObjectView, "fails" | "reviews" | "infos" 
   return parts.length > 0 ? parts.join(" \u00b7 ") : t("table.none");
 }
 
-/** The second line of an object cell: its type and its change. */
-export const objectSubline = (o: Pick<ObjectView, "objType" | "change">, t: T): string => `${o.objType} \u00b7 ${t(changeKey(o.change))}`;
+/** The second line of an object cell: its type and its change, or "not compared" for a file the engine does not compare (M5). */
+export const objectSubline = (o: Pick<ObjectView, "objType" | "change">, t: T): string =>
+  `${o.objType} \u00b7 ${t(notCompared(o) ? "change.not_compared" : changeKey(o.change))}`;
+
+/**
+ * Whether the panel shows, under the objects, that independent approval keeps a person from deciding
+ * (final fix wave, M9): the project has it on, the done run is no demo run, a REVIEW object still
+ * waits for an approval, and the reader may not decide anything in the run. The line says the rule
+ * in general (it is also true for a reader who lacks the permission); a reader who may decide does
+ * not see it. Display only: the backend decides who may decide.
+ */
+export function independentApprovalLine(state: Pick<PanelState, "independentApproval" | "can" | "run" | "objects">): boolean {
+  const run = state.run;
+  if (!state.independentApproval || state.can.decide || run === null || run.status !== "done" || run.isDemo) return false;
+  return state.objects.some((o) => o.verdict === "review" && o.decision !== "approved");
+}
+
+// ---- The wave-level acknowledgement (ruling F1) ----
+
+/** The decision key of the acknowledgement: the domain's WAVE_ACK_OBJ_TYPE and WAVE_ACK_OBJ_NAME, repeated here (the test asserts that they agree). */
+export const WAVE_ACK_TYPE = "UNKNOWN";
+export const WAVE_ACK_NAME = "";
+
+/** The decide payload that acknowledges the run `runId`: an approval of the acknowledgement key, with the comment. */
+export function waveAckPayload(runId: string, comment: string): { runId: string; objType: string; objName: string; decision: "approved"; comment: string } {
+  return { runId, objType: WAVE_ACK_TYPE, objName: WAVE_ACK_NAME, decision: "approved", comment };
+}
+
+/**
+ * What the acknowledgement area of a run that audited nothing shows (final fix wave, M2): before the
+ * approval, the notice with its call to action, the controls when the reader may acknowledge, else
+ * the refusal; after it, a short "acknowledged" notice in place of the call to action, and the line
+ * of the decision (who and when) whenever a decision is recorded.
+ */
+export function waveAckArea(ack: Pick<NonNullable<PanelState["waveAck"]>, "decision" | "decide">):
+  { notice: "notice.nothing_audited" | "notice.acknowledged"; decisionLine: boolean; controls: boolean; refusal: string | null } {
+  const acknowledged = ack.decision === "approved";
+  return {
+    notice: acknowledged ? "notice.acknowledged" : "notice.nothing_audited",
+    decisionLine: ack.decision !== null,
+    controls: !acknowledged && ack.decide.ok,
+    refusal: !acknowledged && !ack.decide.ok ? refusalKey(ack.decide.reason) : null,
+  };
+}
 
 /** A row key that is unique per object of a run (names compare exactly, so type and name). */
 export const rowKey = (o: Pick<ObjectView, "objType" | "objName">): string => `${o.objType}:${o.objName}`;
@@ -204,7 +255,7 @@ export const rowKey = (o: Pick<ObjectView, "objType" | "objName">): string => `$
 
 /** How an attachment is offered: its name, size and upload time, so that two files of one name can be told apart. */
 export function attachmentLabel(a: AttachmentInfo, locale: string): string {
-  const parts = [a.filename, formatSize(a.size), formatTime(a.created, locale)].filter((p) => p !== "");
+  const parts = [a.filename, formatSize(a.size, langOf(locale)), formatTime(a.created, locale)].filter((p) => p !== "");
   return parts.join(" \u00b7 ");
 }
 

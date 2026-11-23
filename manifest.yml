@@ -27,6 +27,32 @@ modules:
         i18n: validator.description
       function: gate-validator
       projectTypes: ['company-managed', 'team-managed']
+  jira:entityProperty:
+    - key: ai-gate-index
+      entityType: issue
+      propertyKey: aiGate
+      values:
+        - path: status
+          type: string
+          searchAlias: aiGateStatus
+        - path: reason
+          type: string
+          searchAlias: aiGateReason
+        - path: fails
+          type: number
+          searchAlias: aiGateFails
+        - path: rejected
+          type: number
+          searchAlias: aiGateRejected
+        - path: openReviews
+          type: number
+          searchAlias: aiGateOpenReviews
+        - path: isDemo
+          type: string
+          searchAlias: aiGateDemo
+        - path: identicalInputs
+          type: string
+          searchAlias: aiGateIdentical
   rovo:agent:
     - key: drift-gate-agent
       name: Drift Gate

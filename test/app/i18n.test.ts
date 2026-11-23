@@ -7,8 +7,9 @@ import { MAX_COMMENT } from "../../src/app/usecases/decide";
 import { fmt, formatSize, formatTime, langOf, pick, placeholders } from "../../src/frontend/shared/i18n";
 import {
   CHANGES, COMMENT_MAX, DECISION_STATES, GATE_REASONS, GATE_STATUSES, MATCHES, MAX_POLLS, NOTICES, POLL_MS, PRODUCERS, RECORD_MAX_POLLS,
-  recordRefusalKey, REFUSALS, RUN_ERRORS, SEVERITIES, VERDICTS, WAVE_NAME_MAX,
+  recordRefusalKey, REFUSALS, RUN_ERRORS, SEVERITIES, VERDICTS, WAVE_ACK_NAME, WAVE_ACK_TYPE, waveAckPayload, WAVE_NAME_MAX,
 } from "../../src/frontend/panel/view";
+import { WAVE_ACK_OBJ_NAME, WAVE_ACK_OBJ_TYPE } from "../../src/app/domain/gate";
 import type { RecordRefusal } from "../../src/app/domain/record";
 import { listFiles } from "../helpers/files";
 
@@ -67,6 +68,11 @@ describe("language, time and size", () => {
     expect(formatSize(204_800)).toBe("200 KB");
     expect(formatSize(20 * 1024 * 1024)).toBe("20 MB");
     expect(formatSize(-1)).toBe("");
+    // German writes the decimal comma (final fix wave, German pass)
+    expect(formatSize(1536, "de")).toBe("1,5 KB");
+    expect(formatSize(2.25 * 1024 * 1024, "de")).toBe("2,3 MB");
+    expect(formatSize(204_800, "de")).toBe("200 KB");
+    expect(formatSize(1536, "en")).toBe("1.5 KB");
   });
 });
 
@@ -204,6 +210,8 @@ describe("the record and the settings page (plan 2, Task 13; ruling F26)", () =>
   });
 });
 
+// The brief's texts; the final fix wave's German pass changed two of them (M13: the du-form of
+// gate.fail_objects; "Reload the page" where the loaded panel has no reload control).
 describe("the brief's texts (plan 2, Task 10)", () => {
   const BRIEF: [string, string, string][] = [
     ["panel.title", "Drift Gate", "Drift Gate"],
@@ -215,7 +223,7 @@ describe("the brief's texts (plan 2, Task 10)", () => {
     ["gate.run_in_progress", "An acceptance run is in progress.", "Ein Abnahmelauf l\u00e4uft."],
     ["gate.run_failed", "The last acceptance run failed. Start a new run.", "Der letzte Abnahmelauf ist fehlgeschlagen. Starte einen neuen Lauf."],
     ["gate.fail_objects", "Blocked: {fails} object(s) failed. Correct the code and run again.",
-      "Gesperrt: {fails} Objekt(e) nicht bestanden. Code korrigieren und erneut pr\u00fcfen."],
+      "Gesperrt: {fails} Objekt(e) nicht bestanden. Korrigiere den Code und starte einen neuen Lauf."],
     ["gate.review_rejected", "Blocked: {rejected} review(s) rejected.", "Gesperrt: {rejected} Pr\u00fcfung(en) abgelehnt."],
     ["gate.reviews_open", "Blocked: {open} review(s) waiting for a decision.", "Gesperrt: {open} Pr\u00fcfung(en) warten auf eine Entscheidung."],
     ["gate.cleared", "Cleared: every object passed or was approved.", "Freigegeben: Alle Objekte haben bestanden oder wurden freigegeben."],
@@ -229,7 +237,7 @@ describe("the brief's texts (plan 2, Task 10)", () => {
       "Unabh\u00e4ngige Freigabe ist aktiv: Wer den Lauf gestartet hat, kann nicht dar\u00fcber entscheiden."],
     ["refuse.not_a_review_object", "Only REVIEW objects are decided. A FAIL is resolved by a new run with corrected code.",
       "Entschieden wird nur \u00fcber REVIEW-Objekte. Ein FAIL wird durch einen neuen Lauf mit korrigiertem Code aufgel\u00f6st."],
-    ["refuse.run_superseded", "A newer run exists. Reload the panel.", "Es gibt einen neueren Lauf. Lade das Panel neu."],
+    ["refuse.run_superseded", "A newer run exists. Reload the page.", "Es gibt einen neueren Lauf. Lade die Seite neu."],
     ["refuse.run_not_done", "The run has not finished yet.", "Der Lauf ist noch nicht abgeschlossen."],
     ["notice.demo_data", "Demo data: bundled sample archives, not your code.", "Demodaten: mitgelieferte Beispielarchive, nicht dein Code."],
     ["notice.identical_inputs", "The before and after archives are identical. Nothing was changed between them.",
@@ -283,6 +291,9 @@ describe("the frontend's copies of domain numbers, and its imports", () => {
     // the polls outlast the time after which a run that never reports back shows as failed
     expect(MAX_POLLS * POLL_MS).toBeGreaterThan(STALE_RUN_MS);
     expect(POLL_MS).toBe(2000);
+    // the acknowledgement's payload names the domain's key (final fix wave, M2)
+    expect([WAVE_ACK_TYPE, WAVE_ACK_NAME]).toEqual([WAVE_ACK_OBJ_TYPE, WAVE_ACK_OBJ_NAME]);
+    expect(waveAckPayload("r1", "ok")).toEqual({ runId: "r1", objType: WAVE_ACK_OBJ_TYPE, objName: WAVE_ACK_OBJ_NAME, decision: "approved", comment: "ok" });
   });
 
   test("the frontend imports src/app and src/engine for types only, so the bundle holds no engine code", () => {
@@ -299,5 +310,35 @@ describe("the frontend's copies of domain numbers, and its imports", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("the final fix wave's texts", () => {
+  test("the trademark line names other products' owners in both languages (M12)", () => {
+    expect(en["panel.trademark"]).toBe(
+      "SAP and ABAP are trademarks or registered trademarks of SAP SE. Other product names are trademarks of their respective owners. Drift Gate is an independent app.",
+    );
+    expect(de["panel.trademark"]).toContain("Andere Produktnamen sind Marken ihrer jeweiligen Inhaber.");
+  });
+
+  test("the German pass (M13 and the Task 10 review)", () => {
+    expect(Object.values(de).filter((v) => /entscheidenden Personen/.test(v))).toEqual([]);
+    expect(de["producer.unknown"]).toBe("Nicht angegeben");
+    expect(de["label.producer"]).toMatch(/angegeben/);
+    expect(de["producer.other"]).toBe("Anderes Werkzeug");
+    expect(de["gate.fail_objects"]).toBe("Gesperrt: {fails} Objekt(e) nicht bestanden. Korrigiere den Code und starte einen neuen Lauf.");
+    expect(de["refuse.invalid_input"]).not.toMatch(/halte|beschr\u00e4nke/);
+    // "Reload the panel" only where the panel shows a Reload control with the text
+    expect(Object.keys(en).filter((k) => /Reload the panel/.test(en[k]!))).toEqual(["panel.unavailable_detail"]);
+    expect(Object.keys(de).filter((k) => /Lade das Panel neu/.test(de[k]!))).toEqual(["panel.unavailable_detail"]);
+  });
+
+  test("not compared, the acknowledged state and the independent-approval line have texts (M5, M2, M9)", () => {
+    expect(en["change.not_compared"]).toBe("not compared");
+    expect(de["change.not_compared"]).toBe("nicht verglichen");
+    expect(placeholders(en["summary.changes"]!)).toContain("notCompared");
+    expect(placeholders(en["notice.acknowledged"]!)).toEqual([]);
+    expect(en["notice.independent_approval"]).toMatch(/project settings/);
+    expect(de["notice.independent_approval"]).toMatch(/Projekteinstellungen/);
   });
 });

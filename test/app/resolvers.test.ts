@@ -13,6 +13,7 @@ import type { AttachmentInfo } from "../../src/app/domain/types";
 import { fakeJira, fakeLog, makeDeps, type FakeLog, type TestDeps } from "../../src/app/testing/fakes";
 import { executeRun } from "../../src/app/usecases/executeRun";
 import { defaultWaveConfig } from "../../src/engine";
+import { DEV_CHECKS_VARIABLE, devChecksOn } from "../../src/app/forge/devChecks";
 
 const ALICE = "acct-alice";
 const VIEWER = "acct-viewer";
@@ -56,6 +57,7 @@ function settingsCtx(accountId: string = ALICE, over: Record<string, unknown> = 
  */
 function setup(
   deps: TestDeps = makeDeps(), perms: Record<string, PermissionReadResult> = {}, admins: readonly string[] = [ALICE], jiraAdmins: readonly string[] = [CAROL],
+  variables: Readonly<Record<string, string>> = { DRIFT_GATE_DEV_CHECKS: "on" },
 ) {
   const reads: string[] = [];
   const log: FakeLog = fakeLog();
@@ -85,6 +87,7 @@ function setup(
       diagCalls.push({ payload, context });
       return { ok: true, diag: true };
     },
+    devChecks: (context) => devChecksOn(context.environmentType, variables),
     log,
   };
   return { deps, reads, log, notes, diagCalls, h: resolverHandlers(env) };
@@ -115,6 +118,17 @@ describe("getPanel", () => {
     expect(p).toMatchObject({ ready: true, dev: true, run: null, gate: { status: "none", reason: "no_run" }, can: { start: true, decide: false } });
     expect(reads).toEqual([`${ALICE}@10001`]);
     expect(((await h.getPanel!({ payload: {}, context: ctx(ALICE, { environmentType: "PRODUCTION" }) })) as Panel).dev).toBe(false);
+  });
+
+  test("`dev` needs the development environment and DRIFT_GATE_DEV_CHECKS=on (final fix wave, M14)", async () => {
+    const off = setup(makeDeps(), {}, [ALICE], [CAROL], {});
+    expect(((await off.h.getPanel!({ payload: {}, context: ctx() })) as Panel).dev).toBe(false);
+    const other = setup(makeDeps(), {}, [ALICE], [CAROL], { DRIFT_GATE_DEV_CHECKS: "yes" });
+    expect(((await other.h.getPanel!({ payload: {}, context: ctx() })) as Panel).dev).toBe(false);
+    expect(devChecksOn("DEVELOPMENT", { DRIFT_GATE_DEV_CHECKS: "on" })).toBe(true);
+    expect(devChecksOn("PRODUCTION", { DRIFT_GATE_DEV_CHECKS: "on" })).toBe(false);
+    expect(devChecksOn("DEVELOPMENT", {})).toBe(false);
+    expect(DEV_CHECKS_VARIABLE).toBe("DRIFT_GATE_DEV_CHECKS");
   });
 
   test("the work item comes from the context: a payload that names another work item changes nothing", async () => {
@@ -159,7 +173,10 @@ describe("getPanel", () => {
       expect.objectContaining({ event: "resolver_failed", fields: expect.objectContaining({ resolver: "getPanel", issueKey: "CCR-1", errorMessage: "Forge SQL is not reachable" }) }),
     ]);
     const consent = new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key");
-    const env2: ResolverEnv = { deps: () => makeDeps(), actor: async () => { throw consent; }, projectAdmin: async () => { throw consent; }, diag: async () => null, log: fakeLog() };
+    const env2: ResolverEnv = {
+      deps: () => makeDeps(), actor: async () => { throw consent; }, projectAdmin: async () => { throw consent; }, diag: async () => null, devChecks: () => false,
+      log: fakeLog(),
+    };
     await expect(resolverHandlers(env2).getPanel!({ payload: {}, context: ctx() })).rejects.toBe(consent);
     expect((env2.log as FakeLog).entries).toEqual([]);
   });
