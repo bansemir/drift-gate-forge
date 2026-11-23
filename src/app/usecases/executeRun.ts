@@ -8,7 +8,7 @@
 import { EngineInputError, objectFileHashes, runAudit } from "../../engine";
 import type { FindingSeverity, ObjectAudit, WaveAudit } from "../../engine";
 import { objectKey } from "../domain/gate";
-import { runIsStale } from "../domain/inputs";
+import { fitsObjName, MAX_OBJ_NAME, runIsStale } from "../domain/inputs";
 import { RUN_ERROR_ACTIONS } from "../domain/messages";
 import type { RunErrorCode } from "../domain/messages";
 import { fitForStorage, fitHeaderForStorage } from "../domain/storageFit";
@@ -33,7 +33,9 @@ interface Outcome { patch: FinishPatch; results: ObjectResult[] }
  * - otherwise the run is claimed (a claim that fails: another worker has it, skipped) and audited.
  * The audit ends the run `done`, or `failed` with an actionable text: `attachment_unavailable`, an
  * engine input error (its message followed by what to do, ruling F6), `result_too_large` (ruling F8),
- * or `internal_error` for anything else, which is logged and not rethrown. A run that was failed
+ * `object_name_too_long` (an object name over the store's MAX_OBJ_NAME characters, which the store
+ * could not insert; plan 2, Task 10), or `internal_error` for anything else, which is logged and not
+ * rethrown. A run that was failed
  * while it was audited (as stale) keeps that end (ruling F23). The gate is mirrored after every end,
  * best effort (ruling F3).
  */
@@ -137,6 +139,26 @@ function objectResult(runId: string, seq: number, o: ObjectAudit, fitted: Object
   };
 }
 
+/** How many characters of a name that is too long the error text quotes. */
+const NAME_PREVIEW = 80;
+
+/**
+ * The finish of a run with an object whose name the store cannot hold (plan 2, Task 10): the code's
+ * texts, then the object's type, the first NAME_PREVIEW characters of its name and its length, so
+ * that the user can find it in the archive. Before, the insert failed and the run ended
+ * `internal_error`, which said nothing useful.
+ */
+function nameTooLong(o: ObjectAudit, finishedAt: string): FinishPatch {
+  const chars = Array.from(o.obj_name);
+  const preview = `${chars.slice(0, NAME_PREVIEW).join("")}\u2026`;
+  const text = RUN_ERROR_ACTIONS.object_name_too_long;
+  return failedFinish(
+    "object_name_too_long", finishedAt,
+    `${text.en} Object: ${o.obj_type} ${preview} (${chars.length} characters, at most ${MAX_OBJ_NAME}).`,
+    `${text.de} Objekt: ${o.obj_type} ${preview} (${chars.length} Zeichen, h\u00f6chstens ${MAX_OBJ_NAME}).`,
+  );
+}
+
 /** The audit of a claimed run. Throws only for what is not an input error (the caller's internal_error). */
 async function auditClaimed(deps: Deps, run: Run): Promise<Outcome> {
   const archives = await obtainArchives(deps, run);
@@ -159,6 +181,7 @@ async function auditClaimed(deps: Deps, run: Run): Promise<Outcome> {
   // every entry of the audit, inventory entries of unknown types included (ruling F29), in the engine's order
   const results: ObjectResult[] = [];
   for (const [seq, o] of wave.objects.entries()) {
+    if (!fitsObjName(o.obj_name)) return failed(nameTooLong(o, finishedAt));
     const fitted = fitForStorage(o);
     if (!fitted.fits) {
       const text = RUN_ERROR_ACTIONS.result_too_large;

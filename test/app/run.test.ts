@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { DEMO_FIXED, DEMO_NEW, DEMO_OLD } from "../../src/app/demo/demoWave";
+import { fitsObjName, MAX_OBJ_NAME } from "../../src/app/domain/inputs";
 import { RUN_ERROR_ACTIONS } from "../../src/app/domain/messages";
 import {
   EXCERPT_KEEP, fitForStorage, fitHeaderForStorage, jsonBytes, MAX_OBJECT_BYTES, OMITTED_EXCERPT, requestBytes, TRUNCATION_SUFFIX,
@@ -450,6 +451,41 @@ describe("execute", () => {
     expect(await deps.store.listObjectRows(runId)).toEqual([]);
     expect(deps.jira.mirrored.at(-1)!.gate).toMatchObject({ reason: "run_failed" });
   });
+  test("an object name longer than the store holds fails the run with object_name_too_long, not internal_error (plan 2, Task 10)", async () => {
+    // an archive member's path names an UNKNOWN inventory entry ("src/" + the file name): 1,025 characters
+    const pairWith = (fileName: string) => ({
+      old: buildZip({ ...progFiles("ZDEMO", "REPORT zdemo.\nWRITE 'x'.\n"), [fileName]: enc("n\n") }),
+      new: buildZip({ ...progFiles("ZDEMO", "REPORT zdemo.\nWRITE 'y'.\n"), [fileName]: enc("m\n") }),
+    });
+    const long = pairWith(`${"a".repeat(1017)}.txt`);
+    const name = runAudit(long.old, long.new, defaultWaveConfig()).objects.find((o) => o.obj_type === "UNKNOWN")!.obj_name;
+    expect(Array.from(name).length).toBe(MAX_OBJ_NAME + 1);
+    const { deps, runId } = await started({ "1": long.old, "2": long.new });
+    expect(await executeRun(deps, runId)).toBe("failed");
+    const text = RUN_ERROR_ACTIONS.object_name_too_long;
+    expect(await deps.store.getRun(runId)).toMatchObject({
+      status: "failed", waveVerdict: null, auditHeader: null, errorCode: "object_name_too_long",
+      errorEn: `${text.en} Object: UNKNOWN src/${"a".repeat(76)}\u2026 (1025 characters, at most 1024).`,
+      errorDe: `${text.de} Objekt: UNKNOWN src/${"a".repeat(76)}\u2026 (1025 Zeichen, h\u00f6chstens 1024).`,
+    });
+    expect(await deps.store.listObjectRows(runId)).toEqual([]);
+    expect(deps.jira.mirrored.at(-1)!.gate).toMatchObject({ reason: "run_failed" });
+    expect(deps.log.entries).toEqual([]);
+  });
+
+  test("a name of exactly the store's limit, counted in code points, is stored", async () => {
+    for (const fileName of [`${"a".repeat(1016)}.txt`, `${"\u{1F600}".repeat(1016)}.txt`]) {
+      const old = buildZip({ ...progFiles("ZDEMO", "REPORT zdemo.\nWRITE 'x'.\n"), [fileName]: enc("n\n") });
+      const neu = buildZip({ ...progFiles("ZDEMO", "REPORT zdemo.\nWRITE 'y'.\n"), [fileName]: enc("m\n") });
+      const { deps, runId } = await started({ "1": old, "2": neu });
+      expect(await executeRun(deps, runId)).toBe("done");
+      const unknown = (await deps.store.listObjectRows(runId)).find((r) => r.objType === "UNKNOWN")!;
+      expect(Array.from(unknown.objName).length).toBe(MAX_OBJ_NAME);
+      expect(fitsObjName(unknown.objName)).toBe(true);
+      expect(fitsObjName(`${unknown.objName}a`)).toBe(false);
+    }
+  });
+
   test("a worker whose run was failed meanwhile does not overwrite it (ruling F23)", async () => {
     class FailedMeanwhile extends MemoryStore {
       override async replaceObjectResults(runId: string, results: ObjectResult[]): Promise<void> {

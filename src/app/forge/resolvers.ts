@@ -25,7 +25,7 @@ import { NeedsAuthenticationError } from "@forge/api";
 import type { ObjType } from "../../engine";
 import { UserIssueAccess } from "../adapters/jiraGateway";
 import { consoleLog } from "../adapters/system";
-import { buildWaveConfig } from "../domain/inputs";
+import { buildWaveConfig, MAX_OBJ_NAME } from "../domain/inputs";
 import type { Actor, DecisionKind, IssueRef } from "../domain/types";
 import type { Deps, Logger } from "../ports";
 import { errorFields } from "../usecases/common";
@@ -62,8 +62,8 @@ export type InvalidInput = typeof INVALID_INPUT;
 
 /** The object types a payload may name (the engine's ObjType). A Record over the union, so the compiler reports a missing one. */
 const OBJ_TYPE_NAMES: Readonly<Record<ObjType, true>> = { CLAS: true, INTF: true, PROG: true, FUGR: true, UNKNOWN: true };
-/** The longest object name the store holds (`obj_name VARCHAR(1024)`), in characters (code points). */
-export const MAX_OBJ_NAME = 1024;
+/** The longest object name the store holds, in characters (code points); defined in the domain since plan 2, Task 10. */
+export { MAX_OBJ_NAME } from "../domain/inputs";
 /** The longest comment a decide payload may carry, in UTF-16 code units; decide stores at most MAX_COMMENT code points of it. */
 export const MAX_COMMENT_INPUT = 10_000;
 

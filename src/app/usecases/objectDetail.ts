@@ -3,7 +3,8 @@
 // the agent's views of Task 12 do not), the object's decisions in that run, its own history as far as
 // the reader may browse it and the suggested reviewer from that, and whether the reader may decide it
 // now. Read-only. No Forge import (test/app/layering.test.ts).
-import type { ObjType } from "../../engine";
+import { DOC_REFERENCES } from "../../engine";
+import type { Finding, ObjType } from "../../engine";
 import { checkDecide } from "../domain/decisions";
 import type { DecideRefusal } from "../domain/decisions";
 import { effectiveRun } from "../domain/gate";
@@ -11,8 +12,17 @@ import type { Actor, Decision, IssueRef, ObjectResult } from "../domain/types";
 import type { Deps, HistoryEntry } from "../ports";
 import { listHistory, suggestedReviewer } from "./history";
 
+/** One documentation reference of the engine's catalog (`DOC_REFERENCES`), as the panel links it. */
+export interface DocLink { key: string; labelEn: string; labelDe: string; url: string }
+
 export interface ObjectDetail {
   object: ObjectResult;
+  /**
+   * The documentation references the object's findings name (`anchors`), resolved in the engine's
+   * catalog, each once, in the order of their first mention (plan 2, Task 10: the panel links them
+   * without bundling the catalog). A key the catalog does not hold is left out.
+   */
+  docs: DocLink[];
   /** The object's decisions in this run, the latest last. */
   decisions: Decision[];
   /**
@@ -58,9 +68,25 @@ export async function getObjectDetail(
   const check = checkDecide(actor, run, latest?.id ?? "", object, settings);
   return {
     object,
+    docs: docLinks(object.audit),
     decisions: decisions.filter((d) => d.objType === object.objType && d.objName === object.objName),
     history,
     suggestedReviewer: suggestedReviewer(history),
     decide: check.ok ? { ok: true } : { ok: false, reason: check.reason },
   };
+}
+
+/** The catalog entries of every anchor the audit's findings name, each once, in the order of first mention. */
+export function docLinks(audit: { findings: readonly Pick<Finding, "anchors">[] }): DocLink[] {
+  const links: DocLink[] = [];
+  const seen = new Set<string>();
+  for (const f of audit.findings) {
+    for (const key of f.anchors) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const ref = DOC_REFERENCES.get(key);
+      if (ref) links.push({ key, labelEn: ref.label_en, labelDe: ref.label_de, url: ref.url });
+    }
+  }
+  return links;
 }

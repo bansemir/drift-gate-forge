@@ -3,9 +3,10 @@
 import type { EngineInputErrorCode } from "../../engine";
 import type { GateState } from "./types";
 
-/** Every code a failed run can carry: the engine's input errors and the app's own five. */
+/** Every code a failed run can carry: the engine's input errors and the app's own six. */
 export type RunErrorCode =
-  | EngineInputErrorCode | "attachment_unavailable" | "internal_error" | "run_interrupted" | "run_not_started" | "result_too_large";
+  | EngineInputErrorCode | "attachment_unavailable" | "internal_error" | "run_interrupted" | "run_not_started" | "result_too_large"
+  | "object_name_too_long";
 
 const ARCHIVE_PARTS = { en: " ('old' is the before archive, 'new' the after archive.)", de: " ('old' ist das Vorher-Archiv, 'new' das Nachher-Archiv.)" };
 const SMALLER = {
@@ -18,7 +19,8 @@ const SMALLER = {
  * so the compiler reports a code without a text. For an engine code the text follows the engine's own
  * message, which says what is wrong (executeRun stores `message_en + " " + en`, the same in German);
  * the engine names the archives 'old' and 'new', so the archive texts say which is which. For the
- * app's five codes there is no engine message: the text is the whole message. `run_not_started` is a
+ * app's six codes there is no engine message: the text is the whole message (executeRun adds the
+ * object to `result_too_large` and `object_name_too_long`). `run_not_started` is a
  * queued run whose job never began (ledger ruling P12): its job was lost, or could not be queued.
  */
 export const RUN_ERROR_ACTIONS: Readonly<Record<RunErrorCode, Readonly<{ en: string; de: string }>>> = {
@@ -64,6 +66,10 @@ export const RUN_ERROR_ACTIONS: Readonly<Record<RunErrorCode, Readonly<{ en: str
   run_not_started: {
     en: "The platform never started the run, so nothing was audited. It is not accepted. Start a new run.",
     de: "Die Plattform hat den Lauf nie gestartet, daher wurde nichts gepr\u00fcft. Er gilt nicht als abgenommen. Starte einen neuen Lauf.",
+  },
+  object_name_too_long: {
+    en: "An object name or file path in the archives is longer than 1,024 characters, which the app cannot store. abapGit does not write names that long. Check both archives, export the package again with abapGit, attach both to this work item and start a new run.",
+    de: "Ein Objektname oder Dateipfad in den Archiven ist l\u00e4nger als 1.024 Zeichen; das kann die App nicht speichern. abapGit schreibt keine so langen Namen. Pr\u00fcfe beide Archive, exportiere das Paket erneut mit abapGit, h\u00e4nge beide an diesen Vorgang an und starte einen neuen Lauf.",
   },
   result_too_large: {
     en: "The result of one object is too large to store, even with every code excerpt left out, because the object has very many findings. The run is not accepted. Split the change into smaller steps, attach the before and after archives of each step to this work item and audit each step in its own run.",

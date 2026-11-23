@@ -350,7 +350,8 @@ describe("run error texts (ruling F6)", () => {
   test("every code has an English and a German text", () => {
     expect(Object.keys(RUN_ERROR_ACTIONS).sort()).toEqual([
       "attachment_unavailable", "decompressed_too_large", "internal_error", "invalid_config", "invalid_object_name", "invalid_source",
-      "invalid_zip", "result_too_large", "run_interrupted", "run_not_started", "too_many_members", "unsupported_object_type", "upload_too_large", "xml_doctype",
+      "invalid_zip", "object_name_too_long", "result_too_large", "run_interrupted", "run_not_started", "too_many_members", "unsupported_object_type",
+      "upload_too_large", "xml_doctype",
     ]);
     for (const [code, t] of Object.entries(RUN_ERROR_ACTIONS)) {
       expect(Object.keys(t).sort(), code).toEqual(["de", "en"]);

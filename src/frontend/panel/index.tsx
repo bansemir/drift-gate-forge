@@ -1,151 +1,387 @@
-import React, { useEffect, useRef, useState } from "react";
-import ForgeReconciler, { Button, CodeBlock, I18nProvider, Inline, Spinner, Stack, Text, useTranslation } from "@forge/react";
-import { invoke } from "@forge/bridge";
+// The Drift Gate issue panel (plan 2, Task 10; spec 5.3, 5.6, 5.9). It renders the PanelState that
+// getPanel answers and decides nothing itself: what the reader may do is the backend's `can`, every
+// action goes through a resolver that checks it again, and the gate is the backend's. States:
+// loading; storage being set up; no run (what to attach, the start form, the demo); a run in
+// progress (polled every two seconds); a failed run (the stored error text in the reader's language
+// and the start form); a done run (the gate, the notices, the objects FAIL first, the object modal,
+// the wave-level acknowledgement of ruling F1, and a new start). The texts are translation keys in
+// locales/; view.ts maps the state onto them.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ForgeReconciler, {
+  Button, DynamicTable, I18nProvider, Inline, Label, LoadingButton, Lozenge, SectionMessage, SectionMessageAction, Spinner, Stack, Text, TextArea,
+  User, useTranslation,
+} from "@forge/react";
+import { events } from "@forge/bridge";
+import type { DecisionKind } from "../../app/domain/types";
+import type { Notice, ObjectView, PanelRun } from "../../app/usecases/panel";
+import { fmt, formatTime, type Lang, langOf } from "../shared/i18n";
+import { type DecideAnswer, makeCall, type Panel, type StartAnswer } from "./api";
+import { DevControls } from "./DevControls";
+import { DecisionLine, ObjectModal } from "./ObjectModal";
+import { StartControls } from "./StartControls";
+import {
+  COMMENT_MAX, decisionState, DECISION_STATES, demoSteps, findingCounts, gateLine, isActive, MAX_POLLS, noticeKey, objectSubline, phaseOf,
+  POLL_MS, refusalKey, rowKey, runErrorText, runLines, shownNotices, summaryLines, type T, verdictAppearance, verdictKey, errorKey,
+} from "./view";
 
-// Until Task 10 builds the panel, it only says that Drift Gate is installed. In the development
-// environment (`dev` from getPanel) it shows temporary developer checks (plan 2, Task 9; Task 10
-// removes them): each calls one resolver, or the dev-only `diag` resolver, and shows the answer as
-// JSON text. The resolvers take the work item from the Forge context, never from these payloads.
-
-type Answer = Record<string, unknown>;
-type PanelAnswer = Answer & {
-  ready?: boolean;
-  dev?: boolean;
-  run?: { id?: string; status?: string } | null;
-  objects?: { objType: string; objName: string; verdict: string }[];
-  attachments?: { id: string; filename: string }[];
-};
-type Output = null | { label: string; running: true } | { label: string; running: false; text: string };
-
-const POLL_MS = 2000;
-const MAX_POLLS = 60;
-const active = (status: string | undefined): boolean => status === "queued" || status === "running";
+type Load = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; panel: Panel };
+type Message = { appearance: "success" | "warning" | "error"; text: string };
+type Busy = "start" | "demo1" | "demo2" | "ack" | null;
 
 const App = () => {
   const i18n = useTranslation();
-  const { ready, t } = i18n;
-  // the resolver context carries no locale: the frontend sends it (digest surprise 7)
+  const { t } = i18n;
   const locale = i18n.ready ? i18n.locale : "en-US";
-  const [panel, setPanel] = useState<PanelAnswer | { failed: string } | null>(null);
-  const [out, setOut] = useState<Output>(null);
+  const lang = langOf(locale);
+  const call = useMemo(() => makeCall(locale), [locale]);
+
+  const [load, setLoad] = useState<Load>({ kind: "loading" });
+  const [message, setMessage] = useState<Message | null>(null);
+  const [busy, setBusy] = useState<Busy>(null);
+  const [opened, setOpened] = useState<ObjectView | null>(null);
+  const [newRun, setNewRun] = useState(false);
+  const [tick, setTick] = useState(0);
+  const [pollStopped, setPollStopped] = useState(false);
   const polls = useRef(0);
 
-  // invoke() is typed T | { body: T, metadata? }; without a metadata request the resolver's value arrives as is.
-  const call = (key: string, payload: Answer): Promise<Answer> => invoke<Answer>(key, { locale, ...payload }).then((r) => r as Answer);
+  /** Reads the panel state; a failure keeps a state already shown and fails the first load only. */
+  const refresh = useCallback(async (): Promise<Panel | null> => {
+    try {
+      const panel = await call<Panel>("getPanel");
+      setLoad({ kind: "ready", panel });
+      return panel;
+    } catch {
+      setLoad((prev) => (prev.kind === "ready" ? prev : { kind: "failed" }));
+      return null;
+    }
+  }, [call]);
 
+  // the first read waits for the translations, so that every call carries the reader's locale
   useEffect(() => {
-    call("getPanel", {}).then(
-      (r) => setPanel(r as PanelAnswer),
-      (e: unknown) => setPanel({ failed: e instanceof Error ? e.message : String(e) }),
-    );
-  }, []);
+    if (i18n.ready) void refresh();
+  }, [i18n.ready, refresh]);
 
-  const show = (label: string, answer: unknown) => setOut({ label, running: false, text: JSON.stringify(answer, null, 2) });
-  const fail = (label: string, error: unknown) =>
-    setOut({ label, running: false, text: `${t("panel.dev.failed")} ${error instanceof Error ? error.message : String(error)}` });
+  // poll every POLL_MS while a run is queued or running, at most MAX_POLLS times per run
+  useEffect(() => {
+    if (load.kind !== "ready" || !isActive(load.panel)) {
+      polls.current = 0;
+      return;
+    }
+    if (polls.current >= MAX_POLLS) {
+      setPollStopped(true);
+      return;
+    }
+    const id = setTimeout(() => {
+      polls.current += 1;
+      void refresh().finally(() => setTick((n) => n + 1));
+    }, POLL_MS);
+    return () => clearTimeout(id);
+  }, [load, tick, refresh]);
 
-  const run = (label: string, key: string, payload: Answer = {}, after?: (a: Answer) => void) => {
-    setOut({ label, running: true });
-    call(key, payload).then(
-      (a) => {
-        show(label, a);
-        after?.(a);
-      },
-      (e: unknown) => fail(label, e),
+  // a change of the work item (an attachment added, for example) reads the state again
+  useEffect(() => {
+    if (!i18n.ready) return;
+    let gone = false;
+    let unsubscribe: (() => void) | null = null;
+    events.on("JIRA_ISSUE_CHANGED", () => void refresh()).then(
+      (s) => (gone ? s.unsubscribe() : (unsubscribe = s.unsubscribe)),
+      () => undefined,
     );
+    return () => {
+      gone = true;
+      unsubscribe?.();
+    };
+  }, [i18n.ready, refresh]);
+
+  const afterStart = (a: StartAnswer) => {
+    if (a.ok) {
+      setMessage(null);
+      setNewRun(false);
+      setPollStopped(false);
+      polls.current = 0;
+    } else setMessage({ appearance: "warning", text: t(refusalKey(a.reason)) });
+    return refresh();
+  };
+  const failed = () => setMessage({ appearance: "error", text: t("panel.action_failed") });
+
+  const start = (payload: Record<string, unknown>) => {
+    setBusy("start");
+    call<StartAnswer>("startRun", payload).then(afterStart, failed).finally(() => setBusy(null));
+  };
+  const demo = (step: 1 | 2) => {
+    setBusy(step === 2 ? "demo2" : "demo1");
+    call<StartAnswer>("startDemo", { step }).then(afterStart, failed).finally(() => setBusy(null));
+  };
+  const decided = (objName: string, decision: DecisionKind) => {
+    setOpened(null);
+    setMessage({ appearance: "success", text: fmt(t("notice.decided"), { name: objName, decision: t(`decision.${decision}`) }) });
+    void refresh();
+  };
+  const acknowledge = (runId: string, comment: string) => {
+    setBusy("ack");
+    // the wave-level acknowledgement is a decision on the key (UNKNOWN, "") under the decide rules (ruling F1)
+    call<DecideAnswer>("decide", { runId, objType: "UNKNOWN", objName: "", decision: "approved", comment })
+      .then((a) => {
+        setMessage(a.ok ? null : { appearance: "warning", text: t(refusalKey(a.reason)) });
+        return refresh();
+      }, failed)
+      .finally(() => setBusy(null));
   };
 
-  /** getPanel, and again every POLL_MS while the run is queued or running (at most MAX_POLLS times). */
-  const readPanel = (label: string, poll: boolean) => {
-    setOut({ label, running: true });
-    call("getPanel", {}).then(
-      (a) => {
-        const p = a as PanelAnswer;
-        setPanel(p);
-        const label2 = poll && active(p.run?.status) ? `${label} (${t("panel.dev.polling")} ${polls.current + 1})` : label;
-        show(label2, a);
-        if (poll && active(p.run?.status) && polls.current < MAX_POLLS) {
-          polls.current += 1;
-          setTimeout(() => readPanel(label, true), POLL_MS);
-        }
-      },
-      (e: unknown) => fail(label, e),
+  if (!i18n.ready) return null;
+  if (load.kind === "loading") return <Spinner size="medium" label={t("panel.loading")} />;
+  if (load.kind === "failed") {
+    return (
+      <SectionMessage
+        appearance="error" title={t("panel.unavailable")}
+        actions={[<SectionMessageAction key="reload" onClick={() => void refresh()}>{t("action.reload")}</SectionMessageAction>]}
+      >
+        <Text>{t("panel.unavailable_detail")}</Text>
+      </SectionMessage>
     );
-  };
+  }
 
-  const startDemo = (step: 1 | 2) =>
-    run(`${t("panel.dev.demo")} ${step}`, "startDemo", { step }, (a) => {
-      if (a.ok === true) {
-        polls.current = 0;
-        readPanel(t("panel.dev.panel"), true);
-      }
-    });
+  const panel = load.panel;
+  const phase = phaseOf(panel);
+  if (phase === "setting_up") {
+    return (
+      <SectionMessage
+        appearance="information"
+        actions={[<SectionMessageAction key="reload" onClick={() => void refresh()}>{t("action.reload")}</SectionMessageAction>]}
+      >
+        <Text>{t("notice.setting_up")}</Text>
+      </SectionMessage>
+    );
+  }
 
-  if (!ready) return null;
-  if (panel === null) return <Spinner label={t("panel.title")} />;
-  if ("failed" in panel) return <Text>{`${t("panel.unavailable")} ${String(panel.failed)}`}</Text>;
-  if (panel.dev !== true) return <Text>{t("panel.installed")}</Text>;
+  const run = panel.run;
+  const gate = gateLine(panel.gate, t);
+  const startBusy = busy === "ack" ? null : busy;
+  const startControls = (showForm: boolean) => (
+    <StartControls state={panel} demo={demoSteps(panel)} showForm={showForm} t={t} locale={locale} busy={startBusy} onStart={start} onDemo={demo} />
+  );
 
-  const busy = out !== null && out.running;
-  const review = (panel.objects ?? []).find((o) => o.verdict === "review");
-  const runId = panel.run?.id ?? null;
-  const zip = (panel.attachments ?? [])[0];
   return (
-    <Stack space="space.100">
-      <Text>{t("panel.installed")}</Text>
-      <Text>{t("panel.dev.title")}</Text>
-      <Inline space="space.100" shouldWrap>
-        <Button isDisabled={busy} onClick={() => readPanel(t("panel.dev.panel"), true)}>{t("panel.dev.panel")}</Button>
-        <Button isDisabled={busy} onClick={() => startDemo(1)}>{`${t("panel.dev.demo")} 1`}</Button>
-        <Button isDisabled={busy} onClick={() => startDemo(2)}>{`${t("panel.dev.demo")} 2`}</Button>
-        <Button isDisabled={busy} onClick={() => run(t("panel.dev.mirror"), "diag", { check: "mirror" })}>{t("panel.dev.mirror")}</Button>
-        <Button isDisabled={busy} onClick={() => run(t("panel.dev.attachBuffer"), "diag", { check: "attach", variant: "buffer" })}>
-          {t("panel.dev.attachBuffer")}
-        </Button>
-        <Button isDisabled={busy} onClick={() => run(t("panel.dev.attachForm"), "diag", { check: "attach", variant: "formdata" })}>
-          {t("panel.dev.attachForm")}
-        </Button>
-        <Button isDisabled={busy} onClick={() => run(t("panel.dev.actor"), "diag", { check: "actor" })}>{t("panel.dev.actor")}</Button>
-        <Button
-          isDisabled={busy || !review || runId === null}
-          onClick={() => run(t("panel.dev.object"), "getObject", { runId, objType: review?.objType, objName: review?.objName })}
-        >
-          {t("panel.dev.object")}
-        </Button>
-        <Button
-          isDisabled={busy || !review || runId === null}
-          onClick={() =>
-            run(t("panel.dev.approve"), "decide", { runId, objType: review?.objType, objName: review?.objName, decision: "approved", comment: "diag" }, () =>
-              readPanel(t("panel.dev.panel"), false),
-            )
-          }
-        >
-          {t("panel.dev.approve")}
-        </Button>
-        <Button
-          isDisabled={busy || !zip}
-          onClick={() =>
-            run(t("panel.dev.startRun"), "startRun", { oldAttachmentId: zip?.id, newAttachmentId: zip?.id, waveName: "diag", producer: "unknown" }, (a) => {
-              if (a.ok === true) {
-                polls.current = 0;
-                readPanel(t("panel.dev.panel"), true);
-              }
-            })
-          }
-        >
-          {t("panel.dev.startRun")}
-        </Button>
-      </Inline>
-      {out !== null && out.running && <Spinner label={out.label} />}
-      {out !== null && !out.running && (
-        <Stack space="space.050">
-          <Text>{out.label}</Text>
-          <CodeBlock language="json" text={out.text} />
+    <Stack space="space.200">
+      <Stack space="space.050">
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          <Lozenge appearance={gate.appearance}>{gate.status}</Lozenge>
+          <Text weight="medium">{gate.text}</Text>
+        </Inline>
+        <Text size="small" color="color.text.subtle">{t("panel.honesty")}</Text>
+      </Stack>
+
+      {message !== null && (
+        <SectionMessage appearance={message.appearance}>
+          <Text>{message.text}</Text>
+        </SectionMessage>
+      )}
+
+      {run !== null && <RunInfo run={run} t={t} locale={locale} />}
+      <Notices panel={panel} t={t} lang={lang} />
+
+      {phase === "no_run" && (
+        <Stack space="space.200">
+          <Text>{t("panel.empty")}</Text>
+          {startControls(true)}
         </Stack>
+      )}
+
+      {phase === "in_progress" && (
+        <Stack space="space.100">
+          <Inline space="space.150" alignBlock="center">
+            <Spinner size="medium" label={t("run.running")} />
+            <Stack space="space.025">
+              <Text>{t("run.running")}</Text>
+              <Text size="small" color="color.text.subtle">{t("run.running_detail")}</Text>
+            </Stack>
+          </Inline>
+          {pollStopped && (
+            <SectionMessage
+              appearance="warning"
+              actions={[<SectionMessageAction key="reload" onClick={() => { polls.current = 0; setPollStopped(false); void refresh(); }}>{t("action.reload")}</SectionMessageAction>]}
+            >
+              <Text>{t("run.poll_stopped")}</Text>
+            </SectionMessage>
+          )}
+        </Stack>
+      )}
+
+      {phase === "failed" && run !== null && (
+        <Stack space="space.200">
+          <SectionMessage appearance="error" title={t(errorKey(run.errorCode))}>
+            <Text>{runErrorText(run, lang) || t("gate.run_failed")}</Text>
+          </SectionMessage>
+          {startControls(true)}
+        </Stack>
+      )}
+
+      {phase === "done" && run !== null && (
+        <Stack space="space.200">
+          {panel.waveAck !== null && (
+            <WaveAck panel={panel} run={run} t={t} locale={locale} lang={lang} busy={busy === "ack"} onAcknowledge={acknowledge} />
+          )}
+          <Stack space="space.050">
+            {summaryLines(panel, t).map((line, i) => (
+              <Text key={`summary-${i}`} size={i === 0 ? "medium" : "small"} color={i === 0 ? "color.text" : "color.text.subtle"}>{line}</Text>
+            ))}
+          </Stack>
+          <ObjectsTable objects={panel.objects} t={t} onOpen={setOpened} />
+          {demoSteps(panel).includes(2) && !newRun && startControls(false)}
+          <Inline>
+            <Button appearance="subtle" iconBefore={newRun ? "chevron-down" : "chevron-right"} onClick={() => setNewRun(!newRun)}>
+              {t(newRun ? "action.hide_new_run" : "action.new_run")}
+            </Button>
+          </Inline>
+          {newRun && startControls(true)}
+        </Stack>
+      )}
+
+      <Stack space="space.050">
+        <Text size="small" color="color.text.subtle">{t("notice.validator")}</Text>
+        <Text size="small" color="color.text.subtle">
+          {run !== null ? `${t("panel.method")} ${fmt(t("panel.versions"), { catalog: run.catalogVersion, engine: run.engineVersion })}` : t("panel.method")}
+        </Text>
+        <Text size="small" color="color.text.subtlest">{t("panel.trademark")}</Text>
+      </Stack>
+
+      {panel.dev && <DevControls call={call} t={t} />}
+
+      {opened !== null && run !== null && (
+        <ObjectModal run={run} object={opened} call={call} t={t} locale={locale} lang={lang} onClose={() => setOpened(null)} onDecided={decided} />
       )}
     </Stack>
   );
 };
+
+function RunInfo({ run, t, locale }: { run: PanelRun; t: T; locale: string }) {
+  const lines = runLines(run, t, locale);
+  return (
+    <Stack space="space.050">
+      <Inline space="space.100" alignBlock="center" shouldWrap>
+        {run.isDemo && <Lozenge appearance="discovery">{t("run.demo")}</Lozenge>}
+        {lines.demoStep !== null && <Text size="small" weight="medium">{lines.demoStep}</Text>}
+        <Text size="small" color="color.text.subtle">{lines.started}</Text>
+        {run.startedBy !== "" && <User accountId={run.startedBy} />}
+      </Inline>
+      <Text size="small" color="color.text.subtle">{lines.archives}</Text>
+      <Text size="small" color="color.text.subtle">{lines.wave}</Text>
+    </Stack>
+  );
+}
+
+const NOTICE_LOOK: Readonly<Record<Notice, "information" | "warning">> = {
+  demo_data: "information", identical_inputs: "warning", setting_up: "information", nothing_audited: "warning",
+  serializer_warnings: "warning", attachments_unavailable: "warning",
+};
+
+function Notices({ panel, t, lang }: { panel: Panel; t: T; lang: Lang }) {
+  const warnings = lang === "de" && panel.serializerWarnings.de.length > 0 ? panel.serializerWarnings.de : panel.serializerWarnings.en;
+  // nothing_audited is shown with its acknowledgement (WaveAck)
+  const notices = shownNotices(panel).filter((n) => n !== "nothing_audited");
+  if (notices.length === 0) return null;
+  return (
+    <Stack space="space.100">
+      {notices.map((n) => (
+        <SectionMessage key={n} appearance={NOTICE_LOOK[n]}>
+          <Stack space="space.050">
+            <Text>{t(noticeKey(n))}</Text>
+            {n === "serializer_warnings" && warnings.map((w, i) => <Text key={`w-${i}`} size="small">{w}</Text>)}
+          </Stack>
+        </SectionMessage>
+      ))}
+    </Stack>
+  );
+}
+
+interface WaveAckProps { panel: Panel; run: PanelRun; t: T; locale: string; lang: Lang; busy: boolean; onAcknowledge: (runId: string, comment: string) => void }
+
+/** A done run that audited nothing (ruling F1): the notice with the reader's warnings and one wave-level acknowledgement. */
+function WaveAck({ panel, run, t, locale, lang, busy, onAcknowledge }: WaveAckProps) {
+  const [comment, setComment] = useState("");
+  const ack = panel.waveAck!;
+  const warnings = lang === "de" && panel.serializerWarnings.de.length > 0 ? panel.serializerWarnings.de : panel.serializerWarnings.en;
+  return (
+    <Stack space="space.150">
+      <SectionMessage appearance="warning">
+        <Stack space="space.050">
+          <Text>{t("notice.nothing_audited")}</Text>
+          {warnings.length > 0 && <Text size="small" weight="medium">{t("notice.nothing_audited_warnings")}</Text>}
+          {warnings.map((w, i) => <Text key={`w-${i}`} size="small">{w}</Text>)}
+        </Stack>
+      </SectionMessage>
+      {ack.decision !== null && ack.decidedBy !== null && ack.decidedAt !== null && (
+        <DecisionLine d={{ decision: ack.decision, accountId: ack.decidedBy, decidedAt: ack.decidedAt, comment: "", selfApproval: ack.selfApproval }} t={t} locale={locale} />
+      )}
+      {ack.decision !== "approved" && ack.decide.ok && (
+        <Stack space="space.100">
+          <Label labelFor="drift-gate-ack-comment">{t("label.comment")}</Label>
+          <TextArea
+            id="drift-gate-ack-comment" value={comment} maxLength={COMMENT_MAX} minimumRows={2} resize="smart" isDisabled={busy}
+            onChange={(e) => setComment(String(e.target.value ?? ""))}
+          />
+          <Inline>
+            <LoadingButton appearance="primary" isLoading={busy} isDisabled={busy} onClick={() => onAcknowledge(run.id, comment)}>
+              {t("action.acknowledge")}
+            </LoadingButton>
+          </Inline>
+        </Stack>
+      )}
+      {ack.decision !== "approved" && !ack.decide.ok && <Text color="color.text.subtle">{t(refusalKey(ack.decide.reason))}</Text>}
+      {ack.decision === "approved" && <Text size="small" color="color.text.subtle">{fmt(t("notice.acknowledged"), { time: formatTime(ack.decidedAt, locale) })}</Text>}
+    </Stack>
+  );
+}
+
+function ObjectsTable({ objects, t, onOpen }: { objects: ObjectView[]; t: T; onOpen: (o: ObjectView) => void }) {
+  const head = {
+    cells: [
+      { key: "object", content: t("table.object"), width: 38 },
+      { key: "verdict", content: t("table.verdict"), width: 14 },
+      { key: "findings", content: t("table.findings"), width: 20 },
+      { key: "decision", content: t("table.decision"), width: 16 },
+      { key: "details", content: t("table.details"), width: 12 },
+    ],
+  };
+  const rows = objects.map((o) => {
+    const state = decisionState(o);
+    const look = DECISION_STATES[state];
+    return {
+      key: rowKey(o),
+      cells: [
+        {
+          key: "object",
+          content: (
+            <Stack space="space.025">
+              <Text weight="medium" maxLines={2}>{o.objName}</Text>
+              <Text size="small" color="color.text.subtle">{objectSubline(o, t)}</Text>
+            </Stack>
+          ),
+        },
+        { key: "verdict", content: <Lozenge appearance={verdictAppearance(o.verdict)}>{t(verdictKey(o.verdict))}</Lozenge> },
+        { key: "findings", content: <Text size="small">{findingCounts(o, t)}</Text> },
+        {
+          key: "decision",
+          content: look ? (
+            <Stack space="space.025">
+              <Lozenge appearance={look}>{t(`decision.${state}`)}</Lozenge>
+              {o.selfApproval && <Text size="small" color="color.text.subtle">{t("decision.self")}</Text>}
+            </Stack>
+          ) : (
+            <Text size="small" color="color.text.subtle">{t(`decision.${state}`)}</Text>
+          ),
+        },
+        { key: "details", content: <Button spacing="compact" onClick={() => onOpen(o)}>{t("action.open")}</Button> },
+      ],
+    };
+  });
+  return (
+    <DynamicTable
+      label={t("table.label")} head={head} rows={rows} rowsPerPage={20} emptyView={<Text>{t("table.empty")}</Text>}
+      paginationi18n={{ prev: t("table.prev"), next: t("table.next"), label: t("table.pages"), pageLabel: t("table.page") }}
+    />
+  );
+}
 
 ForgeReconciler.render(
   <React.StrictMode>

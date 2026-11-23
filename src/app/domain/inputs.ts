@@ -13,6 +13,17 @@ export const MAX_ZIP_BYTES = DEFAULT_LIMITS.max_zip_bytes;
 export const STALE_RUN_MS = 15 * 60 * 1000;
 /** The longest wave name a user may give, in characters (code points). */
 export const MAX_WAVE_NAME = 120;
+/**
+ * The longest object name the store holds (`obj_name VARCHAR(1024)`, counted in characters, i.e.
+ * code points), moved here from the resolvers in plan 2, Task 10: the resolvers bound what a payload
+ * may name with it, and executeRun refuses an audit whose object name would not fit.
+ */
+export const MAX_OBJ_NAME = 1024;
+
+/** Whether `name` fits the store's object-name column: at most MAX_OBJ_NAME code points. */
+export function fitsObjName(name: string): boolean {
+  return name.length <= MAX_OBJ_NAME || Array.from(name).length <= MAX_OBJ_NAME;
+}
 
 export type StartRefusal = "not_permitted" | "run_in_progress" | "attachment_not_on_issue" | "not_a_zip" | "too_large";
 /** What can refuse a start that needs no attachment (the bundled demo): the first two of StartRefusal. */

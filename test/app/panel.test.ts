@@ -10,10 +10,10 @@ import { MemoryStore } from "../../src/app/testing/memoryStore";
 import { decide, gateForIssue } from "../../src/app/usecases/decide";
 import { executeRun } from "../../src/app/usecases/executeRun";
 import { HISTORY_LIMIT, listHistory, suggestedReviewer } from "../../src/app/usecases/history";
-import { getObjectDetail } from "../../src/app/usecases/objectDetail";
+import { docLinks, getObjectDetail } from "../../src/app/usecases/objectDetail";
 import { getPanelState } from "../../src/app/usecases/panel";
 import { startDemoRun, startRun } from "../../src/app/usecases/startRun";
-import { defaultWaveConfig, runAudit } from "../../src/engine";
+import { defaultWaveConfig, DOC_REFERENCES, runAudit } from "../../src/engine";
 import { buildZip, DOT_ABAPGIT, progFiles } from "../engine/helpers/fixtureBuilder";
 
 // The brief's tests (plan 2, Task 7) come first, with the changes the rulings force:
@@ -246,9 +246,11 @@ describe("panel state", () => {
     expect(p.stats).toEqual(stored.auditHeader!.stats);
     expect(Object.keys(p.run!).sort()).toEqual([
       "catalogVersion", "demoStep", "engineVersion", "errorCode", "errorDe", "errorEn", "finishedAt", "id", "isDemo", "newName", "oldName",
-      "recordAttachmentId", "recordPageId", "startedAt", "startedBy", "status", "waveVerdict",
+      "producer", "recordAttachmentId", "recordPageId", "startedAt", "startedBy", "status", "waveName", "waveVerdict",
     ]);
     expect(p.run).toMatchObject({ id: runId, status: "done", isDemo: true, demoStep: 1, startedBy: "alice", waveVerdict: "fail", finishedAt: stored.finishedAt });
+    // the configuration's two typed values (plan 2, Task 10): the demo's are defaultWaveConfig()'s
+    expect(p.run).toMatchObject({ waveName: defaultWaveConfig().wave_name, producer: defaultWaveConfig().producer });
     expect(p.objects.map((o) => o.objName).sort()).toEqual((await deps.store.listObjectRows(runId)).map((r) => r.objName).sort());
   });
 
@@ -391,6 +393,36 @@ describe("panel state", () => {
   });
 });
 
+describe("attachments that cannot be read (plan 2, Task 10; the Task 9 review's carry)", () => {
+  test("the panel still shows the gate and the run, offers no attachment, carries a notice and logs the failure", async () => {
+    const { deps, runId } = await demoDone();
+    deps.jira.listAttachments = async () => { throw new Error("Jira answered 403"); };
+    const p = await getPanelState(deps, alice, issue);
+    expect(p).toMatchObject({ ready: true, gate: { status: "blocked", reason: "fail_objects", runId }, run: { id: runId, status: "done" }, attachments: [] });
+    expect(p.objects.length).toBeGreaterThan(0);
+    expect(p.notices).toEqual(["demo_data", "attachments_unavailable"]);
+    // a demo run reads no attachment, so it may still be started
+    expect(p.can.start).toBe(true);
+    expect(deps.log.entries).toEqual([{
+      event: "attachments_unreadable",
+      fields: { issueId: issue.id, issueKey: issue.key, errorName: "Error", errorMessage: "Jira answered 403", errorStack: expect.any(String) },
+    }]);
+  });
+
+  test("before any run the notice is the only one, and attachments that can be read carry none", async () => {
+    const deps = makeDeps();
+    expect((await getPanelState(deps, alice, issue)).notices).toEqual([]);
+    deps.jira.listAttachments = async () => { throw new Error("unreachable"); };
+    expect(await getPanelState(deps, alice, issue)).toMatchObject({ gate: { reason: "no_run" }, attachments: [], notices: ["attachments_unavailable"] });
+  });
+
+  test("a store that cannot be read still fails the call", async () => {
+    const deps = makeDeps();
+    deps.store.latestRunForIssue = async () => { throw new Error("store down"); };
+    await expect(getPanelState(deps, alice, issue)).rejects.toThrow("store down");
+  });
+});
+
 describe("object detail", () => {
   test("the detail holds the stored result, the object's own decisions and whether the reader may decide", async () => {
     const { deps, runId } = await pairDone(DEMO_OLD, DEMO_FIXED);
@@ -409,6 +441,28 @@ describe("object detail", () => {
       id: expect.stringMatching(/^[0-9a-f]{32}$/), runId, objType: review!.objType, objName: review!.objName, decision: "approved",
       accountId: "bob", decidedAt: deps.clock.now(), comment: "looks right", selfApproval: false,
     }]);
+  });
+
+  test("the detail links the documentation its findings name, each once, from the engine's catalog (plan 2, Task 10)", async () => {
+    const { deps, runId } = await demoDone();
+    const rows = await deps.store.listObjectRows(runId);
+    let checked = 0;
+    for (const row of rows) {
+      const d = (await getObjectDetail(deps, alice, issue, runId, row.objType, row.objName))!;
+      const anchors = [...new Set(d.object.audit.findings.flatMap((f) => f.anchors))].filter((k) => DOC_REFERENCES.has(k));
+      expect(d.docs.map((l) => l.key)).toEqual(anchors);
+      for (const l of d.docs) {
+        const ref = DOC_REFERENCES.get(l.key)!;
+        expect(l).toEqual({ key: l.key, labelEn: ref.label_en, labelDe: ref.label_de, url: ref.url });
+      }
+      checked += d.docs.length;
+    }
+    expect(checked).toBeGreaterThan(0);
+    // a key outside the catalog is left out; a repeated key is listed once
+    const f = (anchors: string[]) => ({ anchors });
+    const known = [...DOC_REFERENCES.keys()].slice(0, 2);
+    expect(docLinks({ findings: [f(["no_such_key", known[0]!]), f([known[0]!, known[1]!])] }).map((l) => l.key)).toEqual(known);
+    expect(docLinks({ findings: [] })).toEqual([]);
   });
 
   test("a FAIL and a PASS object open with the not_a_review_object refusal", async () => {

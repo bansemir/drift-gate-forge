@@ -1,0 +1,260 @@
+// What the issue panel shows for a PanelState (plan 2, Task 10): the state-to-view mapping as pure
+// functions, so that test/app/panelView.test.ts covers it without Forge, and the lists of every code
+// the backend can send with the translation key that names it, so that test/app/i18n.test.ts can
+// check that each has a text in both languages (ruling F26). The panel itself (index.tsx) only lays
+// these out with UI Kit components and decides nothing: every rule is the backend's.
+//
+// Only types come from src/app and src/engine (`import type`, erased when bundled): the frontend
+// bundle holds none of the engine's code or catalogs. The few numbers the panel needs from the
+// domain are repeated here, and the test asserts that they equal the domain's.
+import type { DecideRefusal } from "../../app/domain/decisions";
+import type { MayStartRefusal, StartRefusal } from "../../app/domain/inputs";
+import type { RunErrorCode } from "../../app/domain/messages";
+import type { AttachmentInfo, DecisionKind, GateReason, GateState, GateStatus, RunStatus } from "../../app/domain/types";
+import type { DocLink, ObjectDetail } from "../../app/usecases/objectDetail";
+import type { Notice, ObjectView, PanelRun, PanelState } from "../../app/usecases/panel";
+import type { Finding, FindingSeverity, ObjectChange, ObjectVerdict, Producer } from "../../engine";
+import { fmt, formatSize, formatTime, type Lang, pick } from "../shared/i18n";
+
+/** The domain's MAX_WAVE_NAME (domain/inputs.ts): the wave name field's limit. */
+export const WAVE_NAME_MAX = 120;
+/** The domain's MAX_COMMENT (usecases/decide.ts): the comment field's limit; the field counts UTF-16 units, so it never exceeds the stored code points. */
+export const COMMENT_MAX = 2000;
+/** How often the panel reads the state again while a run is queued or running. */
+export const POLL_MS = 2000;
+/** The most polls of one run: a run older than 15 minutes shows as failed (domain STALE_RUN_MS), so 16 minutes cover it. */
+export const MAX_POLLS = 480;
+
+// ---- Every code the backend can send, by the union that defines it (a Record, so the compiler reports a missing one) ----
+
+/** Every gate reason; the text is `gate.<reason>`. */
+export const GATE_REASONS: Readonly<Record<GateReason, true>> = {
+  no_run: true, run_in_progress: true, run_failed: true, nothing_audited: true, fail_objects: true, review_rejected: true, reviews_open: true, cleared: true,
+};
+/** Every gate status; the lozenge's word is `gate.status.<status>`. */
+export const GATE_STATUSES: Readonly<Record<GateStatus, "neutral" | "danger" | "success">> = { none: "neutral", blocked: "danger", cleared: "success" };
+/** Every notice of the panel state; the text is `notice.<notice>`. */
+export const NOTICES: Readonly<Record<Notice, true>> = {
+  demo_data: true, identical_inputs: true, setting_up: true, nothing_audited: true, serializer_warnings: true, attachments_unavailable: true,
+};
+/** What a resolver can refuse with: the start rules, the decide rules, the decide use case's own two, and the payload check. */
+export type Refusal = StartRefusal | MayStartRefusal | DecideRefusal | "unknown_run" | "unknown_object" | "invalid_input";
+/** Every refusal; the text is `refuse.<reason>`. An unknown reason shows `refuse.other`. */
+export const REFUSALS: Readonly<Record<Refusal, true>> = {
+  not_permitted: true, run_in_progress: true, attachment_not_on_issue: true, not_a_zip: true, too_large: true,
+  run_superseded: true, run_not_done: true, not_a_review_object: true, independent_approval_required: true,
+  unknown_run: true, unknown_object: true, invalid_input: true,
+};
+/** Every code a failed run can carry; the title is `error.<code>`, an unknown code shows `error.unknown`. */
+export const RUN_ERRORS: Readonly<Record<RunErrorCode, true>> = {
+  invalid_zip: true, upload_too_large: true, decompressed_too_large: true, too_many_members: true, xml_doctype: true,
+  unsupported_object_type: true, invalid_config: true, invalid_object_name: true, invalid_source: true,
+  attachment_unavailable: true, internal_error: true, run_interrupted: true, run_not_started: true, result_too_large: true,
+  object_name_too_long: true,
+};
+/** The producers in the order of the select; the label is `producer.<producer>` (the engine report's own words). */
+export const PRODUCERS: Readonly<Record<Producer, true>> = {
+  unknown: true, sap_ccm_agent: true, joule_abap_ai: true, copilot_generic: true, smartshift: true, panaya: true, other: true,
+};
+/** Verdicts: the word is `verdict.<verdict>` (PASS, REVIEW, FAIL in both languages), never the colour alone. */
+export const VERDICTS: Readonly<Record<ObjectVerdict, "success" | "warning" | "danger">> = { pass: "success", review: "warning", fail: "danger" };
+/** Finding severities: `severity.<severity>`. */
+export const SEVERITIES: Readonly<Record<FindingSeverity, "danger" | "warning" | "neutral">> = { fail: "danger", review: "warning", info: "neutral" };
+/** Object changes: `change.<change>`. */
+export const CHANGES: Readonly<Record<ObjectChange, true>> = { changed: true, new: true, deleted: true, unchanged: true };
+/** Match confidences: `match.<confidence>`. */
+export const MATCHES: Readonly<Record<NonNullable<Finding["match_confidence"]>, true>> = { exact: true, unique: true, ambiguous: true, unmatched: true };
+/** What the decision column says: a decision of a REVIEW object, or why there is none. */
+export type DecisionState = DecisionKind | "open" | "not_needed" | "new_run";
+export const DECISION_STATES: Readonly<Record<DecisionState, "success" | "danger" | "warning" | null>> = {
+  approved: "success", rejected: "danger", open: "warning", not_needed: null, new_run: null,
+};
+
+const has = <K extends string>(record: Readonly<Record<K, unknown>>, key: unknown): key is K => typeof key === "string" && Object.hasOwn(record, key);
+
+/** The key of a gate reason, a notice, a refusal or a run error; unknown codes take the fallback. */
+export const gateKey = (reason: string): string => (has(GATE_REASONS, reason) ? `gate.${reason}` : "gate.run_failed");
+export const noticeKey = (n: Notice): string => `notice.${n}`;
+export const refusalKey = (reason: unknown): string => (has(REFUSALS, reason) ? `refuse.${reason}` : "refuse.other");
+export const errorKey = (code: string | null): string => (has(RUN_ERRORS, code) ? `error.${code}` : "error.unknown");
+export const producerKey = (p: string): string => (has(PRODUCERS, p) ? `producer.${p}` : "producer.unknown");
+export const verdictKey = (v: string): string => `verdict.${has(VERDICTS, v) ? v : "fail"}`;
+/** A verdict outside the type shows as FAIL, as the gate counts it (fail closed). */
+export const verdictAppearance = (v: string): "success" | "warning" | "danger" => (has(VERDICTS, v) ? VERDICTS[v] : "danger");
+export const severityKey = (s: string): string => `severity.${has(SEVERITIES, s) ? s : "fail"}`;
+export const severityAppearance = (s: string): "danger" | "warning" | "neutral" => (has(SEVERITIES, s) ? SEVERITIES[s] : "danger");
+export const changeKey = (c: string): string => (has(CHANGES, c) ? `change.${c}` : "change.changed");
+export const matchKey = (m: string | null): string | null => (has(MATCHES, m) ? `match.${m}` : null);
+
+/** The translation function's shape: Forge's `t(key)`. */
+export type T = (key: string) => string;
+
+// ---- The panel's phases ----
+
+export type Phase = "setting_up" | "no_run" | "in_progress" | "failed" | "done";
+
+/** Which of the panel's states the reader sees. A status outside the type shows as failed (fail closed). */
+export function phaseOf(state: Pick<PanelState, "ready" | "run">): Phase {
+  if (!state.ready) return "setting_up";
+  const status: RunStatus | string | undefined = state.run?.status;
+  if (!state.run) return "no_run";
+  if (status === "queued" || status === "running") return "in_progress";
+  if (status === "done") return "done";
+  return "failed";
+}
+
+export const isActive = (state: Pick<PanelState, "ready" | "run">): boolean => phaseOf(state) === "in_progress";
+
+/** The gate line: the lozenge's word and appearance, and the reason's text with its counts. */
+export function gateLine(gate: GateState, t: T): { status: string; appearance: "neutral" | "danger" | "success"; text: string } {
+  const status = has(GATE_STATUSES, gate.status) ? gate.status : "blocked";
+  return {
+    status: t(`gate.status.${status}`),
+    appearance: GATE_STATUSES[status],
+    text: fmt(t(gateKey(gate.reason)), { fails: gate.fails, rejected: gate.rejected, open: gate.openReviews }),
+  };
+}
+
+/** The notices the panel shows as messages, in the state's order; `setting_up` has its own screen. */
+export function shownNotices(state: Pick<PanelState, "notices">): Notice[] {
+  return state.notices.filter((n) => n !== "setting_up");
+}
+
+/** The failed run's text in the reader's language: the engine's message and what to do, as executeRun stored them. */
+export function runErrorText(run: Pick<PanelRun, "errorEn" | "errorDe">, lang: Lang): string {
+  return pick(lang, run.errorEn, run.errorDe);
+}
+
+/**
+ * The demo actions on offer (ruling F4a): step 1 always; step 2 once the current run is a finished
+ * demo run, i.e. step 1 is done (or step 2 itself, which can be run again). The panel knows only the
+ * current run, so after a run on attachments step 2 is offered again only after step 1.
+ */
+export function demoSteps(state: Pick<PanelState, "run">): (1 | 2)[] {
+  const run = state.run;
+  return run && run.isDemo && run.status === "done" && (run.demoStep === 1 || run.demoStep === 2) ? [1, 2] : [1];
+}
+
+/** The run's description lines: when and by whom it started is laid out by the panel; these are the texts. */
+export function runLines(run: PanelRun, t: T, locale: string): { started: string; archives: string; wave: string; demoStep: string | null } {
+  return {
+    started: fmt(t("run.started"), { time: formatTime(run.startedAt, locale) }),
+    archives: fmt(t("run.archives"), { before: run.oldName, after: run.newName }),
+    wave: fmt(t("run.wave"), { wave: run.waveName, producer: t(producerKey(run.producer)) }),
+    demoStep: run.isDemo && run.demoStep !== null ? fmt(t("run.demo_step"), { step: run.demoStep }) : null,
+  };
+}
+
+// ---- The result ----
+
+/** Objects per verdict, and the open reviews among them. */
+export function verdictTally(objects: readonly Pick<ObjectView, "verdict" | "decision">[]): { total: number; fail: number; review: number; pass: number; open: number } {
+  const tally = { total: objects.length, fail: 0, review: 0, pass: 0, open: 0 };
+  for (const o of objects) {
+    if (o.verdict === "pass") tally.pass += 1;
+    else if (o.verdict === "review") {
+      tally.review += 1;
+      if (o.decision === null) tally.open += 1;
+    } else tally.fail += 1;
+  }
+  return tally;
+}
+
+/** The summary lines of a done run: objects per verdict, the changes and the findings of the wave statistics. */
+export function summaryLines(state: Pick<PanelState, "objects" | "stats">, t: T): string[] {
+  const v = verdictTally(state.objects);
+  const lines = [fmt(t("summary.objects"), { total: v.total, fail: v.fail, review: v.review, pass: v.pass })];
+  const s = state.stats;
+  if (s) {
+    lines.push(fmt(t("summary.changes"), {
+      changed: s.objects_changed, new: s.objects_new, deleted: s.objects_deleted, unchanged: s.objects_unchanged, notAudited: s.objects_not_audited,
+    }));
+    lines.push(fmt(t("summary.findings"), { fail: s.findings_fail, review: s.findings_review, info: s.findings_info }));
+  }
+  return lines;
+}
+
+/** What the decision column shows for an object: its latest decision when REVIEW, else why none is needed. */
+export function decisionState(o: Pick<ObjectView, "verdict" | "decision">): DecisionState {
+  if (o.verdict === "pass") return "not_needed";
+  if (o.verdict !== "review") return "new_run";
+  return o.decision ?? "open";
+}
+
+/** The findings column: the counts per severity that are not zero, or the not-audited mark, or none. */
+export function findingCounts(o: Pick<ObjectView, "fails" | "reviews" | "infos" | "notAudited">, t: T): string {
+  if (o.notAudited) return t("table.not_audited");
+  const parts: string[] = [];
+  if (o.fails > 0) parts.push(`${o.fails} ${t("severity.fail")}`);
+  if (o.reviews > 0) parts.push(`${o.reviews} ${t("severity.review")}`);
+  if (o.infos > 0) parts.push(`${o.infos} ${t("severity.info")}`);
+  return parts.length > 0 ? parts.join(" \u00b7 ") : t("table.none");
+}
+
+/** The second line of an object cell: its type and its change. */
+export const objectSubline = (o: Pick<ObjectView, "objType" | "change">, t: T): string => `${o.objType} \u00b7 ${t(changeKey(o.change))}`;
+
+/** A row key that is unique per object of a run (names compare exactly, so type and name). */
+export const rowKey = (o: Pick<ObjectView, "objType" | "objName">): string => `${o.objType}:${o.objName}`;
+
+// ---- The start form ----
+
+/** How an attachment is offered: its name, size and upload time, so that two files of one name can be told apart. */
+export function attachmentLabel(a: AttachmentInfo, locale: string): string {
+  const parts = [a.filename, formatSize(a.size), formatTime(a.created, locale)].filter((p) => p !== "");
+  return parts.join(" \u00b7 ");
+}
+
+/** A character a one-line name must not hold, as the domain's buildWaveConfig refuses it: a control, a line separator, half a surrogate pair. */
+function isBadChar(ch: string): boolean {
+  const c = ch.codePointAt(0)!;
+  return c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029 || (c >= 0xd800 && c <= 0xdfff);
+}
+
+export interface StartSelection { before: string | null; after: string | null; waveName: string; producer: Producer }
+
+/**
+ * Whether the start button may be pressed, and the payload it sends: both attachments chosen among
+ * the offered ones, a wave name the backend accepts (trimmed, one line, at most WAVE_NAME_MAX
+ * characters). The backend checks all of this again.
+ */
+export function startPayload(state: Pick<PanelState, "attachments">, sel: StartSelection):
+  { oldAttachmentId: string; newAttachmentId: string; waveName: string; producer: Producer } | null {
+  const ids = new Set(state.attachments.map((a) => a.id));
+  if (!sel.before || !sel.after || !ids.has(sel.before) || !ids.has(sel.after)) return null;
+  const name = sel.waveName.trim();
+  const chars = Array.from(name);
+  if (chars.length > WAVE_NAME_MAX || chars.some(isBadChar)) return null;
+  return { oldAttachmentId: sel.before, newAttachmentId: sel.after, waveName: name, producer: sel.producer };
+}
+
+// ---- The object detail ----
+
+/** A finding's location: its file and line range. */
+export function locationText(f: Finding, t: T): string {
+  const { file, line_start: start, line_end: end } = f.evidence;
+  if (!file) return "";
+  if (start <= 0) return file;
+  return end > start ? fmt(t("detail.lines"), { file, start, end }) : fmt(t("detail.line"), { file, line: start });
+}
+
+/** The documentation links of a finding, from the detail's resolved catalog entries, in the finding's order. */
+export function findingDocs(f: Pick<Finding, "anchors">, docs: readonly DocLink[], lang: Lang): { key: string; label: string; url: string }[] {
+  const byKey = new Map(docs.map((d) => [d.key, d]));
+  const out: { key: string; label: string; url: string }[] = [];
+  for (const key of new Set(f.anchors)) {
+    const d = byKey.get(key);
+    if (d) out.push({ key, label: pick(lang, d.labelEn, d.labelDe), url: d.url });
+  }
+  return out;
+}
+
+/** The decision area of the object modal: the controls when the reader may decide, a refusal text, or a line for a PASS object. */
+export function decideArea(detail: Pick<ObjectDetail, "object" | "decide">): { kind: "controls" } | { kind: "refusal"; key: string } | { kind: "pass" } {
+  if (detail.decide.ok) return { kind: "controls" };
+  if (detail.object.verdict === "pass" && detail.decide.reason === "not_a_review_object") return { kind: "pass" };
+  return { kind: "refusal", key: refusalKey(detail.decide.reason) };
+}
+
+/** The work item link of a history entry: Jira's own browse path on the site. */
+export const browsePath = (issueKey: string): string => `/browse/${encodeURIComponent(issueKey)}`;

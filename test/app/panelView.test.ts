@@ -1,0 +1,254 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, test } from "vitest";
+import { DEMO_NEW, DEMO_OLD } from "../../src/app/demo/demoWave";
+import type { GateState } from "../../src/app/domain/types";
+import { fakeJira, makeDeps } from "../../src/app/testing/fakes";
+import { decide } from "../../src/app/usecases/decide";
+import { executeRun } from "../../src/app/usecases/executeRun";
+import { getObjectDetail } from "../../src/app/usecases/objectDetail";
+import { getPanelState, type ObjectView, type PanelState } from "../../src/app/usecases/panel";
+import { startDemoRun, startRun } from "../../src/app/usecases/startRun";
+import { defaultWaveConfig } from "../../src/engine";
+import type { Finding } from "../../src/engine";
+import {
+  attachmentLabel, browsePath, decideArea, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive, locationText,
+  objectSubline, phaseOf, refusalKey, runErrorText, runLines, shownNotices, startPayload, summaryLines, verdictAppearance, verdictKey,
+  verdictTally,
+} from "../../src/frontend/panel/view";
+
+// The panel's state-to-view mapping (plan 2, Task 10; src/frontend/panel/view.ts) over the states
+// that getPanelState gives for the demo and for runs on attachments, with the English texts.
+
+const en: Record<string, string> = JSON.parse(readFileSync("locales/en-US.json", "utf8"));
+const de: Record<string, string> = JSON.parse(readFileSync("locales/de-DE.json", "utf8"));
+const t = (k: string): string => en[k] ?? `<<${k}>>`;
+const tde = (k: string): string => de[k] ?? `<<${k}>>`;
+
+const issue = { id: "10001", key: "SAP-1", projectId: "10000" };
+const alice = { accountId: "alice", canEdit: true, canTransition: true };
+const bob = { accountId: "bob", canEdit: true, canTransition: true };
+const viewer = { accountId: "eve", canEdit: false, canTransition: false };
+const MINUTES_16 = 16 * 60 * 1000;
+
+async function demoState(step: 1 | 2 = 1, by = alice) {
+  const deps = makeDeps();
+  const r = (await startDemoRun(deps, alice, issue, step)) as { runId: string };
+  await executeRun(deps, r.runId);
+  return { deps, runId: r.runId, state: await getPanelState(deps, by, issue) };
+}
+
+const gate = (over: Partial<GateState>): GateState => ({
+  status: "blocked", reason: "fail_objects", runId: "r", waveVerdict: "fail", fails: 0, rejected: 0, openReviews: 0, ...over,
+});
+
+describe("phases", () => {
+  test("setting up, no run, in progress, failed and done", async () => {
+    const deps = makeDeps();
+    expect(phaseOf({ ready: false, run: null })).toBe("setting_up");
+    expect(phaseOf(await getPanelState(deps, alice, issue))).toBe("no_run");
+    await startDemoRun(deps, alice, issue);
+    const queued = await getPanelState(deps, alice, issue);
+    expect(phaseOf(queued)).toBe("in_progress");
+    expect(isActive(queued)).toBe(true);
+    deps.clock.advance(MINUTES_16);
+    const stale = await getPanelState(deps, alice, issue);
+    expect(phaseOf(stale)).toBe("failed");
+    expect(isActive(stale)).toBe(false);
+    expect(phaseOf((await demoState()).state)).toBe("done");
+  });
+
+  test("a status outside the type shows as failed", () => {
+    const run = { status: "exploded" } as unknown as PanelState["run"];
+    expect(phaseOf({ ready: true, run })).toBe("failed");
+  });
+});
+
+describe("the gate line", () => {
+  test("each reason's text with its counts, and the lozenge's word", () => {
+    expect(gateLine(gate({ status: "none", reason: "no_run" }), t)).toEqual({ status: "NO RUN", appearance: "neutral", text: "No acceptance run yet." });
+    expect(gateLine(gate({ fails: 6, openReviews: 2 }), t)).toEqual({
+      status: "BLOCKED", appearance: "danger", text: "Blocked: 6 object(s) failed. Correct the code and run again.",
+    });
+    expect(gateLine(gate({ reason: "review_rejected", rejected: 1 }), t).text).toBe("Blocked: 1 review(s) rejected.");
+    expect(gateLine(gate({ reason: "reviews_open", openReviews: 2 }), t).text).toBe("Blocked: 2 review(s) waiting for a decision.");
+    expect(gateLine(gate({ status: "cleared", reason: "cleared" }), t)).toEqual({
+      status: "CLEARED", appearance: "success", text: "Cleared: every object passed or was approved.",
+    });
+    expect(gateLine(gate({ reason: "nothing_audited" }), t).text).toMatch(/^Blocked: the run audited no object/);
+    expect(gateLine(gate({ fails: 6 }), tde).text).toBe("Gesperrt: 6 Objekt(e) nicht bestanden. Code korrigieren und erneut pr\u00fcfen.");
+  });
+
+  test("a status or reason outside the types reads as blocked and failed (fail closed)", () => {
+    const odd = gate({ status: "weird" as GateState["status"], reason: "weird" as GateState["reason"] });
+    expect(gateLine(odd, t)).toMatchObject({ status: "BLOCKED", appearance: "danger", text: "The last acceptance run failed. Start a new run." });
+  });
+
+  test("the demo's gate after step 1, after deciding its reviews, and after step 2 with its reviews approved", async () => {
+    const one = await demoState(1);
+    expect(gateLine(one.state.gate, t).text).toBe("Blocked: 6 object(s) failed. Correct the code and run again.");
+    const two = await demoState(2);
+    expect(gateLine(two.state.gate, t).text).toBe("Blocked: 2 review(s) waiting for a decision.");
+    for (const o of two.state.objects.filter((x) => x.verdict === "review")) {
+      await decide(two.deps, alice, issue, { runId: two.runId, objType: o.objType, objName: o.objName, decision: "approved", comment: "" });
+    }
+    const after = await getPanelState(two.deps, alice, issue);
+    expect(gateLine(after.gate, t)).toMatchObject({ status: "CLEARED", text: "Cleared: every object passed or was approved." });
+  });
+});
+
+describe("the demo actions (ruling F4a)", () => {
+  test("step 1 always; step 2 once the current run is a finished demo run", async () => {
+    const deps = makeDeps();
+    expect(demoSteps(await getPanelState(deps, alice, issue))).toEqual([1]);
+    await startDemoRun(deps, alice, issue, 1);
+    expect(demoSteps(await getPanelState(deps, alice, issue))).toEqual([1]);
+    expect(demoSteps((await demoState(1)).state)).toEqual([1, 2]);
+    expect(demoSteps((await demoState(2)).state)).toEqual([1, 2]);
+  });
+
+  test("a finished run on attachments offers step 1 only", async () => {
+    const atts = [{ id: "1", filename: "old.zip", size: DEMO_OLD.length, created: "T" }, { id: "2", filename: "new.zip", size: DEMO_NEW.length, created: "T" }];
+    const deps = makeDeps({ jira: fakeJira(atts, { "1": DEMO_OLD, "2": DEMO_NEW }) });
+    const r = (await startRun(deps, alice, issue, { oldAttachmentId: "1", newAttachmentId: "2", config: defaultWaveConfig() })) as { runId: string };
+    await executeRun(deps, r.runId);
+    const s = await getPanelState(deps, alice, issue);
+    expect(phaseOf(s)).toBe("done");
+    expect(demoSteps(s)).toEqual([1]);
+  });
+});
+
+describe("the result", () => {
+  test("the demo's tally, summary and run lines", async () => {
+    const { state } = await demoState(1);
+    expect(verdictTally(state.objects)).toEqual({ total: 11, fail: 6, review: 2, pass: 3, open: 2 });
+    const lines = summaryLines(state, t);
+    expect(lines[0]).toBe("11 object(s): 6 FAIL \u00b7 2 REVIEW \u00b7 3 PASS");
+    expect(lines).toHaveLength(3);
+    expect(lines[2]).toMatch(/^Findings: \d+ FAIL \u00b7 \d+ REVIEW \u00b7 \d+ INFO$/);
+    const run = runLines(state.run!, t, "en-US");
+    expect(run.archives).toBe("Before: drift-gate-demo-old.zip \u00b7 After: drift-gate-demo-new.zip");
+    expect(run.wave).toBe("Wave: wave \u00b7 Producer (declared, not verified): Not declared");
+    expect(run.demoStep).toBe("Demo step 1");
+    expect(run.started).toMatch(/^Started on .+ by$/);
+    expect(runLines(state.run!, tde, "de-DE").started).toMatch(/^Gestartet am .+ von$/);
+  });
+
+  test("notices: setting_up has its own screen, the others are shown in the state's order", () => {
+    expect(shownNotices({ notices: ["demo_data", "setting_up", "attachments_unavailable"] })).toEqual(["demo_data", "attachments_unavailable"]);
+  });
+
+  test("the decision column: FAIL needs a new run, PASS no decision, REVIEW its latest decision or open", () => {
+    expect(decisionState({ verdict: "fail", decision: null })).toBe("new_run");
+    expect(decisionState({ verdict: "pass", decision: null })).toBe("not_needed");
+    expect(decisionState({ verdict: "review", decision: null })).toBe("open");
+    expect(decisionState({ verdict: "review", decision: "approved" })).toBe("approved");
+    expect(decisionState({ verdict: "review", decision: "rejected" })).toBe("rejected");
+    expect(decisionState({ verdict: "odd" as ObjectView["verdict"], decision: null })).toBe("new_run");
+  });
+
+  test("the findings column and the object's second line", () => {
+    expect(findingCounts({ fails: 2, reviews: 1, infos: 0, notAudited: false }, t)).toBe("2 FAIL \u00b7 1 REVIEW");
+    expect(findingCounts({ fails: 0, reviews: 0, infos: 3, notAudited: false }, t)).toBe("3 INFO");
+    expect(findingCounts({ fails: 0, reviews: 0, infos: 0, notAudited: false }, t)).toBe("none");
+    expect(findingCounts({ fails: 0, reviews: 0, infos: 0, notAudited: true }, t)).toBe("not audited");
+    expect(objectSubline({ objType: "CLAS", change: "changed" }, t)).toBe("CLAS \u00b7 changed");
+    expect(objectSubline({ objType: "CLAS", change: "new" }, tde)).toBe("CLAS \u00b7 neu");
+  });
+
+  test("verdict words and colours: a verdict outside the type shows as FAIL", () => {
+    expect([verdictKey("pass"), verdictKey("review"), verdictKey("fail"), verdictKey("odd")]).toEqual(["verdict.pass", "verdict.review", "verdict.fail", "verdict.fail"]);
+    expect([verdictAppearance("pass"), verdictAppearance("review"), verdictAppearance("fail"), verdictAppearance("odd")]).toEqual(["success", "warning", "danger", "danger"]);
+  });
+
+  test("a failed run's text in the reader's language; unknown codes and reasons take the fallbacks", () => {
+    const run = { errorEn: "English text.", errorDe: "Deutscher Text." };
+    expect(runErrorText(run, "en")).toBe("English text.");
+    expect(runErrorText(run, "de")).toBe("Deutscher Text.");
+    expect(runErrorText({ errorEn: "English text.", errorDe: "" }, "de")).toBe("English text.");
+    expect(errorKey("run_interrupted")).toBe("error.run_interrupted");
+    expect(errorKey("object_name_too_long")).toBe("error.object_name_too_long");
+    expect(errorKey("something_new")).toBe("error.unknown");
+    expect(errorKey(null)).toBe("error.unknown");
+    expect(refusalKey("not_a_review_object")).toBe("refuse.not_a_review_object");
+    expect(refusalKey("toString")).toBe("refuse.other");
+    expect(refusalKey(undefined)).toBe("refuse.other");
+  });
+});
+
+describe("the start form", () => {
+  const state = { attachments: [{ id: "1", filename: "before.zip", size: 204_800, created: "2026-11-23T01:00:00.000Z" }, { id: "2", filename: "after.zip", size: 10, created: "T" }] };
+  const sel = { before: "1", after: "2", waveName: "  PM wave 3  ", producer: "joule_abap_ai" as const };
+
+  test("the payload: both attachments chosen among the offered ones, the name trimmed, the producer as chosen", () => {
+    expect(startPayload(state, sel)).toEqual({ oldAttachmentId: "1", newAttachmentId: "2", waveName: "PM wave 3", producer: "joule_abap_ai" });
+    expect(startPayload(state, { ...sel, after: "1" })).toEqual({ oldAttachmentId: "1", newAttachmentId: "1", waveName: "PM wave 3", producer: "joule_abap_ai" });
+    expect(startPayload(state, { ...sel, waveName: "" })!.waveName).toBe("");
+  });
+
+  test("no payload without both attachments, for an attachment not offered, or for a name the backend refuses", () => {
+    expect(startPayload(state, { ...sel, before: null })).toBeNull();
+    expect(startPayload(state, { ...sel, after: "9" })).toBeNull();
+    expect(startPayload(state, { ...sel, waveName: "x".repeat(121) })).toBeNull();
+    expect(startPayload(state, { ...sel, waveName: "\u{1F600}".repeat(120) })).not.toBeNull();
+    expect(startPayload(state, { ...sel, waveName: "two\nlines" })).toBeNull();
+    expect(startPayload(state, { ...sel, waveName: "tab\there" })).toBeNull();
+    expect(startPayload(state, { ...sel, waveName: "sep\u2028arator" })).toBeNull();
+  });
+
+  test("an attachment is offered with its name, size and upload time", () => {
+    expect(attachmentLabel(state.attachments[0]!, "en-US")).toMatch(/^before\.zip \u00b7 200 KB \u00b7 Nov 23, 2026/);
+    expect(attachmentLabel({ id: "3", filename: "x.zip", size: 10, created: "" }, "en-US")).toBe("x.zip \u00b7 10 B");
+  });
+});
+
+describe("the object detail", () => {
+  test("FAIL: the not_a_review_object text; PASS: no decision needed; REVIEW: the controls for another person", async () => {
+    const { deps, runId, state } = await demoState(1);
+    const pick = (verdict: string) => state.objects.find((o) => o.verdict === verdict)!;
+    const detail = async (o: ObjectView, who = alice) => (await getObjectDetail(deps, who, issue, runId, o.objType, o.objName))!;
+    expect(decideArea(await detail(pick("fail")))).toEqual({ kind: "refusal", key: "refuse.not_a_review_object" });
+    expect(t("refuse.not_a_review_object")).toBe("Only REVIEW objects are decided. A FAIL is resolved by a new run with corrected code.");
+    expect(decideArea(await detail(pick("pass")))).toEqual({ kind: "pass" });
+    // the demo run is exempt from independent approval, so its starter may decide too
+    expect(decideArea(await detail(pick("review")))).toEqual({ kind: "controls" });
+    expect(decideArea(await detail(pick("review"), bob))).toEqual({ kind: "controls" });
+    expect(decideArea(await detail(pick("review"), viewer))).toEqual({ kind: "refusal", key: "refuse.not_permitted" });
+  });
+
+  test("independent approval: the starter of a run on attachments sees the refusal, another person the controls", async () => {
+    const atts = [{ id: "1", filename: "old.zip", size: DEMO_OLD.length, created: "T" }, { id: "2", filename: "new.zip", size: DEMO_NEW.length, created: "T" }];
+    const deps = makeDeps({ jira: fakeJira(atts, { "1": DEMO_OLD, "2": DEMO_NEW }) });
+    const r = (await startRun(deps, alice, issue, { oldAttachmentId: "1", newAttachmentId: "2", config: defaultWaveConfig() })) as { runId: string };
+    await executeRun(deps, r.runId);
+    const review = (await getPanelState(deps, alice, issue)).objects.find((o) => o.verdict === "review")!;
+    const forAlice = (await getObjectDetail(deps, alice, issue, r.runId, review.objType, review.objName))!;
+    expect(decideArea(forAlice)).toEqual({ kind: "refusal", key: "refuse.independent_approval_required" });
+    expect(decideArea((await getObjectDetail(deps, bob, issue, r.runId, review.objType, review.objName))!)).toEqual({ kind: "controls" });
+  });
+
+  test("a finding's location, and its documentation links from the detail's resolved references", async () => {
+    const { deps, runId, state } = await demoState(1);
+    let linked = 0;
+    for (const o of state.objects) {
+      const d = (await getObjectDetail(deps, alice, issue, runId, o.objType, o.objName))!;
+      for (const f of d.object.audit.findings) {
+        const links = findingDocs(f, d.docs, "en");
+        expect(links.map((l) => l.key)).toEqual([...new Set(f.anchors)].filter((k) => d.docs.some((x) => x.key === k)));
+        linked += links.length;
+      }
+    }
+    expect(linked).toBeGreaterThan(0);
+    const f = (file: string, start: number, end: number) => ({ evidence: { file, line_start: start, line_end: end } }) as unknown as Finding;
+    expect(locationText(f("src/zcl_a.clas.abap", 10, 14), t)).toBe("src/zcl_a.clas.abap, lines 10 to 14");
+    expect(locationText(f("src/zcl_a.clas.abap", 7, 7), t)).toBe("src/zcl_a.clas.abap, line 7");
+    expect(locationText(f("src/zcl_a.clas.abap", 0, 0), t)).toBe("src/zcl_a.clas.abap");
+    expect(locationText(f("", 3, 4), t)).toBe("");
+    const docs = [{ key: "k1", labelEn: "Note", labelDe: "Hinweis", url: "https://example.invalid/1" }];
+    expect(findingDocs({ anchors: ["k1", "k1", "nope"] }, docs, "de")).toEqual([{ key: "k1", label: "Hinweis", url: "https://example.invalid/1" }]);
+  });
+
+  test("history links go to the work item's browse path", () => {
+    expect(browsePath("CCR-1")).toBe("/browse/CCR-1");
+    expect(browsePath("A B/../x")).toBe("/browse/A%20B%2F..%2Fx");
+  });
+});

@@ -2,14 +2,14 @@
 // as the gate sees it, its gate, its objects with their latest decisions, the notices, and what the
 // reader may do. Read-only: nothing here writes. The panel (Task 10) renders this state and decides
 // nothing itself. No Forge import (test/app/layering.test.ts).
-import type { WaveAudit } from "../../engine";
+import type { Producer, WaveAudit } from "../../engine";
 import { checkDecide, waveAckTarget } from "../domain/decisions";
 import type { DecideRefusal, WaveAckTarget } from "../domain/decisions";
 import { auditedSomething, computeGate, latestDecisions, objectKey, WAVE_ACK_KEY } from "../domain/gate";
 import { checkMayStart, isZipName } from "../domain/inputs";
 import type { Actor, AttachmentInfo, Decision, DecisionKind, GateState, IssueRef, ObjectRow, Run, Settings } from "../domain/types";
 import type { Deps } from "../ports";
-import { readCurrentRun } from "./common";
+import { errorFields, readCurrentRun } from "./common";
 
 /** One object of the current run with its latest decision in that run; the nulls and false when it has none. */
 export interface ObjectView extends ObjectRow { decision: DecisionKind | null; decidedBy: string | null; decidedAt: string | null; selfApproval: boolean }
@@ -19,8 +19,11 @@ export interface ObjectView extends ObjectRow { decision: DecisionKind | null; d
  * (ruling F1); the panel shows `serializerWarnings` with it, which are then the archive reader's own.
  * `serializer_warnings`: a done run that audited something has serializer warnings (the reader's and
  * the format-drift notes); not given together with `nothing_audited`, which shows the same list.
+ * `attachments_unavailable` (plan 2, Task 10, the Task 9 review's carry): the app could not read the
+ * work item's attachments, so the panel offers none; everything else is shown as usual, and a demo
+ * run, which reads no attachment, may still be started.
  */
-export type Notice = "demo_data" | "identical_inputs" | "setting_up" | "nothing_audited" | "serializer_warnings";
+export type Notice = "demo_data" | "identical_inputs" | "setting_up" | "nothing_audited" | "serializer_warnings" | "attachments_unavailable";
 
 /** Whether the reader may decide, and if not why (the refusal the panel shows). */
 export type DecideCheck = { ok: true } | { ok: false; reason: DecideRefusal };
@@ -31,12 +34,16 @@ export type DecideCheck = { ok: true } | { ok: false; reason: DecideRefusal };
  */
 export interface WaveAckView { decision: DecisionKind | null; decidedBy: string | null; decidedAt: string | null; selfApproval: boolean; decide: DecideCheck }
 
-/** The run fields the panel shows. `demoStep` beyond the brief: the panel offers demo step 2 after step 1 (ruling F4a). */
+/**
+ * The run fields the panel shows. `demoStep` beyond the brief: the panel offers demo step 2 after step 1 (ruling F4a).
+ * `waveName` and `producer` (plan 2, Task 10): the configuration's two typed values, which the panel shows with
+ * the run; the producer as declared, never verified.
+ */
 export type PanelRun = Pick<
   Run,
   | "id" | "status" | "isDemo" | "demoStep" | "startedBy" | "startedAt" | "finishedAt" | "oldName" | "newName" | "waveVerdict" | "errorCode"
   | "errorEn" | "errorDe" | "recordAttachmentId" | "recordPageId" | "catalogVersion" | "engineVersion"
->;
+> & { waveName: string; producer: Producer };
 
 export interface PanelState {
   /** False while the store's schema is not there: the panel says it is setting up, and nothing else was read. */
@@ -48,7 +55,7 @@ export interface PanelState {
   stats: WaveAudit["stats"] | null;
   /** The done run's objects, FAIL first, then REVIEW, then PASS, each in the engine's order (`seq`); empty for any other run. */
   objects: ObjectView[];
-  /** The work item's attachments whose names say ZIP: what the before and after selects offer. */
+  /** The work item's attachments whose names say ZIP: what the before and after selects offer; empty when they could not be read. */
   attachments: AttachmentInfo[];
   /** The acknowledgement when the current run is done and audited nothing, else null. */
   waveAck: WaveAckView | null;
@@ -71,13 +78,16 @@ const NO_GATE: GateState = computeGate(null, [], []);
  * The panel's state for `actor` on `issue`. When the store's schema is not there, only that is read:
  * the state is `ready: false` with the gate `none` and the notice `setting_up`. Otherwise the current
  * run is read through readCurrentRun (the same reader as the gate's), with the project's settings and
- * the work item's attachments.
+ * the work item's attachments. Attachments that cannot be read (Jira refuses the app, or cannot be
+ * reached) do not fail the panel: the failure is logged (`attachments_unreadable`, ruling F18), the
+ * panel offers no attachment and carries the notice `attachments_unavailable`. A store that cannot be
+ * read still fails the call: without it there is no gate to show.
  */
 export async function getPanelState(deps: Deps, actor: Actor, issue: IssueRef): Promise<PanelState> {
   if (!(await deps.store.ready())) return settingUp();
   const now = deps.clock.now();
   const [current, settings, attachments] = await Promise.all([
-    readCurrentRun(deps, issue.id, now), deps.store.getSettings(issue.projectId), deps.jira.listAttachments(issue.id),
+    readCurrentRun(deps, issue.id, now), deps.store.getSettings(issue.projectId), readAttachments(deps, issue),
   ]);
   const { run, rows, decisions } = current;
   const gate = computeGate(run, rows, decisions);
@@ -93,6 +103,7 @@ export async function getPanelState(deps: Deps, actor: Actor, issue: IssueRef): 
   if (done?.identicalInputs) notices.push("identical_inputs");
   if (nothingAudited) notices.push("nothing_audited");
   else if (serializerWarnings.en.length > 0 || serializerWarnings.de.length > 0) notices.push("serializer_warnings");
+  if (attachments === null) notices.push("attachments_unavailable");
 
   return {
     ready: true,
@@ -100,7 +111,7 @@ export async function getPanelState(deps: Deps, actor: Actor, issue: IssueRef): 
     run: run ? panelRun(run) : null,
     stats: header ? { ...header.stats } : null,
     objects: rows.map((r) => objectView(r, latest.get(objectKey(r.objType, r.objName)))).sort((a, b) => rank(a) - rank(b) || a.seq - b.seq),
-    attachments: attachments.filter((a) => isZipName(a.filename)),
+    attachments: (attachments ?? []).filter((a) => isZipName(a.filename)),
     waveAck: done && ackTarget ? waveAckView(latest.get(WAVE_ACK_KEY), check(actor, done, ackTarget, settings)) : null,
     serializerWarnings,
     can: { start: checkMayStart(actor, run, now).ok, decide: done !== null && mayDecideSomething(actor, done, rows, ackTarget, settings) },
@@ -117,12 +128,22 @@ function settingUp(): PanelState {
   };
 }
 
+/** The work item's attachments, or null when they cannot be read (logged). */
+async function readAttachments(deps: Deps, issue: IssueRef): Promise<AttachmentInfo[] | null> {
+  try {
+    return await deps.jira.listAttachments(issue.id);
+  } catch (err) {
+    deps.log.error("attachments_unreadable", { issueId: issue.id, issueKey: issue.key, ...errorFields(err) });
+    return null;
+  }
+}
+
 function panelRun(run: Run): PanelRun {
   return {
     id: run.id, status: run.status, isDemo: run.isDemo, demoStep: run.demoStep, startedBy: run.startedBy, startedAt: run.startedAt,
     finishedAt: run.finishedAt, oldName: run.oldName, newName: run.newName, waveVerdict: run.waveVerdict, errorCode: run.errorCode,
     errorEn: run.errorEn, errorDe: run.errorDe, recordAttachmentId: run.recordAttachmentId, recordPageId: run.recordPageId,
-    catalogVersion: run.catalogVersion, engineVersion: run.engineVersion,
+    catalogVersion: run.catalogVersion, engineVersion: run.engineVersion, waveName: run.config.wave_name, producer: run.config.producer,
   };
 }
 
