@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { DEMO_FIXED, DEMO_NEW, DEMO_OLD } from "../../src/app/demo/demoWave";
 import { RUN_ERROR_ACTIONS } from "../../src/app/domain/messages";
 import {
-  EXCERPT_KEEP, fitForStorage, fitHeaderForStorage, MAX_OBJECT_BYTES, OMITTED_EXCERPT, TRUNCATION_SUFFIX,
+  EXCERPT_KEEP, fitForStorage, fitHeaderForStorage, jsonBytes, MAX_OBJECT_BYTES, OMITTED_EXCERPT, requestBytes, TRUNCATION_SUFFIX,
 } from "../../src/app/domain/storageFit";
 import type { AuditHeader, ObjectResult } from "../../src/app/domain/types";
 import { fakeJira, fakeQueue, makeDeps } from "../../src/app/testing/fakes";
@@ -423,6 +423,22 @@ describe("execute", () => {
     expect(where(stored.audit)).toEqual(where(want));
     expect(stored.audit.findings[0]!.evidence.old_excerpt).toBe(want.findings[0]!.evidence.old_excerpt.slice(0, EXCERPT_KEEP) + TRUNCATION_SUFFIX);
   });
+  test("an object within the limit as JSON but not in the request (quotes and backslashes escaped twice) is stored shortened (ruling P15)", async () => {
+    // 200,000 backslashes in a literal: 0.8 MB of JSON in the column, 1.6 MB in the request Forge SQL refused on the site
+    const literal = "\\".repeat(200_000);
+    const select = (where: string) => `REPORT zslash.\nSELECT * FROM aufk INTO TABLE @DATA(lt) WHERE werks = '${literal}'${where}.\n`;
+    const oldZip = buildZip(progFiles("ZSLASH", select(" AND auart = 1")));
+    const newZip = buildZip(progFiles("ZSLASH", select("")));
+    const { deps, runId } = await started({ "1": oldZip, "2": newZip });
+    expect(await executeRun(deps, runId)).toBe("done");
+    const want = runAudit(oldZip, newZip, defaultWaveConfig()).objects[0]!;
+    expect(jsonBytes(want)).toBeLessThan(MAX_OBJECT_BYTES);
+    expect(requestBytes(want)).toBeGreaterThan(1024 * 1024);
+    const stored = (await deps.store.getObjectResult(runId, "PROG", "ZSLASH"))!;
+    expect(stored).toMatchObject({ verdict: "fail", truncated: true });
+    expect(requestBytes(stored.audit)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
+    expect(stored.audit.findings[0]!.evidence.old_excerpt).toBe(want.findings[0]!.evidence.old_excerpt.slice(0, EXCERPT_KEEP) + TRUNCATION_SUFFIX);
+  });
   test("an object too large to store even without excerpts fails the run with result_too_large (ruling F8)", async () => {
     const pair = selectPair("ZBIG", 2_000);
     const { deps, runId } = await started({ "1": pair.old, "2": pair.new });
@@ -591,6 +607,60 @@ describe("storage fit (ruling F8)", () => {
     expect(fitted.header.stats).toEqual(many.stats);
     expect(fitted.header.wave_verdict).toBe(many.wave_verdict);
     expect(fitted.header.footer.input_sha256_old).toBe(many.footer.input_sha256_old);
+  });
+  test("the request measure: the JSON text escaped once more, characters outside ASCII as UTF-8 (ruling P15)", () => {
+    // what @forge/sql sends for a statement that binds the value's JSON text: JSON.stringify({query, params, method})
+    const body = (v: unknown) => new TextEncoder().encode(JSON.stringify({ query: "q", params: [JSON.stringify(v)], method: "all" })).length;
+    const values: unknown[] = [{}, { a: '"' }, { a: "\\" }, { a: "\n\t" }, { a: String.fromCharCode(0xe4).repeat(1000) }, { a: String.fromCharCode(0xd800) }, [1, "x"]];
+    const overhead = new Set(values.map((v) => body(v) - requestBytes(v)));
+    expect(overhead.size).toBe(1);
+    // {"a":"\""}: the outer pair of quotes, a backslash for each of its five quotes and one for its backslash
+    expect(requestBytes({ a: '"' }) - jsonBytes({ a: '"' })).toBe(8);
+    const ae = String.fromCharCode(0xe4);
+    expect(requestBytes({ a: ae.repeat(1000) }) - jsonBytes({ a: ae.repeat(1000) })).toBe(requestBytes({ a: "" }) - jsonBytes({ a: "" }));
+  });
+  test("audits heavy in quotes or backslashes that fit the old measure are shortened by the request measure (ruling P15)", () => {
+    for (const ch of ['"', "\\"]) {
+      const audit = zdemoAudit();
+      audit.findings[0]!.evidence.old_excerpt = ch.repeat(300_000);
+      expect(jsonBytes(audit)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
+      expect(requestBytes(audit)).toBeGreaterThan(MAX_OBJECT_BYTES);
+      const fitted = fitForStorage(audit);
+      expect(fitted).toMatchObject({ truncated: true, fits: true });
+      expect(requestBytes(fitted.audit)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
+      expect(fitted.audit.findings[0]!.evidence.old_excerpt).toBe(ch.repeat(EXCERPT_KEEP) + TRUNCATION_SUFFIX);
+    }
+  });
+  test("an audit heavy in characters outside ASCII at the old limit is shortened: the request adds the JSON's own escapes (ruling P15)", () => {
+    const ae = String.fromCharCode(0xe4);
+    const withExcerpt = (n: number) => {
+      const audit = zdemoAudit();
+      audit.findings[0]!.evidence.old_excerpt = ae.repeat(n);
+      return audit;
+    };
+    // the largest excerpt the old measure kept whole: two bytes per character in both measures
+    const n = Math.floor((MAX_OBJECT_BYTES - jsonBytes(withExcerpt(0))) / 2);
+    const audit = withExcerpt(n);
+    expect(jsonBytes(audit)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
+    expect(requestBytes(audit)).toBeGreaterThan(MAX_OBJECT_BYTES);
+    expect(requestBytes(audit) - jsonBytes(audit)).toBe(requestBytes(withExcerpt(0)) - jsonBytes(withExcerpt(0)));
+    const fitted = fitForStorage(audit);
+    expect(fitted).toMatchObject({ truncated: true, fits: true });
+    expect(requestBytes(fitted.audit)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
+    // one character fewer than the request allows is kept whole
+    const kept = withExcerpt(Math.floor((MAX_OBJECT_BYTES - requestBytes(withExcerpt(0))) / 2));
+    expect(fitForStorage(kept)).toEqual({ audit: kept, truncated: false, fits: true });
+  });
+  test("a header heavy in quotes that fits the old measure is cut by the request measure (ruling P15)", () => {
+    const header = headerOf(runAudit(OLD, NEW, defaultWaveConfig()));
+    const quoted = structuredClone(header);
+    quoted.footer.serializer_warnings_en = Array.from({ length: 4_000 }, (_, i) => `File "src/z${i}.prog.xml": "${'"'.repeat(50)}"`);
+    expect(jsonBytes(quoted)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
+    expect(requestBytes(quoted)).toBeGreaterThan(MAX_OBJECT_BYTES);
+    const fitted = fitHeaderForStorage(quoted);
+    expect(fitted).toMatchObject({ truncated: true, fits: true });
+    expect(requestBytes(fitted.header)).toBeLessThanOrEqual(MAX_OBJECT_BYTES);
+    expect(fitted.header.footer.serializer_warnings_en).toHaveLength(1_001);
   });
   test("a header that cannot fit is reported", () => {
     const header = headerOf(runAudit(OLD, NEW, defaultWaveConfig()));

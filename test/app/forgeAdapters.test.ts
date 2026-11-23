@@ -14,6 +14,7 @@ import type { Run } from "../../src/app/domain/types";
 import type { Deps } from "../../src/app/ports";
 import { makeDeps, type TestDeps } from "../../src/app/testing/fakes";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
+import { fitForStorage, jsonBytes, MAX_OBJECT_BYTES, requestBytes } from "../../src/app/domain/storageFit";
 import { defaultWaveConfig, runAudit, validateArchive } from "../../src/engine";
 
 const DEV = { environmentType: "DEVELOPMENT", accountId: "acct-dev", extension: { issue: { id: "10001", key: "CCR-1" }, project: { id: "10000" } } };
@@ -261,10 +262,17 @@ describe("the cost job (ruling F12)", () => {
     expect(new Set(COST_SHAPE_IDS).size).toBe(COST_SHAPE_IDS.length);
     expect(COST_SHAPE_IDS[0]).toBe("demo");
     expect(costShape("demo")).toBeNull();
-    for (const id of ["wave400", "renamed500", "findings30k", "longkeys200"]) {
+    for (const id of ["wave400", "renamed500", "findings30k", "longkeys200", "backslash200k"]) {
       const input = COST_SHAPES.find((s) => s.id === id)!.build();
       validateArchive(input.old, "old");
       validateArchive(input.new, "new");
+      if (id === "backslash200k") {
+        const o = runAudit(input.old, input.new, defaultWaveConfig()).objects[0]!;
+        expect(o.findings.map((f) => f.rule_id)).toEqual(["DR-DB-002"]);
+        expect(jsonBytes(o)).toBeLessThan(MAX_OBJECT_BYTES);
+        expect(requestBytes(o)).toBeGreaterThan(1024 * 1024);
+        expect(fitForStorage(o)).toMatchObject({ truncated: true, fits: true });
+      }
       if (id === "wave400") {
         const audit = runAudit(input.old, input.new, defaultWaveConfig());
         expect(audit.wave_verdict).toBe("fail");

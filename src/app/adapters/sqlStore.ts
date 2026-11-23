@@ -19,7 +19,14 @@
 //   typed answer give the answer that changes nothing (createRun refuses, the guarded updates answer
 //   false); the others throw.
 // - The upserts bind every value once and repeat it with VALUES(col): a statement is limited to
-//   1 MiB, and an audit takes up to 900,000 bytes (domain/storageFit.ts).
+//   1 MiB, and an audit takes up to 900,000 bytes of the request (domain/storageFit.ts).
+// - A request can be lost in transport ("TypeError: fetch failed"): on the site the first statement
+//   after an engine call of about four minutes failed so (ruling P17, plan 2, Task 8), and the next one
+//   worked. Such a statement may or may not have been applied, so it is sent once more only where that
+//   is safe: a read, an upsert, the COALESCE update of the record ids; finishRun and failStaleRun only
+//   with a check that reads the run back when the second attempt changes nothing, so that their own
+//   first attempt is not taken for an end by someone else. claimRun, createRun and appendDecision are
+//   never sent twice: their error is passed on.
 import { createHash } from "node:crypto";
 import { sql, type UpdateQueryResponse } from "@forge/sql";
 import type { ObjectAudit, ObjectChange, ObjectVerdict, ObjType } from "../../engine";
@@ -100,6 +107,19 @@ export function isTransientConflict(err: unknown): boolean {
 export function isMissingTable(err: unknown): boolean {
   const info = sqlErrorInfo(err);
   return info.errno === 1146 || info.code === "ER_NO_SUCH_TABLE" || /table .* doesn't exist/i.test(info.text);
+}
+
+const TRANSPORT_CODES = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "ECONNREFUSED", "UND_ERR_SOCKET", "UND_ERR_CLOSED"]);
+
+/**
+ * A request lost in transport: the runtime's fetch failed ("TypeError: fetch failed", with or without
+ * a socket error as its cause) before an answer came. The statement may or may not have been applied.
+ */
+export function isTransportFailure(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  if (err.name === "TypeError" && /fetch failed/i.test(err.message)) return true;
+  const code = (record((err as { cause?: unknown }).cause)?.code);
+  return typeof code === "string" && TRANSPORT_CODES.has(code);
 }
 
 /** The answer a method gives when its statement keeps losing races. */
@@ -206,26 +226,52 @@ export interface SqlStoreOptions {
   sql?: SqlExecutor;
   /** Applies the migrations; ready() calls it when the schema is missing. */
   migrate?: () => Promise<unknown>;
-  /** How long to wait before a conflicting statement is run again (attempt 1, 2, ...). */
+  /** How long to wait before a conflicting statement is run again (attempt 1, 2, ...), or one lost in transport is sent again (attempt 0). */
   pause?: (attempt: number) => Promise<void>;
   /** How many times a statement is run in all when it keeps conflicting. */
   attempts?: number;
+  /** Where a statement sent again after a transport failure is reported (one JSON line by default). */
+  log?: (event: string, fields: Record<string, string>) => void;
 }
 
+const defaultLog = (event: string, fields: Record<string, string>): void => console.log(JSON.stringify({ event, ...fields }));
+const TRANSPORT_PAUSE_MS = 250;
+
 const defaultPause = (attempt: number): Promise<void> =>
-  new Promise((resolve) => setTimeout(resolve, 20 * 2 ** (attempt - 1) + Math.floor(Math.random() * 20)));
+  new Promise((resolve) => setTimeout(resolve, attempt === 0 ? TRANSPORT_PAUSE_MS : 20 * 2 ** (attempt - 1) + Math.floor(Math.random() * 20)));
 
 export class SqlStore implements Store {
   private readonly sql: SqlExecutor;
   private readonly migrate: () => Promise<unknown>;
   private readonly pause: (attempt: number) => Promise<void>;
   private readonly attempts: number;
+  private readonly log: (event: string, fields: Record<string, string>) => void;
 
   constructor(options: SqlStoreOptions = {}) {
     this.sql = options.sql ?? forgeSql;
     this.migrate = options.migrate ?? applyMigrationsOnce;
     this.pause = options.pause ?? defaultPause;
     this.attempts = options.attempts ?? 5;
+    this.log = options.log ?? defaultLog;
+  }
+
+  /**
+   * Runs `op`; when its request is lost in transport, waits a moment and runs it once more (a second
+   * transport failure is passed on). Only for statements that may be applied twice.
+   */
+  private async resent<T>(statement: string, op: () => Promise<T>): Promise<T> {
+    try {
+      return await op();
+    } catch (err) {
+      if (!isTransportFailure(err)) throw err;
+      this.log("sql_resent_after_transport_failure", { statement: statement.slice(0, 60), errorMessage: err instanceof Error ? err.message : String(err) });
+      await this.pause(0);
+      return op();
+    }
+  }
+
+  private read<T>(statement: string, params: readonly SqlValue[]): Promise<T[]> {
+    return this.resent(statement, () => this.sql.select<T>(statement, params));
   }
 
   /** Runs `op` again while it fails with a transient conflict; throws ConflictPersisted when every attempt conflicted. */
@@ -244,7 +290,7 @@ export class SqlStore implements Store {
   }
 
   /** A guarded update: true when it changed one row; false when the conflict persisted (nothing changed). */
-  private async guarded(statement: string, params: readonly SqlValue[]): Promise<boolean> {
+  private async guardedOnce(statement: string, params: readonly SqlValue[]): Promise<boolean> {
     try {
       return (await this.retried(() => this.sql.update(statement, params))) === 1;
     } catch (err) {
@@ -253,9 +299,29 @@ export class SqlStore implements Store {
     }
   }
 
-  private async write(statement: string, params: readonly SqlValue[]): Promise<number> {
+  /**
+   * A guarded update that may be sent twice: when its first request is lost in transport it is sent
+   * once more, and when that changes nothing, `applied` reads the row back and answers whether the
+   * row holds what this statement writes (the first request was applied after all). Without `applied`
+   * a transport failure is passed on.
+   */
+  private async guarded(statement: string, params: readonly SqlValue[], applied?: () => Promise<boolean>): Promise<boolean> {
     try {
-      return await this.retried(() => this.sql.update(statement, params));
+      return await this.guardedOnce(statement, params);
+    } catch (err) {
+      if (!applied || !isTransportFailure(err)) throw err;
+      this.log("sql_resent_after_transport_failure", { statement: statement.slice(0, 60), errorMessage: err instanceof Error ? err.message : String(err) });
+    }
+    await this.pause(0);
+    if (await this.guardedOnce(statement, params)) return true;
+    return applied();
+  }
+
+  /** A write; `idempotent` ones are sent once more after a transport failure. */
+  private async write(statement: string, params: readonly SqlValue[], idempotent: boolean): Promise<number> {
+    const op = () => this.retried(() => this.sql.update(statement, params));
+    try {
+      return await (idempotent ? this.resent(statement, op) : op());
     } catch (err) {
       throw err instanceof ConflictPersisted ? err.last : err;
     }
@@ -263,7 +329,7 @@ export class SqlStore implements Store {
 
   private async probe(): Promise<boolean> {
     try {
-      await this.sql.select("SELECT 1 FROM settings LIMIT 1", []);
+      await this.read("SELECT 1 FROM settings LIMIT 1", []);
       return true;
     } catch (err) {
       if (isMissingTable(err)) return false;
@@ -311,12 +377,12 @@ export class SqlStore implements Store {
   }
 
   async getRun(id: string): Promise<Run | null> {
-    const rows = await this.sql.select<RunRow>(`${RUN_SELECT} WHERE run_id = ?`, [id]);
+    const rows = await this.read<RunRow>(`${RUN_SELECT} WHERE run_id = ?`, [id]);
     return rows[0] ? runOf(rows[0]) : null;
   }
 
   async latestRunForIssue(issueId: string): Promise<Run | null> {
-    const rows = await this.sql.select<RunRow>(`${RUN_SELECT} WHERE issue_id = ? ORDER BY started_at DESC, run_id DESC LIMIT 1`, [issueId]);
+    const rows = await this.read<RunRow>(`${RUN_SELECT} WHERE issue_id = ? ORDER BY started_at DESC, run_id DESC LIMIT 1`, [issueId]);
     return rows[0] ? runOf(rows[0]) : null;
   }
 
@@ -332,6 +398,11 @@ export class SqlStore implements Store {
         patch.status, patch.finishedAt, patch.sha256Old, patch.sha256New, bit(patch.identicalInputs), patch.waveVerdict,
         patch.auditHeader === null ? null : JSON.stringify(patch.auditHeader), patch.errorCode, patch.errorEn, patch.errorDe, id,
       ],
+      async () => {
+        const run = await this.getRun(id);
+        return run !== null && run.status === patch.status && run.finishedAt === patch.finishedAt && run.errorCode === patch.errorCode &&
+          run.waveVerdict === patch.waveVerdict && run.sha256Old === patch.sha256Old && run.sha256New === patch.sha256New;
+      },
     );
   }
 
@@ -340,6 +411,10 @@ export class SqlStore implements Store {
       "UPDATE runs SET status = 'failed', finished_at = ?, error_code = ?, error_en = ?, error_de = ?, active_issue_id = NULL " +
         "WHERE run_id = ? AND status IN ('queued', 'running') AND COALESCE(claimed_at, started_at) < ?",
       [patch.finishedAt, patch.errorCode, patch.errorEn, patch.errorDe, id, staleBeforeIso],
+      async () => {
+        const run = await this.getRun(id);
+        return run !== null && run.status === "failed" && run.finishedAt === patch.finishedAt && run.errorCode === patch.errorCode && run.errorEn === patch.errorEn;
+      },
     );
   }
 
@@ -348,6 +423,7 @@ export class SqlStore implements Store {
     await this.write(
       "UPDATE runs SET record_attachment_id = COALESCE(?, record_attachment_id), record_page_id = COALESCE(?, record_page_id) WHERE run_id = ?",
       [patch.recordAttachmentId ?? null, patch.recordPageId ?? null, id],
+      true,
     );
   }
 
@@ -365,17 +441,18 @@ export class SqlStore implements Store {
           runId, objKey(r.objType, r.objName), r.seq, r.objType, r.objName, r.change, r.verdict, r.fails, r.reviews, r.infos,
           bit(r.notAudited), r.fileHashOld, r.fileHashNew, bit(r.truncated), JSON.stringify(r.audit),
         ],
+        true,
       );
     }
   }
 
   async listObjectRows(runId: string): Promise<ObjectRow[]> {
-    const rows = await this.sql.select<ObjectRowRow>(`SELECT ${ROW_COLUMNS} FROM object_results WHERE run_id = ? ORDER BY seq, obj_key`, [runId]);
+    const rows = await this.read<ObjectRowRow>(`SELECT ${ROW_COLUMNS} FROM object_results WHERE run_id = ? ORDER BY seq, obj_key`, [runId]);
     return rows.map(rowOf);
   }
 
   async getObjectResult(runId: string, objType: ObjType, objName: string): Promise<ObjectResult | null> {
-    const rows = await this.sql.select<ObjectResultRow>(
+    const rows = await this.read<ObjectResultRow>(
       `SELECT ${ROW_COLUMNS}, truncated, audit FROM object_results WHERE run_id = ? AND obj_key = ?`, [runId, objKey(objType, objName)],
     );
     const r = rows[0];
@@ -388,11 +465,12 @@ export class SqlStore implements Store {
     await this.write(
       `INSERT INTO decisions (${DECISION_COLUMNS}, obj_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [d.id, d.runId, d.objType, d.objName, d.decision, d.accountId, d.decidedAt, d.comment, bit(d.selfApproval), objKey(d.objType, d.objName)],
+      false,
     );
   }
 
   async listDecisions(runId: string): Promise<Decision[]> {
-    const rows = await this.sql.select<DecisionRow>(`SELECT ${DECISION_COLUMNS} FROM decisions WHERE run_id = ? ORDER BY decided_at, decision_id`, [runId]);
+    const rows = await this.read<DecisionRow>(`SELECT ${DECISION_COLUMNS} FROM decisions WHERE run_id = ? ORDER BY decided_at, decision_id`, [runId]);
     return rows.map(decisionOf);
   }
 
@@ -400,7 +478,7 @@ export class SqlStore implements Store {
     const n = limitOf(limit);
     if (n === 0) return [];
     const key = objKey(objType, objName);
-    const runs = await this.sql.select<HistoryRow & { obj_name: string; obj_type: string }>(
+    const runs = await this.read<HistoryRow & { obj_name: string; obj_type: string }>(
       "SELECT r.run_id, r.issue_id, r.issue_key, r.finished_at, r.is_demo, r.demo_step, o.verdict, o.obj_type, o.obj_name " +
         "FROM object_results o JOIN runs r ON r.run_id = o.run_id " +
         `WHERE o.obj_key = ? AND r.status = 'done' AND r.run_id <> ? ORDER BY r.finished_at DESC, r.run_id DESC LIMIT ${n}`,
@@ -408,7 +486,7 @@ export class SqlStore implements Store {
     );
     const found = runs.filter((r) => r.obj_type === objType && r.obj_name === objName);
     if (found.length === 0) return [];
-    const decisions = await this.sql.select<DecisionRow>(
+    const decisions = await this.read<DecisionRow>(
       `SELECT ${DECISION_COLUMNS} FROM decisions WHERE obj_key = ? AND run_id IN (${found.map(() => "?").join(", ")})`,
       [key, ...found.map((r) => r.run_id)],
     );
@@ -429,7 +507,7 @@ export class SqlStore implements Store {
   }
 
   async getSettings(projectId: string): Promise<Settings> {
-    const rows = await this.sql.select<SettingsRow>(
+    const rows = await this.read<SettingsRow>(
       "SELECT project_id, independent_approval, confluence_space_id FROM settings WHERE project_id = ?", [projectId],
     );
     const r = rows[0];
@@ -443,6 +521,7 @@ export class SqlStore implements Store {
       "INSERT INTO settings (project_id, independent_approval, confluence_space_id) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE " +
         "independent_approval = VALUES(independent_approval), confluence_space_id = VALUES(confluence_space_id)",
       [s.projectId, bit(s.independentApproval), s.confluenceSpaceId],
+      true,
     );
   }
 }

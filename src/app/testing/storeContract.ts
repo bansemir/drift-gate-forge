@@ -13,6 +13,7 @@
 // real store). With the prefix "contract-" an id has 21 characters, within the schema's 32. The one
 // name without the prefix is the wave-level acknowledgement's empty name, a decision key and no object.
 import type { ObjectAudit, ObjectVerdict, ObjType, WaveConfig } from "../../engine";
+import { MAX_OBJECT_BYTES, requestBytes } from "../domain/storageFit";
 import type { AuditHeader, Decision, ObjectResult, ObjectRow, Run, Settings } from "../domain/types";
 import type { FailPatch, FinishPatch, HistoryEntry, Store } from "../ports";
 
@@ -70,8 +71,8 @@ const copyOf = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const INTL = String.fromCodePoint(0xe4, 0xf6, 0xfc, 0xdf, 0x20ac, 0x4e2d, 0x1f600);
 /** Quotes, a backslash, the LIKE wildcards, a pipe, a line break and a tab: what SQL text and JSON must escape. */
 const TRICKY = `'q' "dq" \\b %_ |\n\tend`;
-/** The per-object storage limit in UTF-8 bytes (ruling F8; Task 6 names it MAX_OBJECT_BYTES). */
-const STORAGE_LIMIT_BYTES = 900_000;
+/** The per-object storage limit (ruling F8), counted as the statement's request carries the audit (ruling P15, plan 2, Task 8). */
+const STORAGE_LIMIT_BYTES = MAX_OBJECT_BYTES;
 
 const CONFIG: WaveConfig = { wave_name: "wave", producer: "unknown", target_release: "pce_2023", policy_profile: "default", language: "en" };
 
@@ -490,12 +491,12 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
   ["an audit just under the storage limit round-trips", async (c) => {
     const run = done(c, c.id(), at(2));
     await create(c, run);
-    // two-byte characters: the limit is in UTF-8 bytes, and the JSON text has about half as many characters
+    // two-byte characters: the limit is in UTF-8 bytes of the request, and the JSON text has about half as many characters
     const bigName = c.obj("ZCL_BIG");
     const big = result(run.id, 0, "CLAS", bigName, {
       truncated: true, audit: audit("CLAS", bigName, "review", String.fromCodePoint(0xe4).repeat(440_000)),
     });
-    const bytes = new TextEncoder().encode(JSON.stringify(big.audit)).length;
+    const bytes = requestBytes(big.audit);
     ok(bytes > STORAGE_LIMIT_BYTES - 20_000 && bytes < STORAGE_LIMIT_BYTES, `the test audit has ${bytes} bytes`);
     await c.s.replaceObjectResults(run.id, [big]);
     eq(await c.s.getObjectResult(run.id, "CLAS", bigName), big, "the large result");

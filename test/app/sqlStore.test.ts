@@ -5,9 +5,11 @@
 import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import {
-  deleteByPrefix, duplicateKey, isMissingTable, isTransientConflict, objKey, SqlStore, sqlErrorInfo, startsWithPattern,
+  deleteByPrefix, duplicateKey, isMissingTable, isTransientConflict, isTransportFailure, objKey, SqlStore, sqlErrorInfo, startsWithPattern,
   type SqlExecutor, type SqlValue,
 } from "../../src/app/adapters/sqlStore";
+import { makeDeps } from "../../src/app/testing/fakes";
+import { executeRun } from "../../src/app/usecases/executeRun";
 import { MIGRATIONS } from "../../src/app/forge/migrations";
 import type { Decision, ObjectResult, Run } from "../../src/app/domain/types";
 import { defaultWaveConfig } from "../../src/engine";
@@ -54,7 +56,9 @@ const conflict = () => sqlError(9007, "ER_UNKNOWN", "Write conflict, txnStartTS=
 const missing = () => sqlError(1146, "ER_NO_SUCH_TABLE", "Table 'forge_db.settings' doesn't exist");
 
 const noPause = async () => {};
-const store = (sql: FakeSql, migrate: () => Promise<unknown> = async () => []) => new SqlStore({ sql, migrate, pause: noPause });
+const store = (sql: FakeSql, migrate: () => Promise<unknown> = async () => []) => new SqlStore({ sql, migrate, pause: noPause, log: () => {} });
+/** What the runtime's fetch throws when the connection is gone (seen on the site after a long engine call). */
+const fetchFailed = () => new TypeError("fetch failed");
 
 function run(over: Partial<Run> = {}): Run {
   return {
@@ -309,5 +313,90 @@ describe("ready and the migrations", () => {
     expect(runs).toMatch(/demo_step TINYINT NULL/);
     expect(runs).toMatch(/active_issue_id VARCHAR\(32\) NULL, UNIQUE KEY uq_runs_active \(active_issue_id\)/);
     expect(MIGRATIONS[4]![1]).toMatch(/obj_type VARCHAR\(8\) NOT NULL, obj_name VARCHAR\(1024\) NOT NULL/);
+  });
+});
+
+/** The row of `run` as Forge SQL answers it (TINYINT as numbers, JSON columns as text). */
+function rowOfRun(r: Run): Record<string, unknown> {
+  return {
+    run_id: r.id, issue_id: r.issueId, issue_key: r.issueKey, project_id: r.projectId, status: r.status, is_demo: r.isDemo ? 1 : 0,
+    demo_step: r.demoStep, started_by: r.startedBy, started_at: r.startedAt, claimed_at: r.claimedAt, finished_at: r.finishedAt,
+    config: JSON.stringify(r.config), old_attachment_id: r.oldAttachmentId, new_attachment_id: r.newAttachmentId, old_name: r.oldName,
+    new_name: r.newName, sha256_old: r.sha256Old, sha256_new: r.sha256New, identical_inputs: r.identicalInputs ? 1 : 0,
+    catalog_version: r.catalogVersion, engine_version: r.engineVersion, wave_verdict: r.waveVerdict,
+    audit_header: r.auditHeader === null ? null : JSON.stringify(r.auditHeader), error_code: r.errorCode, error_en: r.errorEn,
+    error_de: r.errorDe, record_attachment_id: r.recordAttachmentId, record_page_id: r.recordPageId,
+  };
+}
+
+describe("a request lost in transport (ruling P17)", () => {
+  const done = { status: "done" as const, finishedAt: "t9", sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "fail" as const, auditHeader: null, errorCode: null, errorEn: "", errorDe: "" };
+
+  test("only the runtime's lost requests count: fetch failed, or a socket error as the cause", () => {
+    expect(isTransportFailure(fetchFailed())).toBe(true);
+    expect(isTransportFailure(Object.assign(new Error("other"), { cause: { code: "ECONNRESET" } }))).toBe(true);
+    expect(isTransportFailure(new Error("fetch failed"))).toBe(false);
+    expect(isTransportFailure(conflict())).toBe(false);
+    expect(isTransportFailure("fetch failed")).toBe(false);
+  });
+
+  test("a read and an upsert are sent once more; a second loss is passed on", async () => {
+    const reads = new FakeSql().on(/FROM runs WHERE run_id/, fetchFailed()).on(/FROM runs WHERE run_id/, [rowOfRun(run({ status: "done" }))]);
+    expect(await store(reads).getRun("r1")).toMatchObject({ id: "r1", status: "done" });
+    expect(reads.calls).toHaveLength(2);
+    const upserts = new FakeSql().on(/^INSERT INTO object_results/, fetchFailed());
+    const r = { runId: "r1", seq: 0, objType: "CLAS" as const, objName: "Z", change: "new" as const, verdict: "pass" as const, fails: 0, reviews: 0, infos: 0, notAudited: false, fileHashOld: "", fileHashNew: "h", truncated: false, audit: {} as never };
+    await store(upserts).replaceObjectResults("r1", [r, { ...r, objName: "Y" }]);
+    expect(upserts.calls).toHaveLength(3);
+    expect(upserts.calls[1]!.params).toEqual(upserts.calls[0]!.params);
+    const twice = new FakeSql().on(/^INSERT INTO settings/, fetchFailed()).on(/^INSERT INTO settings/, fetchFailed());
+    await expect(store(twice).saveSettings({ projectId: "p", independentApproval: true, confluenceSpaceId: null })).rejects.toThrow(/fetch failed/);
+  });
+
+  test("finish sent again: applied by the lost request is true (not 'ended meanwhile'), ended by a stale fail is false", async () => {
+    const second = new FakeSql().on(/^UPDATE runs SET status = \?/, fetchFailed()).on(/^UPDATE runs SET status = \?/, 1);
+    expect(await store(second).finishRun("r1", done)).toBe(true);
+    const lostButApplied = new FakeSql().on(/^UPDATE runs SET status = \?/, fetchFailed()).on(/^UPDATE runs SET status = \?/, 0)
+      .on(/FROM runs WHERE run_id/, [rowOfRun(run({ status: "done", finishedAt: "t9", sha256Old: "a", sha256New: "b", waveVerdict: "fail" }))]);
+    expect(await store(lostButApplied).finishRun("r1", done)).toBe(true);
+    const staleFailed = new FakeSql().on(/^UPDATE runs SET status = \?/, fetchFailed()).on(/^UPDATE runs SET status = \?/, 0)
+      .on(/FROM runs WHERE run_id/, [rowOfRun(run({ status: "failed", finishedAt: "t5", errorCode: "run_interrupted" }))]);
+    expect(await store(staleFailed).finishRun("r1", done)).toBe(false);
+    const lost = new FakeSql().on(/^UPDATE runs SET status = \?/, fetchFailed(), true);
+    await expect(store(lost).finishRun("r1", done)).rejects.toThrow(/fetch failed/);
+  });
+
+  test("a stale fail sent again reads its own write back; a claim, a create and a decision are never sent twice", async () => {
+    const patch = { finishedAt: "t9", errorCode: "run_not_started", errorEn: "e", errorDe: "d" };
+    const applied = new FakeSql().on(/^UPDATE runs SET status = 'failed'/, fetchFailed()).on(/^UPDATE runs SET status = 'failed'/, 0)
+      .on(/FROM runs WHERE run_id/, [rowOfRun(run({ status: "failed", finishedAt: "t9", errorCode: "run_not_started", errorEn: "e" }))]);
+    expect(await store(applied).failStaleRun("r1", "limit", patch)).toBe(true);
+    for (const [match, call] of [
+      [/^UPDATE runs SET status = 'running'/, (s: SqlStore) => s.claimRun("r1", "t")],
+      [/^INSERT INTO runs/, (s: SqlStore) => s.createRun(run())],
+      [/^INSERT INTO decisions/, (s: SqlStore) => s.appendDecision({ id: "d", runId: "r1", objType: "CLAS", objName: "Z", decision: "approved", accountId: "a", decidedAt: "t", comment: "", selfApproval: false })],
+    ] as const) {
+      const sql = new FakeSql().on(match, fetchFailed());
+      await expect(call(store(sql))).rejects.toThrow(/fetch failed/);
+      expect(sql.calls).toHaveLength(1);
+    }
+  });
+
+  test("executeRun: the first statement after the engine call is lost, the upsert is sent again and the run ends done", async () => {
+    const deps = makeDeps();
+    const queued = run({ id: "r1", isDemo: true, demoStep: 1, oldAttachmentId: null, newAttachmentId: null, startedAt: deps.clock.now() });
+    const sql = new FakeSql()
+      .on(/FROM runs WHERE run_id/, [rowOfRun(queued)])
+      .on(/^UPDATE runs SET status = 'running'/, 1)
+      .on(/^INSERT INTO object_results/, fetchFailed());
+    const logged: string[] = [];
+    const s = new SqlStore({ sql, migrate: async () => [], pause: noPause, log: (event) => void logged.push(event) });
+    expect(await executeRun({ ...deps, store: s }, "r1")).toBe("done");
+    const upserts = sql.calls.filter((c) => /^INSERT INTO object_results/.test(c.statement));
+    expect(upserts).toHaveLength(12); // the demo's 11 objects, the first sent twice
+    expect(upserts[1]!.params).toEqual(upserts[0]!.params);
+    expect(sql.calls.find((c) => /^UPDATE runs SET status = \?/.test(c.statement))!.params[0]).toBe("done");
+    expect(logged).toEqual(["sql_resent_after_transport_failure"]);
+    expect(deps.log.entries).toEqual([]);
   });
 });

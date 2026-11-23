@@ -248,6 +248,12 @@ export const COST_SHAPES: readonly CostShape[] = [
   longKeys(200, "longkeys200"),
   longKeys(800, "longkeys800"),
   longKeys(2_400, "longkeys2400"),
+  {
+    // ruling P15: 0.8 MB of JSON in the column, 1.6 MB in the request, which Forge SQL refuses; stored with shortened excerpts
+    id: "backslash200k",
+    describe: "one PROG whose SELECT with a literal of 200,000 backslashes loses a WHERE conjunct (DR-DB-002)",
+    build: oneProgram((side) => `REPORT z.\nDATA lt TYPE STANDARD TABLE OF aufk.\nSELECT * FROM aufk INTO TABLE @lt WHERE werks = '${"\\".repeat(200_000)}'${side === "old" ? " AND auart = 1" : ""}.\n`),
+  },
   execSqlLine(256 * 1024, "execsql256k"),
   execSqlLine(1024 * 1024, "execsql1m"),
   execSqlLine(10 * 1024 * 1024, "execsql10m"),
