@@ -16,13 +16,13 @@ Jira's navigation calls a project a "space". The app's own texts say "project". 
 - To change the app's settings: permission to administer the space (a project admin or a Jira admin).
 - For the agent (optional): Rovo on the site.
 - For the demo: nothing else. No SAP system is needed; the app brings its own sample archives.
-- For your own run: two ZIP exports of the same ABAP package made with abapGit, one from before the AI change and one from after it. Each file may be at most 20 MB.
+- For your own run: two ZIP exports of the same ABAP package made with abapGit, one from before the AI change and one from after it. Each file may be at most 20 MiB.
 
 ## Install
 
 1. Open the installation link that comes with this submission.
 2. Choose your Jira site and confirm the installation.
-   - The app asks for two permissions: `read:jira-work` and `write:jira-work`.
+   - The app declares two permissions: `read:jira-work` and `write:jira-work`. The consent screen may also list `offline_access`.
    - It reads work items and their attachments. It writes to work items in two ways only: a gate status property (`aiGate`) and the acceptance record, a Markdown file it attaches.
    - Expected: the installation finishes without an error.
 3. Open any work item in the space you want to use.
@@ -102,7 +102,7 @@ The validator's message is in English. It always names the counts of failed obje
 
 ## Try your own archives
 
-1. In abapGit, export the package as a ZIP file twice: once before the AI change and once after it. Use the same package both times. Each file may be at most 20 MB.
+1. In abapGit, export the package as a ZIP file twice: once before the AI change and once after it. Use the same package both times. Each file may be at most 20 MiB.
 2. Attach both ZIP files to a work item.
 3. In the "Drift Gate" panel, find the form "Audit two attachments". If the work item already has a run, select "Start a new run" to show it.
    - If the lists are empty, the panel says "This work item has no .zip attachment yet." The lists update when the work item changes; otherwise reload the page.
@@ -125,7 +125,7 @@ What the panel tells you about your pair:
 
 - Two identical archives: "The before and after archives are identical. Nothing was changed between them."
 - No audited object in the pair: "This run audited no object". Check the archives. If that is what you expect, a person who may decide selects "Acknowledge: nothing was audited".
-- An archive the app cannot use (not a .zip file, larger than 20 MB, or unreadable): the panel refuses the start, or the run fails, and the panel says what to do.
+- An archive the app cannot use (not a .zip file, larger than 20 MiB, or unreadable): the panel refuses the start, or the run fails, and the panel says what to do.
 - Files of types the audit does not cover are listed with the type "UNKNOWN" and "not audited". They need no decision.
 
 ## Connect Confluence (optional)
@@ -165,7 +165,7 @@ What the audit is:
 
 Inputs:
 
-- Each archive: at most 20 MB, at most 100 MB unpacked, at most 5,000 files.
+- Each archive: at most 20 MiB (20,971,520 bytes), at most 100 MiB unpacked, at most 5,000 files. The panel's messages call the first limit "20 MB".
 - Attachment names longer than 255 characters are refused before a run. Rename the file and attach it again.
 - Object names and file paths longer than 1,024 characters end the run with an error.
 
@@ -173,7 +173,7 @@ Runs on Forge:
 
 - A run has at most 15 minutes and 1,024 MB of memory. A package near the upload limit (4,000 programs, about 100 MB of source) took about four minutes. Some shapes exceed the limits, for example a single statement of 20 million characters, or hundreds of thousands of identical statements in one object. The platform then ends the run, and the run is not accepted.
 - A run the platform ended shows "The audit is running." until it is 17 minutes old. Then the panel shows it as interrupted ("The run did not finish."). The gate stays blocked, and a new run can start.
-- Every finished run must stay readable. A run fails with "The result is too large to store." when its object list would exceed about 3 MB, or its panel answer about 4 MB. With short names that is about 6,600 objects, more than the 5,000 files an archive may hold; very long names or paths reach it sooner. One object with very many findings can reach it too.
+- Every finished run must stay readable. A run fails with "The result is too large to store." when its object list would exceed about 3 MiB, or its panel answer about 4 MB. With short names that is about 6,600 objects, more than the 5,000 files an archive may hold; very long names or paths reach it sooner. One object with very many findings can reach it too.
 
 Demo runs and identical archives:
 
@@ -257,7 +257,7 @@ A project admin switched off "Allow demo runs". The panel then offers no demo, a
 Check that the app is installed on this site. Use Jira's workflow editor that has the "Rules" panel, and look under "Validate details".
 
 **The agent is not in Rovo's agent switcher.**
-Search for "Drift Gate". If it is still missing, enable it in Rovo's list of agents.
+Search for "Drift Gate" in the agent switcher. The agent is listed under that name.
 
 **"The record has not arrived yet."**
 Reload the page in a moment. If it still does not appear, attach it again.

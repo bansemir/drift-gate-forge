@@ -2108,7 +2108,7 @@ Decisions (mine):
 
 | # | Check | Expected | Result |
 |---|---|---|---|
-| 1 | The app in the second project | The app appears in the second project; no error; the scopes match the manifest | **ok.** The app is present in GEC through the development installation, with no error. The consent lists `offline_access`, `read:jira-work` and `write:jira-work`: the manifest's two scopes, plus the `offline_access` the platform adds to every consent. |
+| 1 | The app in the second project | The app appears in the second project; no error; the scopes match the manifest | **ok.** The app is present in GEC through the development installation, with no error. The consent lists `offline_access`, `read:jira-work` and `write:jira-work`: the manifest's two scopes, and `offline_access`, observed on the consent screen (not in the manifest). |
 | 2 | Open a work item in a company-managed project | The panel shows the empty state with the demo-run button | **ok.** GEC-1 "Drift Gate tour": the apps button "View app actions" > "Drift Gate" opens the panel. It shows NO RUN and the demo button. |
 | 3 | Run the demo | A result within 60 seconds; the wave verdict and the per-object verdicts equal `golden/calls/run_audit.jsonl`, record `extra:wave:demo` | **ok.** The result came in 10 s or less. Wave FAIL, 11 objects, every verdict equal to the golden record `extra:wave:demo`. |
 | 4 | Open a FAIL object and a REVIEW object | Findings with rule id, title, location and both excerpts | **ok.** `ZCL_PM_AUTH` (FAIL) shows `DR-AUTH-001` with its title, file and line, the "Before" excerpt, a documentation link and the FAIL decision text. `ZCL_PM_COST_CALC` (FAIL, `DR-SUP-001`) shows "Before" and "After". `ZCL_PM_UTIL` (REVIEW) offers "Approve" and "Reject". A finding about a removed statement has only its "Before" excerpt, as the engine reports it. This found a defect in SETUP.md (below). |
@@ -2125,7 +2125,7 @@ Decisions (mine):
 | # | Check | Result |
 |---|---|---|
 | E1 | A pair of about 19 MB attached and audited (the download through `requestJira`) | **OPEN.** Waits for the user to attach the `bulk1000-old.zip` / `bulk1000-new.zip` pair (19,271,331 and 19,274,325 bytes) to a work item. The browser tool uploads at most 10 MB. Until then, the download of an archive near the 20 MB limit is not measured on Forge. |
-| E2 | A run of 1,000 objects through panel paging, the modal, the validator, the record and the agent | **ok**, from the fix wave's site re-check on CCR-5 (development 5.14.0, recorded under phase 1 above): 50 panel pages, the modal, the validator with counts, and a record of 1.6 MB. The agent was not asked about that run. Its actions cap the objects and findings they list (`MAX_AGENT_OBJECTS`, `MAX_AGENT_FINDINGS`), but its answers were checked on the demo runs only. Not re-run on GEC. |
+| E2 | A run of 1,000 objects through panel paging, the modal, the validator, the record and the agent | **ok.** Panel, modal, validator and record: from the fix wave's site re-check on CCR-5 (development 5.14.0, recorded under phase 1 above): 50 panel pages, the modal, the validator with counts, and a record of 1.6 MB. The agent: the coordinator, 2026-11-23 at 18:45 CET (development 5.15.0), on CCR-5's run of 1,000 objects. The Rovo starter "Why is this work item blocked?" answered with 1,000 objects, 250 FAIL, 250 REVIEW and 500 PASS, with example rule ids `DR-DB-002` and `DR-AUTH-001` and file and line locations, and no code. The answer took about 30 s. Not re-run on GEC. |
 | E3 | A viewer without edit permission | **OPEN.** Waits for the user to invite a second user. The demo site's sample users have no credentials. The code path is covered by the unit tests and the binding test of Task 9. |
 | E4 | The German UI, including Jira's German name of the permission "Transition issues" | **OPEN.** Waits for the user to switch their Jira language to German. That check also settles "weiterschalten" (`de-DE.json` lines 54, 204 and 210; ruling P32): if Jira's term differs, the three strings follow it. |
 
@@ -2136,3 +2136,14 @@ Open rows are not "ok". Each waits for what its row names.
 **The SETUP defect (row 4).** Tour step 3 promised "the code under "Before" and "After"" for `ZCL_PM_AUTH`. Its finding (`DR-AUTH-001`, a removed AUTHORITY-CHECK) has only a "Before" excerpt. The step now says that a removed statement has only "Before", and points to `ZCL_PM_COST_CALC` (`DR-SUP-001`), whose finding shows both. No other sentence of the guide promised both excerpts (checked by searching for "Before", "After" and "excerpt"). This is a docs-only change, with no test.
 
 **Verification (phase 2).** The brief's step 3, with eligibility against development: `npm test`, `npm run typecheck`, `npm run lint`, `npm run forge:lint`, `npx forge eligibility -e development` (5.15.0 eligible), `git -C /Library/Vibes/toolkit/abap-drift-auditor status --short` (empty); the byte check is empty. There was no deployment: only `docs/` changed, and 5.15.0 is what was checked. Not merged, not pushed; the coordinator decides on the merge.
+
+### Fix round 1 (Task 14 review; docs only)
+
+The review approved Task 14 with six Minors. Minors 1 to 5 are fixed here. Minor 6, a prompt sentence on `not_compared`, stays deferred: the coordinator's decision, since the value is self-descriptive and the panel says "not compared".
+1. `docs/SETUP.md`, Install step 2: the app declares two permissions, and the consent screen may also list `offline_access`, as observed in row 1.
+2. Phase 2 row 1 above: `offline_access` is recorded as observed on the consent screen, without an unsourced explanation.
+3. `docs/SETUP.md` gives the input limits as the code has them: 20 MiB per archive (20,971,520 bytes) and 100 MiB unpacked. This applies in "What you need", "Try your own archives" and "Known limits", which also says that the panel's messages call the first limit "20 MB". The listing budget is "about 3 MiB"; the panel's budget is 4,000,000 bytes and stays "about 4 MB".
+4. `docs/SETUP.md` Troubleshooting, "The agent is not in Rovo's agent switcher": only what was observed remains (search for "Drift Gate" in the switcher). The unobserved Enable step is dropped.
+5. E2 above: the agent part was verified on CCR-5's run of 1,000 objects (the coordinator, 2026-11-23 18:45 CET), so E2 is fully ok.
+
+Checks: `npm run lint` exit 0; the byte check prints nothing; no code changed, so no test run and no deploy.
