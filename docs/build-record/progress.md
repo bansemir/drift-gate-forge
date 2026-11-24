@@ -2558,3 +2558,5 @@ Mutation checks: each of these, restored from a copy afterwards, turned at least
 - The GEC-1 record page (4456450) is gone from `ZCL_PM_UTIL`'s Context tab, and "Design notes" stays.
 - If Confluence refuses the id clause, the fallback is the client-side filter with an over-fetch.
 - The store contract on the site (`diag` `storeContract`) now has one more check.
+
+**Deployed:** `bfe3afa` as development 6.9.0, a minor version (no prompt, no new scope); the installation 399f8f70 stays up to date at major version 6.
