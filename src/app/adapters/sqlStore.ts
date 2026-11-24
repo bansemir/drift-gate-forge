@@ -34,7 +34,7 @@ import { createHash } from "node:crypto";
 import { sql, type UpdateQueryResponse } from "@forge/sql";
 import type { ObjectAudit, ObjectChange, ObjectVerdict, ObjType } from "../../engine";
 import { objectKey } from "../domain/gate";
-import type { AuditHeader, Decision, DecisionKind, ObjectResult, ObjectRow, RecordPageNotice, Run, RunStatus, Settings, SettingsPatch } from "../domain/types";
+import type { AuditHeader, Decision, DecisionKind, ObjectResult, ObjectRow, RecordPageNotice, RecordVersion, Run, RunStatus, Settings, SettingsPatch } from "../domain/types";
 import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry, RecordPatch, Store } from "../ports";
 import { applyMigrationsOnce } from "../forge/migrations";
 
@@ -169,6 +169,7 @@ interface HistoryRow {
   run_id: string; issue_id: string; issue_key: string; finished_at: string | null; is_demo: number | string;
   demo_step: number | string | null; verdict: string;
 }
+interface RecordVersionRow { run_id: string; version: number | string; digest: string; prev_digest: string; created_at: string }
 interface SettingsRow { project_id: string; independent_approval: number | string; allow_demo_runs: number | string; confluence_space_id: string | null }
 
 /** The columns a run is read with: every column of a Run but `audit_header` (getRunHeader reads it). */
@@ -195,8 +196,8 @@ export const PREVIOUS_DONE_RUN_SQL =
   "WHERE r.issue_id = ? AND r.status = 'done' AND (r.started_at < b.started_at OR (r.started_at = b.started_at AND r.run_id < b.run_id)) " +
   "ORDER BY r.started_at DESC, r.run_id DESC LIMIT 1";
 
-/** ready()'s probe: the column of the last migration (migrations.ts v014_object_results_findings_hash, plan 3, Task 5). */
-export const READY_PROBE = "SELECT findings_hash FROM object_results LIMIT 1";
+/** ready()'s probe: the table of the last migration (migrations.ts v015_record_versions, plan 3, Task 7). */
+export const READY_PROBE = "SELECT run_id FROM record_versions LIMIT 1";
 
 const flag = (v: number | string): boolean => Number(v) !== 0;
 /** A project without saved settings: both toggles on, no Confluence space. */
@@ -381,12 +382,12 @@ export class SqlStore implements Store {
   }
 
   /**
-   * True when the schema is there: the column of the last migration (READY_PROBE;
-   * `object_results.findings_hash` since plan 3, Task 5) can be read, and the runner applies the migrations in
+   * True when the schema is there: what the last migration creates (READY_PROBE; the table
+   * `record_versions` since plan 3, Task 7) can be read, and the runner applies the migrations in
    * order, so every earlier one is there too. When it cannot ("table doesn't exist", or "unknown
    * column" on an installation whose last migration is not applied yet), the migrations are applied
    * once (idempotent by name, at most one run at a time in this process) and the answer is whether
-   * the column is there afterwards. A failure of the migration is logged and answers false (the
+   * it is there afterwards. A failure of the migration is logged and answers false (the
    * panel says it is setting up).
    */
   async ready(): Promise<boolean> {
@@ -596,6 +597,31 @@ export class SqlStore implements Store {
     return [...new Set(rows.map((r) => r.record_page_id ?? "").filter((id) => id !== ""))];
   }
 
+  /**
+   * One INSERT (plan 3, Task 7); a duplicate key, another version of that number, answers false. Never
+   * sent twice, as appendDecision: the record job reads the versions back when an append fails.
+   */
+  async appendRecordVersion(v: RecordVersion): Promise<boolean> {
+    try {
+      await this.write(
+        "INSERT INTO record_versions (run_id, version, digest, prev_digest, created_at) VALUES (?, ?, ?, ?, ?)",
+        [v.runId, v.version, v.digest, v.prevDigest, v.createdAt],
+        false,
+      );
+      return true;
+    } catch (err) {
+      if (duplicateKey(err)) return false;
+      throw err;
+    }
+  }
+
+  async listRecordVersions(runId: string): Promise<RecordVersion[]> {
+    const rows = await this.read<RecordVersionRow>(
+      "SELECT run_id, version, digest, prev_digest, created_at FROM record_versions WHERE run_id = ? ORDER BY version", [runId],
+    );
+    return rows.map((r) => ({ runId: r.run_id, version: int(r.version), digest: r.digest, prevDigest: r.prev_digest, createdAt: r.created_at }));
+  }
+
   async getSettings(projectId: string): Promise<Settings> {
     const rows = await this.read<SettingsRow>(
       "SELECT project_id, independent_approval, allow_demo_runs, confluence_space_id FROM settings WHERE project_id = ?", [projectId],
@@ -654,6 +680,7 @@ export async function deleteByPrefix(prefix: string, executor: SqlExecutor = for
   return {
     decisions: await executor.update("DELETE FROM decisions WHERE run_id LIKE ?", [p]),
     object_results: await executor.update("DELETE FROM object_results WHERE run_id LIKE ?", [p]),
+    record_versions: await executor.update("DELETE FROM record_versions WHERE run_id LIKE ?", [p]),
     runs: await executor.update("DELETE FROM runs WHERE run_id LIKE ?", [p]),
     settings: await executor.update("DELETE FROM settings WHERE project_id LIKE ?", [p]),
   };

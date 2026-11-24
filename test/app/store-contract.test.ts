@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { objectKey } from "../../src/app/domain/gate";
-import type { Decision, GateState, ObjectResult, ObjectRow, Run, Settings, SettingsPatch } from "../../src/app/domain/types";
+import type { Decision, GateState, ObjectResult, ObjectRow, RecordVersion, Run, Settings, SettingsPatch } from "../../src/app/domain/types";
 import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry } from "../../src/app/ports";
 import { counterIds, fakeJira, fakeQueue, fixedClock, makeDeps } from "../../src/app/testing/fakes";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
@@ -210,6 +210,30 @@ class FindingsHashLost extends MemoryStore {
   }
 }
 
+class VersionOverwritten extends MemoryStore {
+  // an upsert instead of an INSERT: a second version of a number replaces the first
+  override async appendRecordVersion(v: RecordVersion): Promise<boolean> {
+    let versions = this.recordVersions.get(v.runId);
+    if (!versions) this.recordVersions.set(v.runId, (versions = new Map()));
+    versions.set(v.version, structuredClone(v));
+    return true;
+  }
+}
+class VersionsAsText extends MemoryStore {
+  // the list ordered by the version as text (a VARCHAR column): 10 before 2
+  override async listRecordVersions(runId: string): Promise<RecordVersion[]> {
+    return (await super.listRecordVersions(runId)).sort((a, b) => (String(a.version) < String(b.version) ? -1 : 1));
+  }
+}
+class VersionsNotKept extends MemoryStore {
+  // an append that answers true and stores nothing
+  override async appendRecordVersion(): Promise<boolean> {
+    return true;
+  }
+}
+const VERSIONS = "record versions: one per version number of a run, listed by number (plan 3, Task 7)";
+const VERSION_JOB = "a record job appends one version per export, chained, and the record shows it (plan 3, Task 7)";
+
 const MUTANTS: [defect: string, make: () => MemoryStore, failing: string][] = [
   ["a second active run per issue", () => new SecondActiveRun(), "of two simultaneous creates for one issue exactly one succeeds"],
   ["a stale running run taken over by a claim", () => new StaleTakeover(), "claim succeeds only for a queued run"],
@@ -240,6 +264,10 @@ const MUTANTS: [defect: string, make: () => MemoryStore, failing: string][] = [
   ["a previous run read with its header", () => new PreviousWithHeader(), PREVIOUS],
   ["a decision's origin lost", () => new CarriedFromLost(), "decisions are append-only and ordered"],
   ["an object's findings hash lost", () => new FindingsHashLost(), "replaceObjectResults twice leaves one set"],
+  ["a record version overwritten by number", () => new VersionOverwritten(), VERSIONS],
+  ["record versions ordered as text", () => new VersionsAsText(), VERSIONS],
+  ["record versions not kept", () => new VersionsNotKept(), VERSIONS],
+  ["record versions not kept, through the record job", () => new VersionsNotKept(), VERSION_JOB],
 ];
 
 test.each(MUTANTS)("the contract catches %s", async (_defect, make, failing) => {

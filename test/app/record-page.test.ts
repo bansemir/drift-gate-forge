@@ -413,7 +413,7 @@ describe("the page's content", () => {
         expect(verifyText, lang).not.toContain(engineText(key, other));
       }
       // the method: the app's honesty boundary, the heuristic disclaimer, the Art. 4 sentence, the trademark line, in this order
-      const method = parse(body.slice(at(x.page.method), at(x.page.data))).text;
+      const method = parse(body.slice(at(x.page.method), at(x.dataHeading))).text;
       const order = [x.intro, engineText("disclaimer_heuristic", lang), engineText("disclaimer_art4", lang), x.trademark].map((t) => method.indexOf(t));
       expect(order.every((i) => i >= 0), lang).toBe(true);
       expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -586,7 +586,7 @@ describe("ruling P3-3 and the page's style (plan 3, Task 3)", () => {
     for (const lang of ["en", "de"] as const) {
       const x = buildRecordModel(run, objects, [], lang, ALLOWED).texts;
       const body = pageOf(run, objects, [], lang).body;
-      const method = parse(body.slice(body.indexOf(`<h2>${xmlEscape(x.page.method)}</h2>`), body.indexOf(`<h2>${xmlEscape(x.page.data)}</h2>`))).text;
+      const method = parse(body.slice(body.indexOf(`<h2>${xmlEscape(x.page.method)}</h2>`), body.indexOf(`<h2>${xmlEscape(x.dataHeading)}</h2>`))).text;
       expect(method, lang).toContain(x.page.bidiMarker);
       expect(x.page.bidiMarker, lang).toContain("<U+202E>");
     }

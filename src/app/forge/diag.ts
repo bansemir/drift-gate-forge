@@ -49,13 +49,17 @@
 //   the dev queue, whose consumer has an action's size; objectCost.ts. The figures are in the log
 //   lines `object_cost_start` and `object_cost`. It writes nothing and reads nothing), and since its
 //   phase 2a `objectCostSweep` (one chain of ascending sizes per shape that did not finish at 200,000
-//   characters on the site, SWEEP_SIZES or the payload's `sizes`; objectCost.ts says why chains).
+//   characters on the site, SWEEP_SIZES or the payload's `sizes`; objectCost.ts says why chains);
+// - since plan 3, Task 7: `recordChain` (reads only: the record versions of the run `runId`, or else of
+//   the current work item's latest run, verifyChain over them, and whether the latest version's digest
+//   is the one the run's current decisions give, which a decision made after that record changes).
 import { randomBytes } from "node:crypto";
 import { CATALOG_VERSION, defaultWaveConfig, ENGINE_VERSION } from "../../engine";
 import { deleteByPrefix, forgeSql, objKey, SqlStore, type SqlExecutor } from "../adapters/sqlStore";
 import { enqueueObjectCost, ForgeJobQueue } from "../adapters/jobQueue";
 import { describeInstallation, ForgeConfluenceGateway, readInstallation } from "../adapters/confluenceGateway";
 import { ForgeJiraGateway, readProjectAdmin, type ProjectAdminReadResult, type UploadVariant } from "../adapters/jiraGateway";
+import { decisionsDigest, recordVersionDigest, verifyChain } from "../domain/recordChain";
 import type { Actor, Run } from "../domain/types";
 import type { Deps, Store } from "../ports";
 import { runStoreContract } from "../testing/storeContract";
@@ -197,6 +201,8 @@ export async function runDiag(payload: unknown, context: DiagContext | undefined
         return await objectCostCheck(env, p.shape, p.chars);
       case "objectCostSweep":
         return await objectCostSweep(env, p.sizes);
+      case "recordChain":
+        return await recordChainCheck(env, context, p.runId);
       default:
         return { ok: false, error: `unknown check ${JSON.stringify(p.check ?? null)}` };
     }
@@ -451,6 +457,29 @@ async function attachCheck(env: DiagEnv, context: DiagContext, variant: unknown)
   const filename = `drift-gate-diag-${variant}.md`;
   const attachmentId = await env.gateway(variant).attachText(issue.id, filename, DIAG_ATTACH_TEXT);
   return { ok: true, issueKey: issue.key, variant, filename, attachmentId, bytes: new TextEncoder().encode(DIAG_ATTACH_TEXT).length };
+}
+
+/**
+ * The record chain of a run (plan 3, Task 7): the run `runId`, or without one the current work item's
+ * latest run; its versions, verifyChain's answer over them and whether the latest version's digest is
+ * the one the run's current decisions give (null without a version). Reads only.
+ */
+async function recordChainCheck(env: DiagEnv, context: DiagContext, runIdInput: unknown) {
+  const { store } = env.deps();
+  let runId = str(runIdInput);
+  if (runId === null) {
+    const issue = issueFromContext(context);
+    if (!issue) return { ok: false, error: "the context names no work item" };
+    runId = (await store.latestRunForIssue(issue.id))?.id ?? null;
+    if (runId === null) return { ok: true, found: false };
+  }
+  if (runId.length > 64) return { ok: false, error: "runId must be a run id" };
+  const [versions, decisions] = await Promise.all([store.listRecordVersions(runId), store.listDecisions(runId)]);
+  const last = versions.at(-1);
+  return {
+    ok: true, found: true, runId, chain: verifyChain(versions), versions,
+    latestMatchesCurrentDecisions: last === undefined ? null : recordVersionDigest(runId, last.version, last.prevDigest, decisionsDigest(decisions)) === last.digest,
+  };
 }
 
 async function readRun(env: DiagEnv, runId: unknown) {

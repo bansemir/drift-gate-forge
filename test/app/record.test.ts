@@ -687,6 +687,9 @@ describe("the record page in Confluence (plan 3, Task 3)", () => {
     expect(big.jira.linked).toEqual([]);
     expect(await big.store.getRun(other)).toMatchObject({ recordPageId: null, recordNotice: "page_too_large" });
     expect(big.log.entries.map((e) => e.event)).toContain("record_page_too_large");
+    // plan 3, Task 7: a page that fits no level is not attempted, so the attachment's record version is appended
+    expect((await big.store.listRecordVersions(other)).map((v) => v.version)).toEqual([1]);
+    expect(big.jira.attached[0]!.text).toContain(`Record digest (SHA-256): ${(await big.store.listRecordVersions(other))[0]!.digest}`);
   });
 
   test("the version message stays within the budget's reserve", async () => {

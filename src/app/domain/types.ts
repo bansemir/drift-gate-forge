@@ -100,6 +100,14 @@ export interface Decision {
   accountId: string; decidedAt: string; comment: string; selfApproval: boolean; carriedFrom: string | null;
 }
 
+/**
+ * One version of a run's record (plan 3, Task 7; domain/recordChain.ts): the n-th record export of the run
+ * (`version`, from 1), its digest (SHA-256 hex over the run, the version, `prevDigest` and the decisions
+ * the record showed) and the previous version's digest ("" for version 1), and when the record was
+ * written. Append-only, one per version number of a run (Store.appendRecordVersion).
+ */
+export interface RecordVersion { runId: string; version: number; digest: string; prevDigest: string; createdAt: string }
+
 /** `fails` counts FAIL objects, `rejected` and `openReviews` REVIEW objects (not findings). */
 export interface GateState {
   status: GateStatus; reason: GateReason; runId: string | null; waveVerdict: ObjectVerdict | null;

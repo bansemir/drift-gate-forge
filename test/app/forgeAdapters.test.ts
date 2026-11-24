@@ -21,6 +21,7 @@ import { isConfluenceNotConnected } from "../../src/app/domain/products";
 import { ForgeConfluenceGateway } from "../../src/app/adapters/confluenceGateway";
 import { DIAG_ATTACH_TEXT, runDiag, type DiagConfluence, type DiagContext, type DiagEnv } from "../../src/app/forge/diag";
 import { MAX_PAGE_REQUEST_BYTES } from "../../src/app/domain/recordPage";
+import { nextRecordVersion } from "../../src/app/domain/recordChain";
 import type { Run } from "../../src/app/domain/types";
 import type { Deps } from "../../src/app/ports";
 import { fakeConfluence, makeDeps, type TestDeps } from "../../src/app/testing/fakes";
@@ -273,7 +274,7 @@ describe("diag (ruling F28)", () => {
     const off = { ok: false, error: "diag is available in the development environment only, with DRIFT_GATE_DEV_CHECKS=on" };
     const checks = [
       "storeContract", "queue", "run", "cost", "sizeProbe", "readProbe", "varcharProbe", "migrations", "cleanup", "actor", "mirror", "attach", "forgeMirror", "projectAdmin",
-      "contexts", "confluenceProbe", "pageRenderProbe", "objectCost", "objectCostSweep",
+      "contexts", "confluenceProbe", "pageRenderProbe", "objectCost", "objectCostSweep", "recordChain",
     ];
     for (const environmentType of ["PRODUCTION", "STAGING", "development", undefined]) {
       for (const check of checks) expect(await runDiag({ check, shape: "demo", runId: "r" }, { ...DEV, environmentType }, e)).toEqual(off);
@@ -291,6 +292,30 @@ describe("diag (ruling F28)", () => {
     expect(e.contextProbes).toEqual([]);
     expect(e.objectCosts).toEqual([]);
     expect(deps.confluence.created).toEqual([]);
+  });
+
+  test("recordChain reads the record versions of the work item's latest run, or of runId, and verifies them (plan 3, Task 7)", async () => {
+    const deps = makeDeps();
+    const e = env(deps);
+    expect(await runDiag({ check: "recordChain" }, DEV, e)).toEqual({ ok: true, found: false });
+    const run: Run = {
+      id: "r7", issueId: "10001", issueKey: "CCR-1", projectId: "10000", status: "done", isDemo: false, demoStep: null, startedBy: "a",
+      startedAt: "2026-12-01T10:00:00.000Z", claimedAt: null, finishedAt: "2026-12-01T10:01:00.000Z", config: defaultWaveConfig(),
+      oldAttachmentId: null, newAttachmentId: null, oldName: "o.zip", newName: "n.zip", sha256Old: "a", sha256New: "b", identicalInputs: false,
+      catalogVersion: "c", engineVersion: "e", waveVerdict: "review", auditHeader: null, objectsTotal: 0, errorCode: null, errorEn: "", errorDe: "",
+      recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "",
+    };
+    await deps.store.createRun(run);
+    expect(await runDiag({ check: "recordChain" }, DEV, e)).toEqual({ ok: true, found: true, runId: "r7", chain: { ok: true }, versions: [], latestMatchesCurrentDecisions: null });
+    const v1 = nextRecordVersion("r7", [], [], "2026-12-01T10:02:00.000Z");
+    await deps.store.appendRecordVersion(v1);
+    expect(await runDiag({ check: "recordChain" }, DEV, e)).toMatchObject({ chain: { ok: true }, versions: [v1], latestMatchesCurrentDecisions: true });
+    await deps.store.appendDecision({
+      id: "d1", runId: "r7", objType: "CLAS", objName: "ZCL_A", decision: "approved", accountId: "a", decidedAt: "2026-12-01T10:03:00.000Z", comment: "", selfApproval: false, carriedFrom: null,
+    });
+    await deps.store.appendRecordVersion({ ...v1, version: 3, prevDigest: v1.digest });
+    expect(await runDiag({ check: "recordChain", runId: "r7" }, DEV, e)).toMatchObject({ chain: { ok: false, brokenAt: 3 }, latestMatchesCurrentDecisions: false });
+    expect(await runDiag({ check: "recordChain", runId: "x".repeat(65) }, DEV, e)).toEqual({ ok: false, error: "runId must be a run id" });
   });
 
   test("objectCost enqueues one event per shape of the single-object check at MAX_SOURCE_CHARS, or the one shape and size asked for (plan 3, Task 6; ruling F17)", async () => {

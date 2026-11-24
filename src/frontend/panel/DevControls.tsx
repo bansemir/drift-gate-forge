@@ -5,7 +5,8 @@
 // contexts and the Confluence probe, with a field for the space; since plan 3, Task 3 the page render
 // probe in its variants and the page size probe, with a field for the request bytes; since plan 3, Task 6
 // the single-object check's cost check, with a field for the characters per source, and in its phase 2a
-// the sweep of the two slow shapes, which reads the same field as a list of sizes). `dev` is true only in the DEVELOPMENT
+// the sweep of the two slow shapes, which reads the same field as a list of sizes; since plan 3, Task 7 the
+// record chain of the current run). `dev` is true only in the DEVELOPMENT
 // environment (ruling F28) AND with the Forge environment variable DRIFT_GATE_DEV_CHECKS set to "on"
 // for it (final fix wave, M14; src/app/forge/devChecks.ts); absent or any other value, the controls
 // are hidden on development too. Each control calls getPanel or the dev-only `diag` resolver, which
@@ -97,6 +98,9 @@ export function DevControls({ call, t }: { call: Call; t: T }) {
             </Button>
             <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.contract"), "diag", { check: "storeContract" })}>
               {t("panel.dev.contract")}
+            </Button>
+            <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.recordChain"), "diag", { check: "recordChain" })}>
+              {t("panel.dev.recordChain")}
             </Button>
             <Button spacing="compact" isDisabled={busy} onClick={() => run(t("panel.dev.attachBuffer"), "diag", { check: "attach", variant: "buffer" })}>
               {t("panel.dev.attachBuffer")}

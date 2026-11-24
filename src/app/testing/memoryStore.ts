@@ -5,7 +5,7 @@
 // fields are protected so that a test can derive a deliberately broken store from this one.
 import type { ObjType } from "../../engine";
 import { objectKey } from "../domain/gate";
-import type { AuditHeader, Decision, ObjectResult, ObjectRow, Run, RunStatus, Settings, SettingsPatch } from "../domain/types";
+import type { AuditHeader, Decision, ObjectResult, ObjectRow, RecordVersion, Run, RunStatus, Settings, SettingsPatch } from "../domain/types";
 import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry, RecordPatch, Store } from "../ports";
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -32,6 +32,8 @@ export class MemoryStore implements Store {
   protected readonly settings = new Map<string, Settings>();
   /** Per run id, the record job id it holds (the column record_job_id; not part of Run). */
   protected readonly recordJobs = new Map<string, string>();
+  /** Per run id, its record versions by number (plan 3, Task 7; the table record_versions). */
+  protected readonly recordVersions = new Map<string, Map<number, RecordVersion>>();
 
   async ready(): Promise<boolean> {
     return true;
@@ -187,6 +189,22 @@ export class MemoryStore implements Store {
       .sort((a, b) => byString(b.startedAt, a.startedAt) || byString(b.id, a.id))
       .slice(0, n);
     return [...new Set(runs.map((r) => r.recordPageId as string))];
+  }
+
+  async appendRecordVersion(v: RecordVersion): Promise<boolean> {
+    let versions = this.recordVersions.get(v.runId);
+    if (!versions) {
+      versions = new Map();
+      this.recordVersions.set(v.runId, versions);
+    }
+    // the primary key (run_id, version)
+    if (versions.has(v.version)) return false;
+    versions.set(v.version, copy(v));
+    return true;
+  }
+
+  async listRecordVersions(runId: string): Promise<RecordVersion[]> {
+    return [...(this.recordVersions.get(runId)?.values() ?? [])].sort((a, b) => a.version - b.version).map(copy);
   }
 
   async getSettings(projectId: string): Promise<Settings> {

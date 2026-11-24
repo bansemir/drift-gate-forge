@@ -288,7 +288,10 @@ function renderPage(m: RecordModel, level: RecordPageLevel, style: PageStyle): s
 
   const lines = m.runLines.map((line) => line.map((part) => partXml(part, style)).join(""));
   if (m.report !== null) lines.push(`${xmlEscape(p.auditTime)}: ${valueXml(m.report.footer.timestamp_utc)}`);
-  out.push(h2(p.data), list(lines));
+  // the record chain (plan 3, Task 7): the version, its digest and the previous digest, then what they are
+  if (m.chain !== null) lines.push(...m.chain.lines.map((line) => line.map((part) => partXml(part, style)).join("")));
+  out.push(h2(x.dataHeading), list(lines));
+  if (m.chain !== null) out.push(para(m.chain.note));
   out.push(h3(x.hashesHeading), table(x.hashColumns, m.hashes.map((h) => [xmlEscape(h.label), valueXml(h.file), valueXml(h.sha256)])));
   if (m.report !== null) {
     const f = m.report.footer;

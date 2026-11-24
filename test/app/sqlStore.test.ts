@@ -214,11 +214,34 @@ describe("statements", () => {
     expect(sql.calls[0]!.statement).toMatch(/LIMIT 2$/);
   });
 
+  test("record versions (plan 3, Task 7): one INSERT, a duplicate key answers false, another error is passed on; the list is ordered by version", async () => {
+    const v = { runId: "r1", version: 2, digest: "d".repeat(64), prevDigest: "p".repeat(64), createdAt: "2026-12-01T10:00:00.000Z" };
+    const sql = new FakeSql();
+    expect(await store(sql).appendRecordVersion(v)).toBe(true);
+    expect(sql.calls[0]).toEqual({
+      kind: "update", statement: "INSERT INTO record_versions (run_id, version, digest, prev_digest, created_at) VALUES (?, ?, ?, ?, ?)",
+      params: ["r1", 2, "d".repeat(64), "p".repeat(64), "2026-12-01T10:00:00.000Z"],
+    });
+    const dup = sqlError(1062, "ER_DUP_ENTRY", "Duplicate entry 'r1-2' for key 'record_versions.PRIMARY'");
+    expect(await store(new FakeSql().on(/^INSERT INTO record_versions/, dup)).appendRecordVersion(v)).toBe(false);
+    // never sent twice: a request lost in transport is passed on (the record job reads the versions back)
+    const lost = new FakeSql().on(/^INSERT INTO record_versions/, new TypeError("fetch failed"));
+    await expect(store(lost).appendRecordVersion(v)).rejects.toThrow(/fetch failed/);
+    expect(lost.calls).toHaveLength(1);
+    const rows = new FakeSql().on(/FROM record_versions WHERE run_id/, [
+      { run_id: "r1", version: "1", digest: "a", prev_digest: "", created_at: "t1" }, { run_id: "r1", version: 2, digest: "b", prev_digest: "a", created_at: "t2" },
+    ]);
+    expect(await store(rows).listRecordVersions("r1")).toEqual([
+      { runId: "r1", version: 1, digest: "a", prevDigest: "", createdAt: "t1" }, { runId: "r1", version: 2, digest: "b", prevDigest: "a", createdAt: "t2" },
+    ]);
+    expect(rows.calls[0]).toEqual({ kind: "select", statement: "SELECT run_id, version, digest, prev_digest, created_at FROM record_versions WHERE run_id = ? ORDER BY version", params: ["r1"] });
+  });
+
   test("the clean-up by prefix escapes LIKE's wildcards and refuses an empty prefix", async () => {
     expect(startsWithPattern("contract-")).toBe("contract-%");
     expect(startsWithPattern("a_b%c\\")).toBe("a\\_b\\%c\\\\%");
     const sql = new FakeSql();
-    expect(await deleteByPrefix("cost-", sql)).toEqual({ decisions: 1, object_results: 1, runs: 1, settings: 1 });
+    expect(await deleteByPrefix("cost-", sql)).toEqual({ decisions: 1, object_results: 1, record_versions: 1, runs: 1, settings: 1 });
     expect(sql.calls.every((c) => c.params[0] === "cost-%")).toBe(true);
     await expect(deleteByPrefix("", sql)).rejects.toThrow(/empty prefix/);
   });
@@ -436,23 +459,23 @@ describe("errors", () => {
 });
 
 describe("ready and the migrations", () => {
-  test("ready: the last migration's column answers; a missing table or column applies the migrations once and asks again", async () => {
+  test("ready: the last migration's table answers; a missing table or column applies the migrations once and asks again", async () => {
     let migrated = 0;
     const migrate = async () => {
       migrated += 1;
     };
     expect(await store(new FakeSql(), migrate).ready()).toBe(true);
     expect(migrated).toBe(0);
-    expect(READY_PROBE).toBe("SELECT findings_hash FROM object_results LIMIT 1");
-    const sql = new FakeSql().on(/^SELECT findings_hash FROM object_results LIMIT 1$/, missing());
+    expect(READY_PROBE).toBe("SELECT run_id FROM record_versions LIMIT 1");
+    const sql = new FakeSql().on(/^SELECT run_id FROM record_versions LIMIT 1$/, missing());
     expect(await store(sql, migrate).ready()).toBe(true);
     expect(migrated).toBe(1);
     expect(sql.calls.map((c) => c.statement)).toEqual([READY_PROBE, READY_PROBE]);
     // plan 2, Task 13: an installation whose schema predates the last migration has the tables but not the column
-    const older = new FakeSql().on(/^SELECT findings_hash FROM/, missingColumn());
+    const older = new FakeSql().on(/^SELECT run_id FROM record_versions/, missingColumn());
     expect(await store(older, migrate).ready()).toBe(true);
     expect(migrated).toBe(2);
-    const still = new FakeSql().on(/^SELECT findings_hash FROM/, missingColumn(), true);
+    const still = new FakeSql().on(/^SELECT run_id FROM record_versions/, missingColumn(), true);
     expect(await store(still, migrate).ready()).toBe(false);
   });
 
@@ -460,8 +483,8 @@ describe("ready and the migrations", () => {
     const failing = async () => {
       throw new Error("DDL limit");
     };
-    expect(await store(new FakeSql().on(/^SELECT findings_hash FROM/, missing(), true), failing).ready()).toBe(false);
-    await expect(store(new FakeSql().on(/^SELECT findings_hash FROM/, conflict())).ready()).rejects.toThrow();
+    expect(await store(new FakeSql().on(/^SELECT run_id FROM record_versions/, missing(), true), failing).ready()).toBe(false);
+    await expect(store(new FakeSql().on(/^SELECT run_id FROM record_versions/, conflict())).ready()).rejects.toThrow();
   });
 
   test("a missing column is read from its number, its code or its text", () => {
@@ -472,11 +495,11 @@ describe("ready and the migrations", () => {
     expect(isMissingColumn(conflict())).toBe(false);
   });
 
-  test("the migrations: the plan's names in order, each statement idempotent and single, findings_hash last (ready() probes it)", () => {
+  test("the migrations: the plan's names in order, each statement idempotent and single, record_versions last (ready() probes it)", () => {
     expect(MIGRATIONS.map(([n]) => n)).toEqual([
       "v001_runs", "v002_runs_issue_idx", "v003_object_results", "v004_object_results_key_idx", "v005_decisions", "v006_decisions_run_idx", "v007_settings",
       "v008_runs_record_job", "v009_settings_allow_demo", "v010_runs_objects_total", "v011_runs_record_notice", "v012_runs_record_page_url",
-      "v013_decisions_carried_from", "v014_object_results_findings_hash",
+      "v013_decisions_carried_from", "v014_object_results_findings_hash", "v015_record_versions",
     ]);
     for (const [name, statement] of MIGRATIONS) {
       expect(statement, name).toMatch(/^(CREATE (TABLE|INDEX) IF NOT EXISTS |ALTER TABLE \w+ ADD COLUMN IF NOT EXISTS )/);
@@ -495,7 +518,12 @@ describe("ready and the migrations", () => {
     // hash (64 hex characters; '' for a row written before it, which never carries), which ready() probes
     expect(MIGRATIONS[12]![1]).toBe("ALTER TABLE decisions ADD COLUMN IF NOT EXISTS carried_from VARCHAR(32) NULL");
     expect(MIGRATIONS[13]![1]).toBe("ALTER TABLE object_results ADD COLUMN IF NOT EXISTS findings_hash VARCHAR(64) NOT NULL DEFAULT ''");
-    expect(READY_PROBE).toContain("findings_hash FROM object_results");
+    // plan 3, Task 7: the record versions, keyed by run and number; a run id as elsewhere, each digest 64 hex characters (TiDB counts characters and cuts silently)
+    expect(MIGRATIONS[14]![1]).toBe(
+      "CREATE TABLE IF NOT EXISTS record_versions (\n  run_id VARCHAR(32) NOT NULL, version INT NOT NULL, digest VARCHAR(64) NOT NULL, " +
+        "prev_digest VARCHAR(64) NOT NULL, created_at VARCHAR(32) NOT NULL,\n  PRIMARY KEY (run_id, version))",
+    );
+    expect(READY_PROBE).toContain("FROM record_versions");
     const runs = MIGRATIONS[0]![1];
     expect(runs).toMatch(/demo_step TINYINT NULL/);
     expect(runs).toMatch(/active_issue_id VARCHAR\(32\) NULL, UNIQUE KEY uq_runs_active \(active_issue_id\)/);

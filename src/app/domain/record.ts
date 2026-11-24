@@ -37,7 +37,7 @@ import type { Finding, FindingSeverity, Language, ObjectVerdict, Producer, WaveA
 import type { AgentChange } from "./agentViews";
 import { auditedSomething, computeGate, latestDecisions, objectKey, WAVE_ACK_OBJ_NAME, WAVE_ACK_OBJ_TYPE } from "./gate";
 import type { GateRules } from "./gate";
-import type { Actor, Decision, DecisionKind, GateReason, GateState, GateStatus, ObjectResult, Run } from "./types";
+import type { Actor, Decision, DecisionKind, GateReason, GateState, GateStatus, ObjectResult, RecordVersion, Run } from "./types";
 
 /** Why a record is refused: the same codes, and texts, as the decide rules'. */
 export type RecordRefusal = "not_permitted" | "run_superseded" | "run_not_done";
@@ -127,7 +127,7 @@ export interface NoticeText { lead: string; text: string }
 
 /** What only the Confluence page says (domain/recordPage.ts): its headings and the labels of the audit's fields, which the Markdown record takes from the engine report. */
 export interface RecordPageTexts {
-  summary: string; objects: string; findings: string; formatDrift: string; notAudited: string; policy: string; method: string; data: string;
+  summary: string; objects: string; findings: string; formatDrift: string; notAudited: string; policy: string; method: string;
   waveVerdict: string; producer: string; producers: Record<Producer, string>;
   statColumns: string[]; stats: Record<keyof WaveAudit["stats"], string>;
   objectColumns: string[]; noObjects: string;
@@ -156,6 +156,12 @@ export interface RecordTexts {
   /** The note of a decision carried over from an earlier run (plan 3, Task 5, ruling F14); `{id}` is that run's id. */
   carried: string;
   hashesHeading: string; hashColumns: string[]; trademark: string; noReport: string;
+  /**
+   * The section "Record data" (the page's since plan 3, Task 2; the Markdown record's too since Task 7,
+   * where it holds the chain alone) and the record chain's lines and note (plan 3, Task 7): the version,
+   * its digest and the previous digest (`chainFirst` for version 1, which has none).
+   */
+  dataHeading: string; chainVersion: string; chainDigest: string; chainPrev: string; chainFirst: string; chainNote: string;
   page: RecordPageTexts;
 }
 
@@ -221,9 +227,15 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
       "SAP and ABAP are trademarks or registered trademarks of SAP SE. Other product names are trademarks of their respective owners. " +
       "Drift Gate is an independent app.",
     noReport: "No engine report is stored for this run.",
+    dataHeading: "Record data",
+    chainVersion: "Record version", chainDigest: "Record digest (SHA-256)", chainPrev: "Previous record digest", chainFirst: "none, this is the first version",
+    chainNote:
+      "Each record of this run is one version in a digest chain: the record digest is a SHA-256 over the run id, the version, the " +
+      "previous record digest and the run's decisions. The chain is tamper-evident, not tamper-proof: it is stored with the run's data, " +
+      "so the evidence against a later change is the copies, the earlier records attached to the work item and the page history.",
     page: {
       summary: "Summary", objects: "Objects", findings: "Findings", formatDrift: "Format drift notes", notAudited: "Not audited",
-      policy: "Policy result", method: "Method and limits", data: "Record data",
+      policy: "Policy result", method: "Method and limits",
       waveVerdict: "Wave verdict", producer: "Producer (declared, not verified)",
       producers: {
         sap_ccm_agent: "SAP CCM agent", joule_abap_ai: "Joule ABAP AI", smartshift: "SmartShift", panaya: "Panaya",
@@ -335,9 +347,17 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
       "SAP und ABAP sind Marken oder eingetragene Marken der SAP SE. Andere Produktnamen sind Marken ihrer jeweiligen Inhaber. " +
       "Drift Gate ist eine unabh\u00e4ngige App.",
     noReport: "F\u00fcr diesen Lauf ist kein Bericht der Engine gespeichert.",
+    dataHeading: "Protokolldaten",
+    chainVersion: "Protokollversion", chainDigest: "Protokoll-Digest (SHA-256)", chainPrev: "Vorheriger Protokoll-Digest",
+    chainFirst: "keiner, dies ist die erste Version",
+    chainNote:
+      "Jedes Protokoll dieses Laufs ist eine Version in einer Digest-Kette: Der Protokoll-Digest ist ein SHA-256-Wert \u00fcber die Lauf-ID, " +
+      "die Version, den vorherigen Protokoll-Digest und die Entscheidungen des Laufs. Die Kette macht eine \u00c4nderung erkennbar, " +
+      "verhindert sie aber nicht: Sie ist mit den Daten des Laufs gespeichert, den Nachweis gegen eine sp\u00e4tere \u00c4nderung liefern " +
+      "daher die Kopien, die fr\u00fcheren Protokolle am Vorgang und die Seitenhistorie.",
     page: {
       summary: "Zusammenfassung", objects: "Objekte", findings: "Befunde", formatDrift: "Format-Drift-Hinweise", notAudited: "Nicht gepr\u00fcft",
-      policy: "Policy-Ergebnis", method: "Methode und Grenzen", data: "Protokolldaten",
+      policy: "Policy-Ergebnis", method: "Methode und Grenzen",
       waveVerdict: "Urteil der Welle", producer: "Erzeuger (angegeben, nicht gepr\u00fcft)",
       producers: {
         sap_ccm_agent: "SAP-CCM-Agent", joule_abap_ai: "Joule ABAP AI", smartshift: "SmartShift", panaya: "Panaya",
@@ -425,7 +445,8 @@ export interface RecordDecisionRow {
  * written when the options give it. `gate` and `gateLine`: the one gate computation's state and its
  * words. `decisions`: every decision of the run, in the given order. `hashes`: before and after.
  * `report`: the run's header over its objects in `seq` order, for a done run whose header is stored;
- * otherwise null.
+ * otherwise null. `chain` (plan 3, Task 7): the record chain's lines (version, digest, previous digest)
+ * and its note when the options give the record's version, else null.
  */
 export interface RecordModel {
   lang: Language; texts: RecordTexts;
@@ -436,15 +457,21 @@ export interface RecordModel {
   decisions: RecordDecisionRow[];
   hashes: { label: string; file: string; sha256: string }[];
   report: WaveAudit | null;
+  chain: { lines: RecordPart[][]; note: string } | null;
 }
+
+/** What a record shows of its version in the run's record chain (plan 3, Task 7; domain/recordChain.ts). */
+export type RecordChainFields = Pick<RecordVersion, "version" | "digest" | "prevDigest">;
 
 /**
  * What the record needs besides the run's data: the gate's rules (the project's "Allow demo runs",
  * final fix wave I1: the record's gate status is the one gate computation's), the time it is written,
  * when given, and whether a newer run of the work item exists (final fix wave, M4: the record then
- * says that its gate status is not the work item's).
+ * says that its gate status is not the work item's). `chain` (plan 3, Task 7, preflight ruling F1): the
+ * record's version in the run's record chain, which both renderers print in the section "Record data";
+ * without it there is no such section in the Markdown record and no chain line on the page.
  */
-export interface RecordOptions { rules: GateRules; writtenAt?: string; superseded?: boolean }
+export interface RecordOptions { rules: GateRules; writtenAt?: string; superseded?: boolean; chain?: RecordChainFields }
 
 /**
  * The record model of `run` in `lang` (`de` German, anything else English), its gate computed from
@@ -516,6 +543,14 @@ export function buildRecordModel(run: Run, objects: readonly ObjectResult[], dec
       { label: x.after, file: run.newName, sha256: run.sha256New },
     ],
     report: done && run.auditHeader !== null ? { ...run.auditHeader, objects: ordered.map((o) => o.audit) } : null,
+    chain: options.chain === undefined ? null : {
+      lines: [
+        [text(`${x.chainVersion}: `), val(String(options.chain.version))],
+        [text(`${x.chainDigest}: `), val(options.chain.digest)],
+        [text(`${x.chainPrev}: `), options.chain.prevDigest === "" ? text(x.chainFirst) : val(options.chain.prevDigest)],
+      ],
+      note: x.chainNote,
+    },
   };
 }
 
@@ -534,7 +569,8 @@ function markdownNotice(n: RecordNotice): string {
 /**
  * The record of `run` as Markdown (spec 5.7; ruling F9's order) in `lang`: the title and the honesty
  * boundary; the model's notices; the run; the gate status; the decisions table (object, decision,
- * person, time, comment, and the notes, or a dash); the input hashes; the trademark line; then
+ * person, time, comment, and the notes, or a dash); the input hashes; the record chain in the section
+ * "Record data" when the options give it (plan 3, Task 7); the trademark line; then
  * RECORD_ENGINE_LINE and the engine's renderMarkdown over the model's report without its scope line
  * (withoutScopeLine; whole, with RECORD_ENGINE_LINE_WHOLE, if it does not start as pinned), or a line
  * that no report is stored.
@@ -561,6 +597,8 @@ export function buildRecordMarkdown(run: Run, objects: readonly ObjectResult[], 
     `## ${x.hashesHeading}`,
     [row(x.hashColumns), row(x.hashColumns.map(() => "---")), ...m.hashes.map((h) => row([h.label, value(h.file), value(h.sha256)]))].join("\n"),
   );
+  // the record chain (plan 3, Task 7), only when the record has a version
+  if (m.chain !== null) parts.push(`## ${x.dataHeading}`, m.chain.note, m.chain.lines.map((line) => `- ${line.map(markdownPart).join("")}`).join("\n"));
   parts.push(x.trademark, "---");
 
   // the engine report, untrusted, last, without its scope line

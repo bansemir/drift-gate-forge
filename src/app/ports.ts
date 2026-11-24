@@ -10,7 +10,8 @@
 // case or in a trailing blank are two objects (the Forge SQL store keys objects by a hash).
 import type { Language, ObjectVerdict, ObjType } from "../engine";
 import type {
-  AttachmentInfo, AuditHeader, Decision, DecisionKind, GateState, IssueRef, ObjectResult, ObjectRow, RecordPageNotice, Run, Settings, SettingsPatch,
+  AttachmentInfo, AuditHeader, Decision, DecisionKind, GateState, IssueRef, ObjectResult, ObjectRow, RecordPageNotice, RecordVersion, Run, Settings,
+  SettingsPatch,
 } from "./domain/types";
 
 /** What finishRun writes over a running run; `objectsTotal` is the engine's object count of a done run (final fix wave, M16), else null. */
@@ -139,6 +140,15 @@ export interface Store {
    * record_page_id <> '' ORDER BY started_at DESC, run_id DESC LIMIT n`.
    */
   recordPageIds(issueId: string, limit: number): Promise<string[]>;
+  /**
+   * Appends a version of the run's record (plan 3, Task 7; domain/recordChain.ts): true when this call
+   * stored it; false, and nothing changes, when the run already holds a version of that number (the
+   * primary key `(run_id, version)`: `INSERT INTO record_versions ...`, a duplicate key answered false).
+   * Append-only: a stored version never changes. Never sent twice: an error is passed on.
+   */
+  appendRecordVersion(v: RecordVersion): Promise<boolean>;
+  /** The run's record versions ordered by version, the first first; [] for a run without any. */
+  listRecordVersions(runId: string): Promise<RecordVersion[]>;
   /** The project's settings; a project without saved settings has independentApproval and allowDemoRuns true and confluenceSpaceId null. */
   getSettings(projectId: string): Promise<Settings>;
   /**

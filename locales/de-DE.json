@@ -216,6 +216,7 @@
   "panel.dev.projectAdmin": "Meine Projektadmin-Berechtigung anzeigen",
   "panel.dev.migrations": "Angewendete Migrationen anzeigen",
   "panel.dev.contract": "Store-Vertrag ausführen (Forge SQL)",
+  "panel.dev.recordChain": "Protokollkette des aktuellen Laufs prüfen",
   "panel.dev.readProbe": "Rücklese-Probe (Antwortlimit von Forge SQL, ein Aufruf je Schritt)",
   "panel.dev.probeStep": "{label} (Schritt {n})",
   "panel.dev.varcharProbe": "VARCHAR(255)-Probe (Forge SQL)",

@@ -14,7 +14,8 @@
 // name without the prefix is the wave-level acknowledgement's empty name, a decision key and no object.
 import type { ObjectAudit, ObjectVerdict, ObjType, WaveConfig } from "../../engine";
 import { MAX_OBJECT_BYTES, requestBytes } from "../domain/storageFit";
-import type { AuditHeader, Decision, ObjectResult, ObjectRow, Run, Settings } from "../domain/types";
+import { verifyChain } from "../domain/recordChain";
+import type { AuditHeader, Decision, ObjectResult, ObjectRow, RecordVersion, Run, Settings } from "../domain/types";
 import type { Deps, FailPatch, FinishPatch, HistoryEntry, Store } from "../ports";
 import { exportRecord } from "../usecases/record";
 import { counterIds, fakeAccess, fakeConfluence, fakeJira, fakeLog, fakeQueue, fakeSearch, fixedClock, type FakeConfluence, type FakeJira } from "./fakes";
@@ -544,6 +545,45 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     eq(await exportRecord(deps, run.id, "de", c.id()), "attached", "a new record job");
     eq(deps.jira.attached.length, 2, "the files attached after a new record job");
     eq((await c.s.getRun(run.id))?.recordAttachmentId, deps.jira.attached[1]!.id, "the run's record attachment after the new job");
+  }],
+
+  ["record versions: one per version number of a run, listed by number (plan 3, Task 7)", async (c) => {
+    const run = done(c, c.id(), at(2));
+    const other = done(c, c.id(), at(2));
+    await create(c, run, other);
+    const v = (version: number, digest: string, prevDigest: string, runId = run.id): RecordVersion => ({ runId, version, digest, prevDigest, createdAt: at(10 + version) });
+    const v1 = v(1, sha("1"), "");
+    const v2 = v(2, sha("2"), sha("1"));
+    const v3 = v(3, sha("3"), sha("2"));
+    eq(await c.s.listRecordVersions(run.id), [], "the versions of a run without any");
+    // appended out of order, they are listed by number (an INT, so 10 comes after 9, not after 1)
+    for (const x of [v2, v3, v1]) ok(await c.s.appendRecordVersion(x), `the version ${x.version} was not appended`);
+    const v10 = v(10, sha("a"), sha("9"));
+    ok(await c.s.appendRecordVersion(v10), "the version 10 was not appended");
+    ok(!(await c.s.appendRecordVersion({ ...v2, digest: sha("e"), prevDigest: sha("e"), createdAt: at(30) })), "a second version 2 was appended");
+    ok(!(await c.s.appendRecordVersion(v1)), "the same version 1 was appended twice");
+    eq(await c.s.listRecordVersions(run.id), [v1, v2, v3, v10], "the versions, by number, the first version 2 kept");
+    ok(await c.s.appendRecordVersion(v(1, sha("b"), "", other.id)), "the other run's version 1 was not appended");
+    eq((await c.s.listRecordVersions(other.id)).map((x) => x.digest), [sha("b")], "the other run's versions");
+    eq(await c.s.listRecordVersions(c.id()), [], "the versions of an unknown run");
+  }],
+
+  ["a record job appends one version per export, chained, and the record shows it (plan 3, Task 7)", async (c) => {
+    const run = done(c, c.id(), at(2), { auditHeader: header() });
+    await create(c, run);
+    const name = c.obj("ZCL_CHAIN");
+    await c.s.replaceObjectResults(run.id, [result(run.id, 0, "CLAS", name)]);
+    const deps = recordDeps(c.s);
+    eq(await exportRecord(deps, run.id, "en", c.id()), "attached", "the first record job");
+    await c.s.appendDecision(decision(c, run.id, "CLAS", name, { comment: TRICKY, decidedAt: at(3) }));
+    eq(await exportRecord(deps, run.id, "en", c.id()), "attached", "the second record job");
+    const versions = await c.s.listRecordVersions(run.id);
+    eq(versions.map((x) => x.version), [1, 2], "the record versions after two record jobs");
+    eq(verifyChain(versions), { ok: true }, "the chain of the record versions");
+    ok(versions[0]!.digest !== versions[1]!.digest, "a decision between two records did not change the digest");
+    const [first, second] = deps.jira.attached;
+    ok(first !== undefined && first.text.includes(`Record digest (SHA-256): ${versions[0]!.digest}`), "the first record does not show its digest");
+    ok(second !== undefined && second.text.includes(`Previous record digest: ${versions[0]!.digest}`), "the second record does not show the previous digest");
   }],
 
   ["replaceObjectResults twice leaves one set", async (c) => {
