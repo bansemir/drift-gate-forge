@@ -2595,3 +2595,5 @@ Mutation checks: each of these, restored from a copy afterwards, turned at least
 - `npm test` passed 7,161 tests in 48 files on Node 24.22.3 and on Node 26.13.1.
 - The first Node 26 run had one failure: the engine's wall-clock bound "one line of 20,000 EXEC SQL blocks lexes in linear time" (under 2 s). It ran right after the mutation runs, with 48 workers. The same test alone took about 0.5 s, three times out of three, and the full rerun passed. Neither the engine nor its tests are touched.
 - Typecheck and lint exit 0; `npx forge lint -e development` says "No issues found."; the byte check prints nothing.
+
+**Deployed:** `856753e` as development 6.10.0, a minor version (no prompt, no new scope); the installation 399f8f70 stays up to date at major version 6.
