@@ -114,7 +114,7 @@ describe("translation keys (ruling F26)", () => {
   test("the domain's refusals and notices reach the panel's lists (the panel answers each by its key)", () => {
     // the start, decide and payload refusals of the resolvers and use cases
     for (const r of ["not_permitted", "run_in_progress", "attachment_not_on_issue", "not_a_zip", "too_large", "run_superseded", "run_not_done",
-      "not_a_review_object", "independent_approval_required", "unknown_run", "unknown_object", "invalid_input"]) {
+      "not_a_review_object", "independent_approval_required", "unknown_run", "unknown_object", "invalid_input", "no_user"]) {
       expect(Object.hasOwn(REFUSALS, r), r).toBe(true);
     }
     expect(Object.keys(NOTICES).sort()).toEqual(
@@ -166,6 +166,10 @@ describe("the record and the settings page (plan 2, Task 13; ruling F26)", () =>
     // the developer controls' render and size probes, named in DevControls.tsx's RENDER_PROBES
     "panel.dev.renderAbap", "panel.dev.renderText", "panel.dev.renderNone", "panel.dev.renderProfile", "panel.dev.renderPlain", "panel.dev.sizeBytes",
     "panel.dev.sizeProbe",
+    // plan 3, Task 4: the Context tab, the keys contextView chooses included
+    "tab.context", "context.loading", "context.not_searched", "context.issues_heading", "context.issues_none", "context.jira_failed",
+    "context.pages_heading", "context.pages_none", "context.pages_failed", "context.confluence_not_connected", "context.updated", "context.hint",
+    "refuse.no_user",
   ];
 
   test.each(KEYS)("%s has a text in both languages", (k) => {

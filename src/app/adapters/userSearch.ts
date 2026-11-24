@@ -9,11 +9,16 @@
 //   up to MAX_SPACES spaces and at most MAX_SPACE_REQUESTS requests (plan 3, Task 3: a page filtered
 //   by permissions can come back empty and still name a next one). A space beyond either bound is not
 //   listed, so the settings page cannot offer it and setConfluenceSpace refuses it (ruling F6).
-// - searchPages: `GET /wiki/rest/api/search?cql=...&limit=...` (v1, the only CQL search; classic scope
-//   search:confluence). Each result's content id, title, link (made absolute with the answer's
-//   `_links.base`) and lastModified.
+// - searchPages: `GET /wiki/rest/api/search?cql=...&limit=...&excerpt=none` (v1, the only CQL search;
+//   classic scope search:confluence). Each result's content id, title, link (made absolute with the
+//   answer's `_links.base`) and lastModified (the live reference, checked 2026-11-24: SearchResult's
+//   `url` and `lastModified` are required, `content` is the Content with its `id`). `excerpt=none`
+//   (plan 3, Task 4): Confluence sends no part of a page's body, which the app never shows.
 // - searchIssues: `POST /rest/api/3/search/jql` with the JQL, maxResults and the fields summary,
-//   status and updated (read:jira-work), as Jira's search endpoint after the old one's removal.
+//   status and updated (read:jira-work), as Jira's search endpoint after the old one's removal. The
+//   live reference (checked 2026-11-24): the body's `jql` "requires a bounded query", that is "a query
+//   with a search restriction" (`order by key desc` alone is not one); `fields` defaults to `id`; the
+//   answer holds `issues`, `nextPageToken` and `isLast`; issues the user may not browse are left out.
 // - canCreatePages (plan 3, Task 3, a security fix found by the commit hook): `GET
 //   /wiki/api/v2/spaces/{id}/operations` (read:space:confluence; "Returns the permitted operations on
 //   specific space" for the calling user), true only when the answer lists the operation `create` on the
@@ -158,7 +163,7 @@ export class ForgeUserSearch implements UserSearch {
 
   async searchPages(cql: string, limit: number): Promise<PageHit[]> {
     const n = boundedLimit(limit);
-    const res = await this.confluence(route`/wiki/rest/api/search?cql=${cql}&limit=${n}`, { headers: { Accept: "application/json" } });
+    const res = await this.confluence(route`/wiki/rest/api/search?cql=${cql}&limit=${n}&excerpt=none`, { headers: { Accept: "application/json" } });
     if (res.status !== 200) throw await confluenceFailure("search", res);
     const body: unknown = await res.json();
     const results = isObject(body) && Array.isArray(body.results) ? body.results : [];

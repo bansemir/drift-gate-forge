@@ -11,6 +11,7 @@ import type { DecideRefusal } from "../../app/domain/decisions";
 import type { DemoStartRefusal, StartRefusal } from "../../app/domain/inputs";
 import type { RunErrorCode } from "../../app/domain/messages";
 import type { AttachmentInfo, DecisionKind, GateReason, GateState, GateStatus, RecordPageNotice, RunStatus } from "../../app/domain/types";
+import type { ContextRefusal, ObjectContext } from "../../app/usecases/objectContext";
 import type { DocLink, ObjectDetail } from "../../app/usecases/objectDetail";
 import type { Notice, ObjectView, PanelRun, PanelState } from "../../app/usecases/panel";
 import type { Finding, FindingSeverity, ObjectChange, ObjectVerdict, Producer } from "../../engine";
@@ -38,13 +39,17 @@ export const GATE_STATUSES: Readonly<Record<GateStatus, "neutral" | "danger" | "
 export const NOTICES: Readonly<Record<Notice, true>> = {
   demo_data: true, identical_inputs: true, setting_up: true, nothing_audited: true, serializer_warnings: true, attachments_unavailable: true,
 };
-/** What a resolver can refuse with: the start rules (the demo's own since the final fix wave), the decide rules, the decide use case's own three, and the payload check. */
-export type Refusal = StartRefusal | DemoStartRefusal | DecideRefusal | "unknown_run" | "unknown_object" | "too_many_decisions" | "invalid_input";
+/**
+ * What a resolver can refuse with: the start rules (the demo's own since the final fix wave), the decide
+ * rules, the decide use case's own three, the payload check, and the context's (plan 3, Task 4).
+ */
+export type Refusal =
+  | StartRefusal | DemoStartRefusal | DecideRefusal | "unknown_run" | "unknown_object" | "too_many_decisions" | "invalid_input" | ContextRefusal;
 /** Every refusal; the text is `refuse.<reason>`. An unknown reason shows `refuse.other`. */
 export const REFUSALS: Readonly<Record<Refusal, true>> = {
   not_permitted: true, run_in_progress: true, attachment_not_on_issue: true, not_a_zip: true, attachment_name_too_long: true, too_large: true, demo_disabled: true,
   run_superseded: true, run_not_done: true, not_a_review_object: true, independent_approval_required: true,
-  unknown_run: true, unknown_object: true, too_many_decisions: true, invalid_input: true,
+  unknown_run: true, unknown_object: true, too_many_decisions: true, invalid_input: true, no_user: true,
 };
 /** Every code a failed run can carry; the title is `error.<code>`, an unknown code shows `error.unknown`. */
 export const RUN_ERRORS: Readonly<Record<RunErrorCode, true>> = {
@@ -414,10 +419,50 @@ export const recordNoticeIsWarning = (run: Pick<PanelRun, "recordNotice">): bool
  * scheme's link.
  */
 export function recordPageLink(run: Pick<PanelRun, "recordPageUrl">): string | null {
-  const url = run.recordPageUrl;
+  return siteLink(run.recordPageUrl);
+}
+
+/** `url` when it is an `https://` link or a path on the site, null for anything else (another scheme, a protocol-relative link, not a string). */
+export function siteLink(url: unknown): string | null {
   if (typeof url !== "string") return null;
   return url.startsWith("https://") || (url.startsWith("/") && !url.startsWith("//")) ? url : null;
 }
+
+// ---- The Context tab (plan 3, Task 4) ----
+
+/** One part of the Context tab: its hits, or the key of the text that stands in their place. */
+export type ContextPart = { kind: "hits" } | { kind: "text"; key: string };
+
+/**
+ * What the Context tab shows (ruling F15: other work items and Confluence pages only; the object's own
+ * history is the History tab). Nothing searched (no term): the line `context.not_searched` for the work
+ * items, and for the pages the not-connected line or nothing. Searched: for the work items the hits,
+ * `context.jira_failed` or `context.issues_none`; for the pages the hits, `context.confluence_not_connected`
+ * (the tab still shows the work items, and never fails, when Confluence is not connected),
+ * `context.pages_failed` or `context.pages_none`.
+ */
+export interface ContextView { searched: boolean; issues: ContextPart; pages: ContextPart | null }
+
+export function contextView(c: Pick<ObjectContext, "term" | "issues" | "pages" | "confluence" | "jira">): ContextView {
+  const notConnected: ContextPart = { kind: "text", key: "context.confluence_not_connected" };
+  if (c.term === null) {
+    return { searched: false, issues: { kind: "text", key: "context.not_searched" }, pages: c.confluence === "not_connected" ? notConnected : null };
+  }
+  const issues: ContextPart = c.jira === "failed"
+    ? { kind: "text", key: "context.jira_failed" }
+    : c.issues.length === 0 ? { kind: "text", key: "context.issues_none" } : { kind: "hits" };
+  const pages: ContextPart = c.confluence === "not_connected"
+    ? notConnected
+    : c.confluence === "failed"
+      ? { kind: "text", key: "context.pages_failed" }
+      : c.pages.length === 0 ? { kind: "text", key: "context.pages_none" } : { kind: "hits" };
+  return { searched: true, issues, pages };
+}
+
+/** Every key contextView can name (test/app/i18n.test.ts checks that each has a text in both languages). */
+export const CONTEXT_TEXTS = [
+  "context.not_searched", "context.jira_failed", "context.issues_none", "context.confluence_not_connected", "context.pages_failed", "context.pages_none",
+] as const;
 
 /** While a record is awaited: the attachment id the run held when it was asked for, and the polls made since. */
 export interface RecordWait { before: string | null; polls: number }

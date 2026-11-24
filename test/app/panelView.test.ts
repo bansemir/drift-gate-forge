@@ -15,8 +15,10 @@ import {
   attachmentLabel, attachmentPath, browsePath, decideArea, inputValue, sizeList, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive,
   independentApprovalLine, locationText, notCompared, objectSubline, phaseOf, RECORD_MAX_POLLS, recordRefusalKey, recordWaitStep, refusalKey, runErrorText,
   readOnPress, recordConfluenceKey, runLines, shownNotices, startOnPress, startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally, waveAckArea,
-  RECORD_NOTICES, recordNoticeKey, recordPageLink,
+  RECORD_NOTICES, recordNoticeKey, recordPageLink, contextView, CONTEXT_TEXTS, siteLink,
 } from "../../src/frontend/panel/view";
+import { fakeConfluence, fakeSearch } from "../../src/app/testing/fakes";
+import { getObjectContext, type ObjectContext } from "../../src/app/usecases/objectContext";
 import { listFiles } from "../helpers/files";
 import { STALE_RUN_MS } from "../../src/app/domain/inputs";
 
@@ -283,6 +285,76 @@ describe("the object detail", () => {
   test("history links go to the work item's browse path", () => {
     expect(browsePath("CCR-1")).toBe("/browse/CCR-1");
     expect(browsePath("A B/../x")).toBe("/browse/A%20B%2F..%2Fx");
+  });
+});
+
+describe("the Context tab (plan 3, Task 4; ruling F15)", () => {
+  const ctx = (over: Partial<ObjectContext>): ObjectContext => ({ term: "ZCL_PM_UTIL", issues: [], pages: [], confluence: "connected", jira: "ok", ...over });
+  const hit = { key: "SAP-2", summary: "s", status: "Done", updated: "T" };
+  const page = { id: "1", title: "t", url: "https://x.atlassian.net/wiki/spaces/QA/pages/1", lastModified: "T" };
+
+  test("searched: hits, or the text for none, a failed search or Confluence not connected, per part", () => {
+    expect(contextView(ctx({ issues: [hit], pages: [page] }))).toEqual({ searched: true, issues: { kind: "hits" }, pages: { kind: "hits" } });
+    expect(contextView(ctx({}))).toEqual({
+      searched: true, issues: { kind: "text", key: "context.issues_none" }, pages: { kind: "text", key: "context.pages_none" },
+    });
+    expect(contextView(ctx({ jira: "failed", confluence: "failed" }))).toEqual({
+      searched: true, issues: { kind: "text", key: "context.jira_failed" }, pages: { kind: "text", key: "context.pages_failed" },
+    });
+    // not connected: the work items are still shown, and the pages part says why there are none
+    expect(contextView(ctx({ issues: [hit], confluence: "not_connected" }))).toEqual({
+      searched: true, issues: { kind: "hits" }, pages: { kind: "text", key: "context.confluence_not_connected" },
+    });
+  });
+
+  test("nothing searched: the one line, and the not-connected line only when Confluence is not connected", () => {
+    expect(contextView(ctx({ term: null }))).toEqual({ searched: false, issues: { kind: "text", key: "context.not_searched" }, pages: null });
+    expect(contextView(ctx({ term: null, confluence: "not_connected" }))).toEqual({
+      searched: false, issues: { kind: "text", key: "context.not_searched" }, pages: { kind: "text", key: "context.confluence_not_connected" },
+    });
+  });
+
+  test("over the use case: a Jira-only installation shows the work items and the not-connected line, never a failure", async () => {
+    const deps = makeDeps({ search: fakeSearch({ issues: [hit], pages: [page] }) });
+    const a = await getObjectContext(deps, issue, "CLAS", "ZCL_PM_UTIL");
+    if (!a.ok) throw new Error("refused");
+    expect(contextView(a.context)).toEqual({ searched: true, issues: { kind: "hits" }, pages: { kind: "text", key: "context.confluence_not_connected" } });
+    const on = makeDeps({ search: fakeSearch({ issues: [hit], pages: [page] }), confluence: fakeConfluence({ connected: true }) });
+    const b = await getObjectContext(on, issue, "CLAS", "ZCL_PM_UTIL");
+    if (!b.ok) throw new Error("refused");
+    expect(contextView(b.context)).toEqual({ searched: true, issues: { kind: "hits" }, pages: { kind: "hits" } });
+  });
+
+  test("every key the view names has a text, the headings name the term, and a page link is opened only when it is safe", () => {
+    for (const k of CONTEXT_TEXTS) {
+      expect((en[k] ?? "").trim(), k).not.toBe("");
+      expect((de[k] ?? "").trim(), k).not.toBe("");
+    }
+    expect(en["context.issues_heading"]).toBe("Work items that mention {term}");
+    expect(en["context.pages_heading"]).toBe("Confluence pages that mention {term}");
+    expect(t("tab.context")).toBe("Context");
+    expect(tde("tab.context")).toBe("Kontext");
+    expect(siteLink(page.url)).toBe(page.url);
+    expect(siteLink("/wiki/spaces/QA/pages/1")).toBe("/wiki/spaces/QA/pages/1");
+    for (const bad of [null, undefined, 5, "", "javascript:alert(1)", "//evil.example/x", "http://x.atlassian.net/wiki", "data:text/html,x", " https://x", "u"]) {
+      expect(siteLink(bad), String(bad)).toBeNull();
+    }
+    expect(refusalKey("no_user")).toBe("refuse.no_user");
+  });
+
+  test("the modal: a third tab Context that asks getContext with the object's type and name only, once it is chosen", () => {
+    const src = readFileSync(join("src", "frontend", "panel", "ObjectModal.tsx"), "utf8");
+    const tabs = [...src.matchAll(/<Tab>\{t\("(tab\.[a-z]+)"\)\}<\/Tab>/g)].map((m) => m[1]);
+    expect(tabs).toEqual(["tab.findings", "tab.history", "tab.context"]);
+    expect(src).toMatch(/const CONTEXT_TAB = 2;/);
+    expect(src).toMatch(/if \(index === CONTEXT_TAB\) setContextChosen\(true\);/);
+    expect(src).toMatch(/\{contextChosen && <Context /);
+    expect(src).toMatch(/call<ContextAnswer>\("getContext", \{ objType: object\.objType, objName: object\.objName \}\)/);
+    // the Context tab shows no history: the History tab keeps it (ruling F15)
+    const context = src.slice(src.indexOf("function Context("));
+    expect(context).not.toMatch(/history/i);
+    expect(context).toMatch(/contextView\(/);
+    expect(context).toMatch(/siteLink\(/);
   });
 });
 

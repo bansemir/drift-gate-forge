@@ -8,6 +8,8 @@ import { describe, expect, test } from "vitest";
 import type { PermissionReadResult } from "../../src/app/adapters/jiraGateway";
 import { actorFor, contextOf, issueFromContext, languageOf, projectAdminFor, projectFromContext, type ResolverContext } from "../../src/app/forge/context";
 import { handler, INVALID_INPUT, MAX_COMMENT_INPUT, MAX_OBJ_NAME, resolverHandlers, type ResolverEnv } from "../../src/app/forge/resolvers";
+import { denyAllSearch } from "../../src/app/forge/deps";
+import { cqlForObject, jqlForObject } from "../../src/app/domain/search";
 import { buildWaveConfig } from "../../src/app/domain/inputs";
 import type { AttachmentInfo } from "../../src/app/domain/types";
 import { fakeConfluence, fakeJira, fakeLog, fakeSearch, makeDeps, type FakeLog, type TestDeps } from "../../src/app/testing/fakes";
@@ -113,7 +115,9 @@ const TOGGLES_ON = { ready: true, independentApproval: true, allowDemoRuns: true
 
 describe("the resolver keys", () => {
   test("exactly the panel's and the settings page's resolvers and diag (exportRecord since Task 13, ruling F10)", () => {
-    expect(Object.keys(setup().h).sort()).toEqual(["decide", "diag", "exportRecord", "getObject", "getPanel", "getSettings", "saveSettings", "startDemo", "startRun"]);
+    expect(Object.keys(setup().h).sort()).toEqual([
+      "decide", "diag", "exportRecord", "getContext", "getObject", "getPanel", "getSettings", "saveSettings", "startDemo", "startRun",
+    ]);
     expect(typeof handler).toBe("function");
   });
 });
@@ -309,6 +313,60 @@ describe("payload validation", () => {
     // a name of exactly MAX_OBJ_NAME code points outside the BMP passes the validation
     const long = "\u{1F600}".repeat(MAX_OBJ_NAME);
     expect(await h.getObject!({ payload: { runId: started.runId, objType: "UNKNOWN", objName: long }, context: ctx() })).toEqual({ ok: false, reason: "unknown_object" });
+  });
+
+  test("getContext validates the object type and the name exactly as getObject does, before any search (plan 3, Task 4; ruling F15)", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ issues: [{ key: "CCR-7", summary: "s", status: "Done", updated: "T" }] }) });
+    const { h, reads } = setup(deps);
+    for (const payload of [
+      { objType: "clas", objName: "ZCL_PM_UTIL" }, { objType: "TABL", objName: "ZCL_PM_UTIL" }, { objType: "CLAS" }, { objName: "ZCL_PM_UTIL" },
+      { objType: "CLAS", objName: "x".repeat(MAX_OBJ_NAME + 1) }, { objType: "CLAS", objName: 5 }, { objType: "toString", objName: "ZCL_PM_UTIL" }, {},
+    ]) {
+      expect(await h.getContext!({ payload, context: ctx() }), JSON.stringify(payload).slice(0, 80)).toEqual(INVALID_INPUT);
+    }
+    expect(deps.search.searched).toEqual([]);
+    // a name of exactly MAX_OBJ_NAME code points outside the BMP passes the validation, as for getObject (a letter, so it is searched)
+    const long = "\u{1D400}".repeat(MAX_OBJ_NAME);
+    expect(await h.getContext!({ payload: { objType: "CLAS", objName: long }, context: ctx() })).toMatchObject({ ok: true, context: { term: long } });
+    // no permission read: the searches show only what the user may view
+    expect(reads).toEqual([]);
+  });
+
+  test("getContext searches for the context's work item, never the payload's, and answers the use case's context (plan 3, Task 4)", async () => {
+    const hit = { key: "CCR-7", summary: "Mentions ZCL_PM_UTIL", status: "Done", updated: "2026-11-24T01:00:00.000Z" };
+    const page = { id: "4", title: "Notes", url: "https://x.atlassian.net/wiki/spaces/DGR/pages/4", lastModified: "2026-11-24T01:00:00.000Z" };
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ issues: [hit], pages: [page] }) });
+    const { h, log } = setup(deps);
+    const payload = { objType: "CLAS", objName: "ZCL_PM_UTIL", issueKey: "CCR-9", issueId: "10009", locale: "de-DE" };
+    expect(await h.getContext!({ payload, context: ctx() })).toEqual({
+      ok: true, context: { term: "ZCL_PM_UTIL", issues: [hit], pages: [page], confluence: "connected", jira: "ok" },
+    });
+    expect(deps.search.searched).toEqual([
+      { kind: "issues", query: jqlForObject("ZCL_PM_UTIL", "CCR-1"), limit: 5 },
+      { kind: "pages", query: cqlForObject("ZCL_PM_UTIL"), limit: 5 },
+    ]);
+    expect(log.entries).toEqual([]);
+    // a context without a work item is an error of the invocation
+    await expect(h.getContext!({ payload, context: ctx(ALICE, { extension: {} }) })).rejects.toThrow(/names no work item/);
+  });
+
+  test("getContext without a user to search as refuses (no_user); a missing consent passes on unlogged (the Task 1 minor)", async () => {
+    const deps = { ...makeDeps({ confluence: fakeConfluence({ connected: true }) }), search: denyAllSearch };
+    const { h, log } = setup(deps as unknown as TestDeps);
+    expect(await h.getContext!({ payload: { objType: "CLAS", objName: "ZCL_PM_UTIL" }, context: ctx() })).toEqual({ ok: false, reason: "no_user" });
+    // Confluence not connected: the Jira search alone refuses too
+    const off = { ...makeDeps(), search: denyAllSearch };
+    expect(await setup(off as unknown as TestDeps).h.getContext!({ payload: { objType: "CLAS", objName: "ZCL_PM_UTIL" }, context: ctx() }))
+      .toEqual({ ok: false, reason: "no_user" });
+    expect(log.entries).toEqual([]);
+    const consent = new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key");
+    const asking = makeDeps({ search: fakeSearch() });
+    asking.search.searchIssues = async () => {
+      throw consent;
+    };
+    const s = setup(asking);
+    await expect(s.h.getContext!({ payload: { objType: "CLAS", objName: "ZCL_PM_UTIL" }, context: ctx() })).rejects.toBe(consent);
+    expect(s.log.entries).toEqual([]);
   });
 
   test("decide validates the decision kind and the comment before decide is called; a valid decision is appended", async () => {

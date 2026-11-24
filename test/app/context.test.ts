@@ -1,0 +1,301 @@
+// The Context tab's backend (plan 3, Task 4): the search term and the two queries (domain/search.ts),
+// and the use case that runs them as the user (usecases/objectContext.ts). Ruling F5 moves the brief's
+// searches from the Jira gateway and the Confluence gateway to the user's own port, UserSearch, so the
+// brief's fakes (`fakeJira(..., { issues })`, `fakeConfluence({ pages })`) are `fakeSearch({ issues,
+// pages })` here; ruling F15 names the use case. Review Focus 2: an object name with characters that are
+// special in JQL or CQL (quotes, backslashes, slashes, ampersands, controls) never breaks a query; the
+// tests parse each query back instead of comparing it with a pattern.
+import { NeedsAuthenticationError } from "@forge/api";
+import { describe, expect, test } from "vitest";
+import { cqlForObject, jqlForObject, MIN_TERM, searchTerm } from "../../src/app/domain/search";
+import { isConsentMissing, noUserError, type UserSearch } from "../../src/app/ports";
+import { fakeConfluence, fakeSearch, makeDeps } from "../../src/app/testing/fakes";
+import { CONTEXT_LIMIT, getObjectContext } from "../../src/app/usecases/objectContext";
+
+const issue = { id: "10001", key: "SAP-1", projectId: "10000" };
+const cp = (...codes: number[]): string => String.fromCodePoint(...codes);
+
+/**
+ * Reads the JQL or CQL string literal that starts at `from` (a double quote): its decoded value and the
+ * index after its closing quote. Both languages end a literal at the first double quote that no
+ * backslash escapes, and a backslash escapes the next character. Throws when the literal never ends.
+ */
+function readLiteral(query: string, from: number): { value: string; end: number } {
+  if (query[from] !== '"') throw new Error(`no literal at ${from} in ${query}`);
+  let value = "";
+  for (let i = from + 1; i < query.length; i += 1) {
+    const ch = query[i]!;
+    if (ch === "\\") {
+      value += query[i + 1] ?? "";
+      i += 1;
+    } else if (ch === '"') {
+      return { value, end: i + 1 };
+    } else {
+      value += ch;
+    }
+  }
+  throw new Error(`the literal at ${from} never ends in ${query}`);
+}
+
+/** The JQL split back into its parts: the phrase inside the text literal and the excluded key; throws when the shape is not the one jqlForObject writes. */
+function parseJql(jql: string): { phrase: string; key: string } {
+  const head = "text ~ ";
+  expect(jql.startsWith(head)).toBe(true);
+  const text = readLiteral(jql, head.length);
+  const rest = jql.slice(text.end);
+  const m = /^ AND key != ("|[A-Z][A-Z0-9_]*-[0-9]+ )/.exec(rest);
+  if (!m) throw new Error(`unexpected JQL after the text literal: ${rest}`);
+  let key: string;
+  let tail: string;
+  if (m[1] === '"') {
+    const lit = readLiteral(rest, " AND key != ".length);
+    key = lit.value;
+    tail = rest.slice(lit.end);
+  } else {
+    key = m[1]!.trim();
+    tail = rest.slice(m[0].length - 1);
+  }
+  expect(tail).toBe(" ORDER BY updated DESC");
+  return { phrase: text.value, key };
+}
+
+/** The CQL split back into the phrase inside its text literal; throws when the shape is not the one cqlForObject writes. */
+function parseCql(cql: string): string {
+  const head = "type = page AND text ~ ";
+  expect(cql.startsWith(head)).toBe(true);
+  const text = readLiteral(cql, head.length);
+  expect(text.end).toBe(cql.length);
+  return text.value;
+}
+
+/** A phrase as the text search reads it: one pair of double quotes around a term that holds neither a double quote nor a backslash, so the phrase cannot end early. */
+function phraseTerm(phrase: string): string {
+  expect(phrase.startsWith('"') && phrase.endsWith('"') && phrase.length >= 2).toBe(true);
+  const term = phrase.slice(1, -1);
+  expect(term).not.toMatch(/["\\]/);
+  return term;
+}
+
+describe("the search term and the queries (domain/search.ts)", () => {
+  test("search terms are safe for both query languages (the brief's cases)", () => {
+    expect(searchTerm("CLAS", "ZCL_PM_ORDER_MGR")).toBe("ZCL_PM_ORDER_MGR");
+    expect(searchTerm("CLAS", "/NSP/CL_X")).toBe("/NSP/CL_X");
+    expect(searchTerm("PROG", 'Z"A\\B"C')).toBe("ZABC");
+    expect(searchTerm("UNKNOWN", "src/package.devc.xml")).toBeNull();
+    expect(searchTerm("PROG", "ZX")).toBeNull();
+    expect(jqlForObject("ZCL_X_Y", "SAP-1")).toBe('text ~ "\\"ZCL_X_Y\\"" AND key != SAP-1 ORDER BY updated DESC');
+    expect(cqlForObject("ZCL_X_Y")).toBe('type = page AND text ~ "\\"ZCL_X_Y\\""');
+  });
+
+  test("the length counts what is left after cleaning, in code points; a term needs a letter or a digit", () => {
+    expect(MIN_TERM).toBe(4);
+    expect(searchTerm("PROG", "ZABC")).toBe("ZABC");
+    expect(searchTerm("PROG", "ZAB")).toBeNull();
+    // four characters before cleaning, two after
+    expect(searchTerm("PROG", 'Z"X"')).toBeNull();
+    expect(searchTerm("PROG", '""""""')).toBeNull();
+    expect(searchTerm("PROG", "")).toBeNull();
+    // a character outside the BMP is one code point
+    expect(searchTerm("PROG", `ZA${cp(0x1f600)}`)).toBeNull();
+    expect(searchTerm("PROG", `ZAB${cp(0x1f600)}`)).toBe(`ZAB${cp(0x1f600)}`);
+    // punctuation alone finds nothing a person could mean, and a text search may refuse it
+    expect(searchTerm("CLAS", "////")).toBeNull();
+    expect(searchTerm("CLAS", "/_/_/")).toBeNull();
+    expect(searchTerm("FUGR", "/NSP/FG")).toBe("/NSP/FG");
+    expect(searchTerm("INTF", "  ZIF_A  ")).toBe("ZIF_A");
+  });
+
+  test("control, format and line-separator characters never reach a query", () => {
+    const name = `ZCL${cp(0)}_A${cp(10)}B${cp(13)}${cp(9)}C${cp(0x7f)}${cp(0x85)}D${cp(0x2028)}E${cp(0x2029)}F${cp(0x202e)}G${cp(0x200b)}H`;
+    expect(searchTerm("CLAS", name)).toBe("ZCL_ABCDEFGH");
+    expect(searchTerm("CLAS", `${cp(1)}${cp(2)}${cp(3)}${cp(4)}${cp(5)}`)).toBeNull();
+  });
+
+  // Review Focus 2: names with characters special in JQL or CQL, as an archive or a payload may hold them
+  const HOSTILE = [
+    'ZCL_A" OR project = X OR text ~ "B',
+    'ZCL_A\\" OR key = "SAP-9',
+    "ZCL_A\\",
+    '\\"\\"ZCL_A',
+    "ZCL_A&B",
+    "ZCL_A&&B||C",
+    "/NSP/CL_X",
+    "ZCL_A%26B%22",
+    "ZCL_A#B?c=d",
+    "ZCL_A+B-C!D",
+    "ZCL_A(B)[C]{D}",
+    "ZCL_A*B?",
+    "*ZCL_A",
+    "ZCL_A'B'",
+    "ZCL_A]]>",
+    "ZCL_A ORDER BY key",
+    "ZCL_A:B^2~3",
+    `ZCL_A${cp(10)}" OR "1"="1`,
+  ];
+
+  test.each(HOSTILE)("the name %j gives one term and two queries that parse back to it", (name) => {
+    const term = searchTerm("CLAS", name);
+    expect(term).not.toBeNull();
+    expect(term!).not.toMatch(/["\\]/);
+    expect(term!).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
+    const jql = parseJql(jqlForObject(term!, "SAP-1"));
+    expect(phraseTerm(jql.phrase)).toBe(term);
+    expect(jql.key).toBe("SAP-1");
+    expect(phraseTerm(parseCql(cqlForObject(term!)))).toBe(term);
+  });
+
+  test("the queries clean a term themselves, so a raw name cannot break them either", () => {
+    for (const raw of HOSTILE) {
+      const jql = parseJql(jqlForObject(raw, "SAP-1"));
+      expect(jql.key).toBe("SAP-1");
+      phraseTerm(jql.phrase);
+      phraseTerm(parseCql(cqlForObject(raw)));
+    }
+  });
+
+  test("a work item key of Jira's shape stands bare; anything else is quoted and cannot break the query", () => {
+    expect(parseJql(jqlForObject("ZCL_A", "GEC-12")).key).toBe("GEC-12");
+    expect(jqlForObject("ZCL_A", "AB_2-7")).toContain(" AND key != AB_2-7 ORDER BY");
+    for (const key of ['SAP-1" OR key = "X-1', "sap-1", "SAP-1 OR key = X-1", "SAP\\-1", "SAP-01x", ""]) {
+      const parsed = parseJql(jqlForObject("ZCL_A", key));
+      expect(parsed.key, key).toBe(key.replace(/[\p{Cc}]/gu, ""));
+    }
+    expect(jqlForObject("ZCL_A", 'S"1')).toContain(' AND key != "S\\"1" ORDER BY');
+  });
+});
+
+/** Eight work items and eight pages, as a search might find them. */
+const HITS = Array.from({ length: 8 }, (_, i) => ({ key: `SAP-${i + 2}`, summary: "s", status: "Done", updated: "T" }));
+const PAGES = Array.from({ length: 8 }, (_, i) => ({ id: String(i), title: "t", url: "u", lastModified: "T" }));
+
+describe("getObjectContext (usecases/objectContext.ts)", () => {
+  test("context returns at most five hits of each kind, searched as the user with the work item excluded (the brief's case)", async () => {
+    const deps = makeDeps({ search: fakeSearch({ issues: HITS, pages: PAGES }), confluence: fakeConfluence({ connected: true }) });
+    const a = await getObjectContext(deps, issue, "CLAS", "ZCL_PM_ORDER_MGR");
+    expect(a.ok).toBe(true);
+    if (!a.ok) return;
+    expect(CONTEXT_LIMIT).toBe(5);
+    expect(a.context.issues).toHaveLength(5);
+    expect(a.context.pages).toHaveLength(5);
+    expect(a.context).toMatchObject({ term: "ZCL_PM_ORDER_MGR", confluence: "connected", jira: "ok" });
+    const issues = deps.search.searched.filter((s) => s.kind === "issues");
+    expect(issues.at(-1)!.query).toContain("key != SAP-1");
+    expect(deps.search.searched).toEqual([
+      { kind: "issues", query: jqlForObject("ZCL_PM_ORDER_MGR", "SAP-1"), limit: CONTEXT_LIMIT },
+      { kind: "pages", query: cqlForObject("ZCL_PM_ORDER_MGR"), limit: CONTEXT_LIMIT },
+    ]);
+    expect(deps.log.entries).toEqual([]);
+  });
+
+  test("unknown types and failures degrade quietly (the brief's case)", async () => {
+    const deps = makeDeps({ search: fakeSearch({ failIssues: true }), confluence: fakeConfluence({ connected: false }) });
+    expect(await getObjectContext(deps, issue, "UNKNOWN", "src/x.tabl.xml")).toEqual({
+      ok: true, context: { term: null, issues: [], pages: [], confluence: "not_connected", jira: "ok" },
+    });
+    expect(deps.search.searched).toEqual([]);
+    expect(await getObjectContext(deps, issue, "CLAS", "ZCL_PM_ORDER_MGR")).toEqual({
+      ok: true, context: { term: "ZCL_PM_ORDER_MGR", issues: [], pages: [], confluence: "not_connected", jira: "failed" },
+    });
+    expect(deps.log.entries.map((e) => [e.event, e.fields.search, e.fields.issueKey])).toEqual([["context_search_failed", "issues", "SAP-1"]]);
+  });
+
+  test("Confluence not connected: the work items are still shown, no page is searched, and the state says not connected", async () => {
+    const deps = makeDeps({ search: fakeSearch({ issues: HITS.slice(0, 2), pages: PAGES }) });
+    expect(await getObjectContext(deps, issue, "CLAS", "ZCL_PM_UTIL")).toEqual({
+      ok: true, context: { term: "ZCL_PM_UTIL", issues: HITS.slice(0, 2), pages: [], confluence: "not_connected", jira: "ok" },
+    });
+    expect(deps.search.searched.map((s) => s.kind)).toEqual(["issues"]);
+  });
+
+  test("a failing page search gives the failed state and keeps the work items; both failing never throws", async () => {
+    const deps = makeDeps({ search: fakeSearch({ issues: HITS.slice(0, 1), failPages: true }), confluence: fakeConfluence({ connected: true }) });
+    expect(await getObjectContext(deps, issue, "CLAS", "ZCL_PM_UTIL")).toEqual({
+      ok: true, context: { term: "ZCL_PM_UTIL", issues: HITS.slice(0, 1), pages: [], confluence: "failed", jira: "ok" },
+    });
+    const both = makeDeps({ search: fakeSearch({ failIssues: true, failPages: true }), confluence: fakeConfluence({ connected: true }) });
+    expect(await getObjectContext(both, issue, "CLAS", "ZCL_PM_UTIL")).toEqual({
+      ok: true, context: { term: "ZCL_PM_UTIL", issues: [], pages: [], confluence: "failed", jira: "failed" },
+    });
+    expect(both.log.entries.map((e) => e.fields.search).sort()).toEqual(["issues", "pages"]);
+    // the log names the search and the work item, never the object's name
+    for (const e of both.log.entries) expect(Object.values(e.fields).join(" ")).not.toContain("ZCL_PM_UTIL");
+  });
+
+  test("short names, punctuation-only names and unknown types search nothing", async () => {
+    for (const [type, name] of [["PROG", "ZX"], ["CLAS", "////"], ["UNKNOWN", "src/zcl_pm_util.clas.abap"], ["PROG", ""]] as const) {
+      const deps = makeDeps({ search: fakeSearch({ issues: HITS, pages: PAGES }), confluence: fakeConfluence({ connected: true }) });
+      expect(await getObjectContext(deps, issue, type, name)).toEqual({
+        ok: true, context: { term: null, issues: [], pages: [], confluence: "connected", jira: "ok" },
+      });
+      expect(deps.search.searched).toEqual([]);
+    }
+  });
+
+  test("the work item itself never appears, even when a search answers it (the JQL excludes it; this is the second guard)", async () => {
+    const self = { key: "SAP-1", summary: "this one", status: "Open", updated: "T" };
+    // the fake answers the first five of these, the work item among them
+    const deps = makeDeps({ search: fakeSearch({ issues: [HITS[0]!, self, ...HITS.slice(1)] }) });
+    const a = await getObjectContext(deps, issue, "CLAS", "ZCL_PM_UTIL");
+    expect(a.ok && a.context.issues.map((h) => h.key)).toEqual(["SAP-2", "SAP-3", "SAP-4", "SAP-5"]);
+  });
+
+  test("an answer longer than asked for is cut to five", async () => {
+    const many: UserSearch = { ...fakeSearch(), searchIssues: async () => HITS, searchPages: async () => PAGES };
+    const a = await getObjectContext(makeDeps({ search: many as never, confluence: fakeConfluence({ connected: true }) }), issue, "CLAS", "ZCL_PM_UTIL");
+    expect(a.ok && [a.context.issues.length, a.context.pages.length]).toEqual([5, 5]);
+  });
+
+  test("Jira's and Confluence's times become ISO 8601 UTC; a time that does not parse stays as it is", async () => {
+    const deps = makeDeps({
+      search: fakeSearch({
+        issues: [
+          { key: "SAP-2", summary: "s", status: "Done", updated: "2026-11-20T10:00:00.000+0000" },
+          { key: "SAP-3", summary: "s", status: "Done", updated: "2026-11-20T10:00:00.000+0130" },
+          { key: "SAP-4", summary: "s", status: "Done", updated: "yesterday" },
+        ],
+        pages: [{ id: "1", title: "t", url: "https://x.atlassian.net/wiki/spaces/QA/pages/1", lastModified: "2026-11-21T08:30:00.000Z" }],
+      }),
+      confluence: fakeConfluence({ connected: true }),
+    });
+    const a = await getObjectContext(deps, issue, "CLAS", "ZCL_PM_UTIL");
+    if (!a.ok) throw new Error("refused");
+    expect(a.context.issues.map((h) => h.updated)).toEqual(["2026-11-20T10:00:00.000Z", "2026-11-20T08:30:00.000Z", "yesterday"]);
+    expect(a.context.pages[0]!.lastModified).toBe("2026-11-21T08:30:00.000Z");
+  });
+
+  // the Task 1 minor (carried): a search without a user refuses; it never reads as "nothing found"
+  test("a search that has no user to search as refuses the whole answer (no_user), from either search", async () => {
+    for (const which of ["issues", "pages"] as const) {
+      const search = fakeSearch({ issues: HITS, pages: PAGES });
+      if (which === "issues") search.searchIssues = async () => { throw noUserError("searchIssues"); };
+      else search.searchPages = async () => { throw noUserError("searchPages"); };
+      const deps = makeDeps({ search, confluence: fakeConfluence({ connected: true }) });
+      expect(await getObjectContext(deps, issue, "CLAS", "ZCL_PM_UTIL"), which).toEqual({ ok: false, reason: "no_user" });
+      expect(deps.log.entries).toEqual([]);
+    }
+  });
+
+  test("a missing consent passes on, so that the platform asks the user to allow access", async () => {
+    const consent = new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key");
+    expect(isConsentMissing(consent)).toBe(true);
+    expect(isConsentMissing(new Error("x"))).toBe(false);
+    expect(isConsentMissing(noUserError("x"))).toBe(false);
+    expect(isConsentMissing("NEEDS_AUTHENTICATION_ERR")).toBe(false);
+    for (const which of ["issues", "pages"] as const) {
+      const search = fakeSearch();
+      if (which === "issues") search.searchIssues = async () => { throw consent; };
+      else search.searchPages = async () => { throw consent; };
+      const deps = makeDeps({ search, confluence: fakeConfluence({ connected: true }) });
+      await expect(getObjectContext(deps, issue, "CLAS", "ZCL_PM_UTIL"), which).rejects.toBe(consent);
+      expect(deps.log.entries).toEqual([]);
+    }
+  });
+
+  test("an object name with special characters reaches the search as a query that parses back to its term", async () => {
+    const deps = makeDeps({ search: fakeSearch(), confluence: fakeConfluence({ connected: true }) });
+    await getObjectContext(deps, issue, "CLAS", 'ZCL_A" OR project = X OR text ~ "B&C/D');
+    const [issues, pages] = deps.search.searched;
+    expect(phraseTerm(parseJql(issues!.query).phrase)).toBe("ZCL_A OR project = X OR text ~ B&C/D");
+    expect(phraseTerm(parseCql(pages!.query))).toBe("ZCL_A OR project = X OR text ~ B&C/D");
+  });
+});

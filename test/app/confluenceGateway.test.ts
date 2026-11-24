@@ -11,6 +11,7 @@ import { ForgeUserSearch, MAX_HITS, MAX_SPACE_REQUESTS, MAX_SPACES } from "../..
 import type { JiraRequest } from "../../src/app/adapters/jiraGateway";
 import { fakeLog } from "../../src/app/testing/fakes";
 import { isConfluenceNotConnected } from "../../src/app/domain/products";
+import { cqlForObject, jqlForObject, searchTerm } from "../../src/app/domain/search";
 
 type Call = { path: string; method: string; body: unknown };
 
@@ -221,7 +222,7 @@ describe("ForgeUserSearch (as the user)", () => {
     expect(MAX_SPACE_REQUESTS).toBe(8);
   });
 
-  test("searchPages sends the CQL encoded with a bounded limit and reads id, title, link and time", async () => {
+  test("searchPages sends the CQL encoded with a bounded limit and no excerpt, and reads id, title, link and time", async () => {
     const cql = 'type = page AND text ~ "\\"ZCL_A&B\\""';
     const { calls, request } = scripted(json({
       results: [
@@ -234,7 +235,7 @@ describe("ForgeUserSearch (as the user)", () => {
     expect(await new ForgeUserSearch(request, request).searchPages(cql, 500)).toEqual([
       { id: "11", title: "Plan ZCL_A&B", url: "https://x.atlassian.net/wiki/spaces/QA/pages/11/Plan", lastModified: "2026-11-20T10:00:00.000Z" },
     ]);
-    expect(calls[0]!.path).toBe(`/wiki/rest/api/search?cql=${encodeURIComponent(cql)}&limit=${MAX_HITS}`);
+    expect(calls[0]!.path).toBe(`/wiki/rest/api/search?cql=${encodeURIComponent(cql)}&limit=${MAX_HITS}&excerpt=none`);
     await expect(new ForgeUserSearch(scripted(text("", 400)).request).searchPages("x", 5)).rejects.toMatchObject({ status: 400 });
   });
 
@@ -247,6 +248,27 @@ describe("ForgeUserSearch (as the user)", () => {
     ]);
     expect(calls).toEqual([{ path: "/rest/api/3/search/jql", method: "POST", body: { jql: 'text ~ "\\"ZCL_A\\""', maxResults: 5, fields: ["summary", "status", "updated"] } }]);
     await expect(new ForgeUserSearch(request, scripted(text("bad jql", 400)).request).searchIssues("x", 0)).rejects.toThrow("Jira search: HTTP 400 bad jql");
+  });
+
+  // plan 3, Task 4, Review Focus 2: the queries of the Context tab reach the products as written, whatever the object's name holds
+  test("an object name with characters special in a URL, JQL or CQL reaches Confluence and Jira exactly as the query was written", async () => {
+    const names = ['ZCL_A" OR text ~ "B', "ZCL_A&B=C", "/NSP/CL_X", "ZCL_A%26B%22", "ZCL_A#B?c=d", "ZCL_A+B C", "ZCL_A\\x;y", "ZCL_\u00c4\u00d6"];
+    for (const name of names) {
+      const term = searchTerm("CLAS", name)!;
+      const cql = cqlForObject(term);
+      const jql = jqlForObject(term, "SAP-1");
+      const { calls, request } = scripted(json({ results: [] }), json({ issues: [] }));
+      const s = new ForgeUserSearch(request, request);
+      await s.searchPages(cql, 5);
+      await s.searchIssues(jql, 5);
+      const url = new URL(calls[0]!.path, "https://x.atlassian.net");
+      expect(url.pathname, name).toBe("/wiki/rest/api/search");
+      expect([...url.searchParams.keys()], name).toEqual(["cql", "limit", "excerpt"]);
+      expect(url.searchParams.get("cql"), name).toBe(cql);
+      expect(url.searchParams.get("limit"), name).toBe("5");
+      expect(url.hash, name).toBe("");
+      expect(calls[1]!.body, name).toEqual({ jql, maxResults: 5, fields: ["summary", "status", "updated"] });
+    }
   });
 
   // plan 3, Task 3, security fix (the commit hook's finding): the space a project admin chooses must be one

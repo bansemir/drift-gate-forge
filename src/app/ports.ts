@@ -248,6 +248,19 @@ export function isNoUser(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: unknown }).code === NO_USER;
 }
 
+/**
+ * The `name` of the error a request as the user throws when the user has not allowed the app access:
+ * Forge's NeedsAuthenticationError (@forge/api), which the as-user adapters pass on so that the
+ * platform asks the user to allow access. A use case, which imports nothing from Forge, recognises it
+ * by this name (isConsentMissing; plan 3, Task 4; test/app/context.test.ts checks it against the class).
+ */
+export const CONSENT_MISSING = "NEEDS_AUTHENTICATION_ERR" as const;
+
+/** Whether an error is the missing-consent error of a request as the user, which a use case passes on. */
+export function isConsentMissing(err: unknown): boolean {
+  return err instanceof Error && err.name === CONSENT_MISSING;
+}
+
 export interface UserSearch {
   listSpaces(): Promise<SpaceInfo[]>;
   searchPages(cql: string, limit: number): Promise<PageHit[]>;

@@ -12,7 +12,9 @@
 //   the agent's access check is made as the user, never as the app;
 // - plan 3, Task 1 (ruling F5, the RF5 precedent): ForgeConfluenceGateway calls Confluence as the app
 //   only, and ForgeUserSearch calls Confluence and Jira as the user only, without an account id; the
-//   resolvers give every invocation a fresh ForgeUserSearch, and everything else finds nothing.
+//   resolvers give every invocation a fresh ForgeUserSearch, and everything else finds nothing;
+// - plan 3, Task 4 (ruling F5, the Task 1 minor): the Context tab's resolver getContext searches Jira
+//   and Confluence as the user of the invocation only, never as the app, and makes no other request.
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const fake = vi.hoisted(() => {
@@ -75,7 +77,7 @@ import { ForgeConfluenceGateway } from "../../src/app/adapters/confluenceGateway
 import { ForgeUserSearch } from "../../src/app/adapters/userSearch";
 import { denyAllSearch, makeForgeDeps } from "../../src/app/forge/deps";
 import { actorFor, projectAdminFor } from "../../src/app/forge/context";
-import { forgeResolverEnv } from "../../src/app/forge/resolvers";
+import { forgeResolverEnv, resolverHandlers } from "../../src/app/forge/resolvers";
 import { actionHandlers, forgeActionEnv } from "../../src/app/forge/actions";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
 
@@ -215,6 +217,17 @@ describe("the resolvers' Forge wiring", () => {
     fake.calls.length = 0;
     await a.confluence.createPage("98306", "t", "<p>x</p>");
     expect(principals()).toEqual(["app"]);
+  });
+
+  test("getContext searches Jira and Confluence as the user of the invocation only, and nothing as the app (plan 3, Task 4)", async () => {
+    const h = resolverHandlers(forgeResolverEnv());
+    expect(await h.getContext!({ payload: { objType: "CLAS", objName: "ZCL_PM_UTIL" }, context: CONTEXT })).toEqual({
+      ok: true, context: { term: "ZCL_PM_UTIL", issues: [], pages: [], confluence: "connected", jira: "ok" },
+    });
+    expect(requests().sort()).toEqual(["user confluence GET", "user jira POST"]);
+    expect(fake.calls.map((c) => c.path.replace(/\?.*$/, "")).sort()).toEqual(["/rest/api/3/search/jql", "/wiki/rest/api/search"]);
+    expect(fake.asApp).not.toHaveBeenCalled();
+    for (const args of fake.asUser.mock.calls) expect(args).toEqual([]);
   });
 
   test("the env's project admin check reads ADMINISTER_PROJECTS through mypermissions as the user (plan 2, Task 13)", async () => {

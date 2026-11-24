@@ -12,6 +12,12 @@
 //   in the payload is never read.
 // - startDemo {locale, step: 1 | 2} -> startDemoRun's result (defaultWaveConfig() exactly, ruling F7).
 // - getObject {locale, runId, objType, objName} -> {ok: true, detail} or {ok: false, reason: "unknown_object"}.
+// - getContext {locale, objType, objName} -> getObjectContext's answer (plan 3, Task 4): the other work
+//   items and the Confluence pages that mention the object, searched as the user through this
+//   invocation's ForgeUserSearch (ruling F5), {ok: false, reason: "no_user"} when there is no user to
+//   search as. objType and objName are validated exactly as getObject validates them (ruling F15); the
+//   work item to exclude is the context's, never the payload's. No permission read: the searches show
+//   only what the user may view.
 // - decide {locale, runId, objType, objName, decision: "approved" | "rejected", comment} -> decide's result.
 // - exportRecord {locale, runId} -> requestRecord's result (plan 2, Task 13; ruling F10): the record of
 //   the run is enqueued in the reader's language, after the backend's checks.
@@ -44,6 +50,7 @@ import type { Actor, DecisionKind, IssueRef } from "../domain/types";
 import type { Deps, Logger, SpaceInfo } from "../ports";
 import { errorFields } from "../usecases/common";
 import { decide } from "../usecases/decide";
+import { getObjectContext } from "../usecases/objectContext";
 import { getObjectDetail } from "../usecases/objectDetail";
 import { getPanelState } from "../usecases/panel";
 import { startDemoRun, startRun } from "../usecases/startRun";
@@ -182,6 +189,14 @@ export function resolverHandlers(env: ResolverEnv = forgeResolverEnv()): Record<
       if (!runId || !objType || objName === null) return INVALID_INPUT;
       const detail = await getObjectDetail(env.deps(), await env.actor(c), issue, runId, objType, objName);
       return detail ? { ok: true, detail } : { ok: false, reason: "unknown_object" };
+    }),
+
+    getContext: guarded("getContext", async (p, c) => {
+      const issue = requireIssue(c);
+      const objType = objTypeOf(p.objType);
+      const objName = objNameOf(p.objName);
+      if (!objType || objName === null) return INVALID_INPUT;
+      return getObjectContext(env.deps(), issue, objType, objName);
     }),
 
     decide: guarded("decide", async (p, c) => {
