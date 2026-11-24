@@ -2463,3 +2463,7 @@ Every other shape finished at 200,000 characters in 2.7 s or less (phase 2a). Th
 **Verification.** `npm test` 7,090 passed in 47 files under Node 26.13.1 and Node 24.22.3 (the count is unchanged: the bound test lost its condition and gained a pin, and the skill test gained an assertion); typecheck and lint exit 0; `npx forge lint -e development` "No issues found."; the byte check prints nothing; `src/engine` is untouched; the reference is clean.
 
 **Open, carried to plan 4:** brief Step 6 over a shared installation (the admin's Tools toggle, `claude mcp add`, the consent; `list-rules` 12 rules, `explain-rule` DR-AUTH-001, `check-object` on the brief's pair, `gate-status` for a work item with a run: an answer or the access refusal, never `no_run` for a work item that has a run, as external calls run in the Confluence context of the installation). Still to ask the agent on the site: the "never state ... approved" hedge on a cleared gate, and how Rovo renders HTML in a tool value.
+
+**Deployed:** `820e54c` as development 6.7.0, a minor version (no prompt); the installation stays up to date at major version 6. (Phase 2a's `33ae8ac` was 6.6.0.)
+
+Task 6 is done on the development installation: the single-object check and the rule list work as actions; the seven tools are declared for MCP; the live MCP test waits for the shared version of plan 4.
