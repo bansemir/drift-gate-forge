@@ -73,6 +73,31 @@ function run(over: Partial<Run> = {}): Run {
 
 const placeholders = (statement: string): number => (statement.match(/\?/g) ?? []).length;
 
+describe("the record page ids of an issue's runs (plan 3, Task 4, ruling P3-7)", () => {
+  test("one select by the issue, newest run first, the limit inlined; rows without a page are left out and an id comes once", async () => {
+    const sql = new FakeSql().on(/^SELECT record_page_id FROM runs/, [
+      { record_page_id: "4456450" }, { record_page_id: null }, { record_page_id: "" }, { record_page_id: "65538" }, { record_page_id: "4456450" },
+    ]);
+    expect(await store(sql).recordPageIds("10001", 50)).toEqual(["4456450", "65538"]);
+    expect(sql.calls).toEqual([{
+      kind: "select",
+      statement: "SELECT record_page_id FROM runs WHERE issue_id = ? AND record_page_id IS NOT NULL AND record_page_id <> '' ORDER BY started_at DESC, run_id DESC LIMIT 50",
+      params: ["10001"],
+    }]);
+  });
+
+  test("a limit below 1 or not a number asks nothing; a fraction is cut", async () => {
+    const sql = new FakeSql();
+    const s = store(sql);
+    expect(await s.recordPageIds("10001", 0)).toEqual([]);
+    expect(await s.recordPageIds("10001", -3)).toEqual([]);
+    expect(await s.recordPageIds("10001", Number.NaN)).toEqual([]);
+    expect(sql.calls).toEqual([]);
+    await s.recordPageIds("10001", 2.9);
+    expect(sql.calls[0]!.statement).toMatch(/ LIMIT 2$/);
+  });
+});
+
 describe("statements", () => {
   test("every statement binds one value per placeholder, is one statement and never compares an object name", async () => {
     const sql = new FakeSql().on(/^SELECT r\.run_id/, [{ run_id: "r0", issue_id: "1", issue_key: "K-1", finished_at: "t", is_demo: 0, demo_step: null, verdict: "pass", obj_type: "CLAS", obj_name: "ZCL_A" }]);
@@ -100,6 +125,7 @@ describe("statements", () => {
     await s.appendDecision(d);
     await s.listDecisions("r1");
     await s.objectHistory("CLAS", "ZCL_A", "r1", 5);
+    await s.recordPageIds("10001", 50);
     await s.getSettings("p");
     await s.updateSettings("p", { independentApproval: true });
     await s.updateSettings("p", { allowDemoRuns: false, independentApproval: false });

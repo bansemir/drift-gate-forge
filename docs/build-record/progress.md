@@ -2500,3 +2500,61 @@ The object modal gets a third tab, Context / Kontext, after Findings and History
 **For the site.** Whether `Tabs` `onChange` fires in UI Kit (if not, the tab stays on its spinner); whether Jira accepts the JQL as bounded; whether the phrase search finds `ZCL_PM_UTIL` in a work item and a page; and one open point: the record pages Drift Gate writes mention every object of their run, so they appear among the page hits. The History tab already lists those acceptances; if they crowd out the pages people wrote, phase 2 can leave them out of the CQL by their title.
 
 **Deployed:** `faf3977` as development 6.8.0, a minor version (no prompt, no new scope; `forge lint` clean); the installation 399f8f70 on one-atlas-ctzy (Jira required, Confluence connected) stays up to date at major version 6.
+
+### Phase 2: the site check (the coordinator, dev 6.8.0) and ruling P3-7
+
+**Site results** (GEC-1 > `ZCL_PM_UTIL` > Context, with a second work item and a Confluence page the coordinator created):
+- The tab works: `Tabs` `onChange` fires, the spinner shows, then the results. The loading approach stays as built.
+- Work items: only GEC-4 "Authorization rework in ZCL_PM_UTIL (context search check)", status Backlog, "updated Nov 24, 2026, 1:51 AM". GEC-1 is not listed. Jira accepted the JQL as it is, so the brief's fallback `AND created >= -3650d` is **not** added.
+- Pages: "Design notes: ZCL_PM_UTIL authorization helpers" (4947969), and "Drift Gate record — GEC-1 — wave — d226b28b" (4456450), GEC-1's **own** record page. No other record page appeared and nothing was pushed out.
+- The hint is right. Every link opens in a new tab: `/browse/GEC-4` and `/wiki/spaces/DGR/pages/...`. Switching between History and Context keeps the loaded result, and the History tab is unchanged.
+- Not checked on the site: the German texts (a user language change; unit tests cover them) and `not_connected` (Task 9, E14).
+
+**Ruling P3-7 (the coordinator): leave the work item's own record pages out of the page hits.** The reason is the same as for leaving the work item out of the Jira hits: the panel and the History tab already show them. The record pages of **other** work items stay, because they are real context (another acceptance touched this object). The own pages are named by the page ids stored on the work item's runs (`recordPageId`), never by title. They are excluded in the CQL as `AND id NOT IN (...)` with digits-only ids, so the cut to five stays exact, and again from the hits as a second guard. The id list has a bound. The store read runs as the app, which is allowed because it only removes hits; the searches stay the user's (F5).
+
+**Live check** (2026-11-24):
+- https://developer.atlassian.com/cloud/confluence/cql-fields/: the field `id` ("Search for content that have a given content ID") supports `=`, `!=`, `IN` and `NOT IN`; example `id in (123, 223, 323)`.
+- https://developer.atlassian.com/cloud/confluence/cql-operators/: `NOT IN` "is used to search for content where the value of the specified field is not one of multiple specified values", and its values are "a comma-delimited list, surrounded by parentheses". No limit on the number of values is stated.
+
+**What changed.**
+- **`Store.recordPageIds(issueId, limit)`**, new. It returns the page ids of the issue's runs whose `recordPageId` is neither null nor "", newest `startedAt` first (ties: the greater run id), at most `limit` runs, each id once.
+  - Forge SQL: `SELECT record_page_id FROM runs WHERE issue_id = ? AND record_page_id IS NOT NULL AND record_page_id <> '' ORDER BY started_at DESC, run_id DESC LIMIT n`. The limit is inlined as in `objectHistory`, and the query is served by the index `idx_runs_issue (issue_id, started_at)`.
+  - The MemoryStore behaves the same.
+  - A new contract check covers it, with three mutants: every issue's runs, oldest first, and "" kept as an id.
+- **`domain/search.ts`.**
+  - `MAX_EXCLUDED_PAGES = 50`. This is the recorded bound: the record pages of a work item's 50 newest runs that have one. An older run's page can then still appear. A clause of 50 ids keeps the CQL at about 1,100 characters.
+  - `excludedPageIds(ids)` keeps ASCII digits only (1 to 20 of them), each once, in order, up to the bound. Anything else (`1) OR (id = 2`, blanks, signs, `1e3`, `0x10`, full-width or Arabic-Indic digits, 21 digits) is dropped.
+  - `cqlForObject(term, excludePageIds = [])` appends ` AND id NOT IN (a, b)`. With no id left it is the brief's CQL unchanged.
+- **`usecases/objectContext.ts`.**
+  - The own ids are read only when pages are searched (Confluence connected and a term), with `MAX_EXCLUDED_PAGES`.
+  - The use case passes them to the CQL and then removes every hit whose id is among the stored ids.
+  - A failed read is logged as `context_own_pages_unreadable` (issue id and key, no name). The search then goes on without the clause, and the own pages may appear, as they would to the user in Confluence.
+  - The Jira search is unchanged and runs at the same time.
+
+**Tests.** RED first: 29 failed (the clause, the parse-back and the store method did not exist).
+- Own page ids are excluded, newest run first, and another work item's record page stays; the second guard removes the own pages from an answer that still holds them.
+- No runs, runs without a page, and the id "" each send no id clause: the CQL equals the brief's exactly.
+- A non-digit stored id never reaches the CQL and still removes a hit with that id.
+- Not connected, or no term: the store is not asked.
+- A failed store read is logged, and the search goes on without the clause.
+- Review Focus 2: the parse-back of all 18 hostile names still holds with the clause and with a hostile id in the list.
+- The binding test seeds a run with page 4456450. The page search's `cql` then ends in `AND id NOT IN (4456450)`, the requests are still exactly one Jira POST and one Confluence GET as the user, and there is no request as the app.
+- The SqlStore statement is pinned, and a limit below 1 or not a number asks nothing.
+
+Mutation checks: each of these, restored from a copy afterwards, turned at least one test red:
+- dropping the clause;
+- the digits-only check;
+- the bound;
+- the de-duplication;
+- the second guard;
+- reading the store when not connected;
+- reading by the project instead of the work item;
+- the SQL's `<> ''`;
+- the MemoryStore's issue filter.
+
+**Verification.** `npm test` passed 7,157 tests in 48 files on Node 26.13.1 and on Node 24.22.3. Typecheck and lint exit 0, `npx forge lint -e development` says "No issues found.", and the byte check prints nothing. `src/engine` is untouched. There is no manifest change and no migration: `record_page_id` exists since plan 2.
+
+**For the site.**
+- The GEC-1 record page (4456450) is gone from `ZCL_PM_UTIL`'s Context tab, and "Design notes" stays.
+- If Confluence refuses the id clause, the fallback is the client-side filter with an over-fetch.
+- The store contract on the site (`diag` `storeContract`) now has one more check.

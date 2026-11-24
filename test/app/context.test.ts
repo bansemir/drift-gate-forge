@@ -4,16 +4,32 @@
 // brief's fakes (`fakeJira(..., { issues })`, `fakeConfluence({ pages })`) are `fakeSearch({ issues,
 // pages })` here; ruling F15 names the use case. Review Focus 2: an object name with characters that are
 // special in JQL or CQL (quotes, backslashes, slashes, ampersands, controls) never breaks a query; the
-// tests parse each query back instead of comparing it with a pattern.
+// tests parse each query back instead of comparing it with a pattern. Ruling P3-7 (phase 2, after the
+// site check): the work item's own record pages, by the page ids stored on its runs, are left out of
+// the page hits (`AND id NOT IN (...)`, digits-only ids), and so is any hit with such an id.
 import { NeedsAuthenticationError } from "@forge/api";
 import { describe, expect, test } from "vitest";
-import { cqlForObject, jqlForObject, MIN_TERM, searchTerm } from "../../src/app/domain/search";
+import { cqlForObject, excludedPageIds, jqlForObject, MAX_EXCLUDED_PAGES, MIN_TERM, searchTerm } from "../../src/app/domain/search";
+import type { IssueRef, Run } from "../../src/app/domain/types";
 import { isConsentMissing, noUserError, type UserSearch } from "../../src/app/ports";
-import { fakeConfluence, fakeSearch, makeDeps } from "../../src/app/testing/fakes";
+import { fakeConfluence, fakeSearch, makeDeps, type TestDeps } from "../../src/app/testing/fakes";
 import { CONTEXT_LIMIT, getObjectContext } from "../../src/app/usecases/objectContext";
+import { defaultWaveConfig } from "../../src/engine";
 
 const issue = { id: "10001", key: "SAP-1", projectId: "10000" };
+const OTHER = { id: "10009", key: "SAP-9", projectId: "10000" };
 const cp = (...codes: number[]): string => String.fromCodePoint(...codes);
+
+/** Stores a done run `id` of the work item `of`, started at `startedAt`, with its record page id (null: none). */
+async function storeRun(deps: TestDeps, id: string, of: IssueRef, startedAt: string, recordPageId: string | null): Promise<void> {
+  const run: Run = {
+    id, issueId: of.id, issueKey: of.key, projectId: of.projectId, status: "done", isDemo: true, demoStep: 1, startedBy: "acct-a", startedAt,
+    claimedAt: startedAt, finishedAt: startedAt, config: defaultWaveConfig(), oldAttachmentId: null, newAttachmentId: null, oldName: "", newName: "",
+    sha256Old: "", sha256New: "", identicalInputs: false, catalogVersion: "c", engineVersion: "e", waveVerdict: "review", auditHeader: null,
+    objectsTotal: 0, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId, recordPageUrl: null, recordNotice: "",
+  };
+  expect(await deps.store.createRun(run)).toEqual({ ok: true });
+}
 
 /**
  * Reads the JQL or CQL string literal that starts at `from` (a double quote): its decoded value and the
@@ -59,13 +75,19 @@ function parseJql(jql: string): { phrase: string; key: string } {
   return { phrase: text.value, key };
 }
 
-/** The CQL split back into the phrase inside its text literal; throws when the shape is not the one cqlForObject writes. */
-function parseCql(cql: string): string {
+/**
+ * The CQL split back into the phrase inside its text literal and the excluded page ids of its optional
+ * `AND id NOT IN (...)` clause (ruling P3-7); throws when the shape is not the one cqlForObject writes.
+ */
+function parseCql(cql: string): { phrase: string; excluded: string[] } {
   const head = "type = page AND text ~ ";
   expect(cql.startsWith(head)).toBe(true);
   const text = readLiteral(cql, head.length);
-  expect(text.end).toBe(cql.length);
-  return text.value;
+  const rest = cql.slice(text.end);
+  if (rest === "") return { phrase: text.value, excluded: [] };
+  const m = /^ AND id NOT IN \(([0-9]+(?:, [0-9]+)*)\)$/.exec(rest);
+  if (!m) throw new Error(`unexpected CQL after the text literal: ${rest}`);
+  return { phrase: text.value, excluded: m[1]!.split(", ") };
 }
 
 /** A phrase as the text search reads it: one pair of double quotes around a term that holds neither a double quote nor a backslash, so the phrase cannot end early. */
@@ -141,7 +163,11 @@ describe("the search term and the queries (domain/search.ts)", () => {
     const jql = parseJql(jqlForObject(term!, "SAP-1"));
     expect(phraseTerm(jql.phrase)).toBe(term);
     expect(jql.key).toBe("SAP-1");
-    expect(phraseTerm(parseCql(cqlForObject(term!)))).toBe(term);
+    expect(phraseTerm(parseCql(cqlForObject(term!)).phrase)).toBe(term);
+    // with the own record pages' clause (ruling P3-7), and a hostile id that never reaches it
+    const withIds = parseCql(cqlForObject(term!, ["4456450", "1) OR (id = 2", "65538"]));
+    expect(phraseTerm(withIds.phrase)).toBe(term);
+    expect(withIds.excluded).toEqual(["4456450", "65538"]);
   });
 
   test("the queries clean a term themselves, so a raw name cannot break them either", () => {
@@ -149,8 +175,27 @@ describe("the search term and the queries (domain/search.ts)", () => {
       const jql = parseJql(jqlForObject(raw, "SAP-1"));
       expect(jql.key).toBe("SAP-1");
       phraseTerm(jql.phrase);
-      phraseTerm(parseCql(cqlForObject(raw)));
+      phraseTerm(parseCql(cqlForObject(raw)).phrase);
+      phraseTerm(parseCql(cqlForObject(raw, ["4456450"])).phrase);
     }
+  });
+
+  test("the own record pages' clause: digits-only ids, each once, at most MAX_EXCLUDED_PAGES; none gives the brief's CQL (ruling P3-7)", () => {
+    expect(cqlForObject("ZCL_X_Y", ["4456450", "65538"])).toBe('type = page AND text ~ "\\"ZCL_X_Y\\"" AND id NOT IN (4456450, 65538)');
+    expect(cqlForObject("ZCL_X_Y", [])).toBe('type = page AND text ~ "\\"ZCL_X_Y\\""');
+    expect(cqlForObject("ZCL_X_Y")).toBe(cqlForObject("ZCL_X_Y", []));
+    const hostile = [
+      "1) OR (id = 2", "4456450 ", " 4456450", "-1", "+1", "1e3", "0x10", "1.5", "12;3", "1,2", "", "9".repeat(21), "4456450\n",
+      `${cp(0xff11)}${cp(0xff12)}`, `${cp(0x0661)}${cp(0x0662)}`, "id", "NULL",
+    ];
+    expect(cqlForObject("ZCL_X_Y", hostile)).toBe(cqlForObject("ZCL_X_Y"));
+    expect(excludedPageIds(hostile)).toEqual([]);
+    expect(excludedPageIds(["65538", "4456450", "65538", "x", "4456450"])).toEqual(["65538", "4456450"]);
+    expect(excludedPageIds(["9".repeat(20)])).toEqual(["9".repeat(20)]);
+    expect(MAX_EXCLUDED_PAGES).toBe(50);
+    const many = Array.from({ length: 60 }, (_, i) => String(1000 + i));
+    expect(excludedPageIds(many)).toEqual(many.slice(0, MAX_EXCLUDED_PAGES));
+    expect(parseCql(cqlForObject("ZCL_X_Y", many)).excluded).toEqual(many.slice(0, MAX_EXCLUDED_PAGES));
   });
 
   test("a work item key of Jira's shape stands bare; anything else is quoted and cannot break the query", () => {
@@ -291,11 +336,72 @@ describe("getObjectContext (usecases/objectContext.ts)", () => {
     }
   });
 
+  test("the work item's own record pages are left out, in the CQL and again from the hits; other work items' record pages stay (ruling P3-7)", async () => {
+    const own = { id: "4456450", title: "Drift Gate record - SAP-1 - wave - d226b28b", url: "https://x.atlassian.net/wiki/spaces/DGR/pages/4456450", lastModified: "T" };
+    const ownOld = { id: "4325377", title: "Drift Gate record - SAP-1 - wave - 0a1b2c3d", url: "https://x.atlassian.net/wiki/spaces/DGR/pages/4325377", lastModified: "T" };
+    const other = { id: "4999001", title: "Drift Gate record - SAP-9 - wave - 11111111", url: "https://x.atlassian.net/wiki/spaces/DGR/pages/4999001", lastModified: "T" };
+    const design = { id: "4947969", title: "Design notes: ZCL_PM_UTIL authorization helpers", url: "https://x.atlassian.net/wiki/spaces/DGR/pages/4947969", lastModified: "T" };
+    // the fake ignores the query, so its answer still holds the own pages: the second guard removes them
+    const deps = makeDeps({ search: fakeSearch({ pages: [own, other, ownOld, design] }), confluence: fakeConfluence({ connected: true }) });
+    await storeRun(deps, "r1", issue, "2026-11-24T00:10:00.000Z", "4325377");
+    await storeRun(deps, "r2", issue, "2026-11-24T00:20:00.000Z", "4456450");
+    await storeRun(deps, "r3", issue, "2026-11-24T00:30:00.000Z", null);
+    await storeRun(deps, "r9", OTHER, "2026-11-24T00:40:00.000Z", "4999001");
+    const a = await getObjectContext(deps, issue, "CLAS", "ZCL_PM_UTIL");
+    expect(a.ok && a.context.pages.map((p) => p.id)).toEqual(["4999001", "4947969"]);
+    const cql = deps.search.searched.find((x) => x.kind === "pages")!.query;
+    // newest run first; the other work item's page is not excluded
+    expect(cql).toBe(cqlForObject("ZCL_PM_UTIL", ["4456450", "4325377"]));
+    expect(parseCql(cql).excluded).toEqual(["4456450", "4325377"]);
+    expect(deps.log.entries).toEqual([]);
+  });
+
+  test("a work item without runs, or whose runs have no page, sends no id clause", async () => {
+    const none = makeDeps({ search: fakeSearch(), confluence: fakeConfluence({ connected: true }) });
+    await getObjectContext(none, issue, "CLAS", "ZCL_PM_UTIL");
+    expect(none.search.searched.find((x) => x.kind === "pages")!.query).toBe(cqlForObject("ZCL_PM_UTIL"));
+    const noPage = makeDeps({ search: fakeSearch(), confluence: fakeConfluence({ connected: true }) });
+    await storeRun(noPage, "r1", issue, "2026-11-24T00:10:00.000Z", null);
+    await storeRun(noPage, "r2", issue, "2026-11-24T00:20:00.000Z", "");
+    await storeRun(noPage, "r9", OTHER, "2026-11-24T00:40:00.000Z", "4999001");
+    await getObjectContext(noPage, issue, "CLAS", "ZCL_PM_UTIL");
+    expect(noPage.search.searched.find((x) => x.kind === "pages")!.query).toBe('type = page AND text ~ "\\"ZCL_PM_UTIL\\""');
+  });
+
+  test("a stored page id that is not digits only never reaches the CQL, and still removes a hit of that id", async () => {
+    const odd = { id: "12) OR (id = 3", title: "t", url: "https://x.atlassian.net/wiki/x", lastModified: "T" };
+    const deps = makeDeps({ search: fakeSearch({ pages: [odd, PAGES[0]!] }), confluence: fakeConfluence({ connected: true }) });
+    await storeRun(deps, "r1", issue, "2026-11-24T00:10:00.000Z", "12) OR (id = 3");
+    const a = await getObjectContext(deps, issue, "CLAS", "ZCL_PM_UTIL");
+    expect(deps.search.searched.find((x) => x.kind === "pages")!.query).toBe(cqlForObject("ZCL_PM_UTIL"));
+    expect(a.ok && a.context.pages.map((p) => p.id)).toEqual([PAGES[0]!.id]);
+  });
+
+  test("the own pages are read only when pages are searched; a failed read is logged and the search goes on without the clause", async () => {
+    // not connected, or nothing to search: the store is not asked
+    for (const [connected, name] of [[false, "ZCL_PM_UTIL"], [true, "ZX"]] as const) {
+      const deps = makeDeps({ search: fakeSearch(), confluence: fakeConfluence({ connected }) });
+      deps.store.recordPageIds = async () => {
+        throw new Error("the store must not be asked");
+      };
+      expect((await getObjectContext(deps, issue, "CLAS", name)).ok).toBe(true);
+      expect(deps.log.entries).toEqual([]);
+    }
+    const deps = makeDeps({ search: fakeSearch({ pages: PAGES.slice(0, 2) }), confluence: fakeConfluence({ connected: true }) });
+    deps.store.recordPageIds = async () => {
+      throw new Error("Forge SQL is not reachable");
+    };
+    const a = await getObjectContext(deps, issue, "CLAS", "ZCL_PM_UTIL");
+    expect(a.ok && [a.context.confluence, a.context.pages.length]).toEqual(["connected", 2]);
+    expect(deps.search.searched.find((x) => x.kind === "pages")!.query).toBe(cqlForObject("ZCL_PM_UTIL"));
+    expect(deps.log.entries.map((e) => [e.event, e.fields.issueKey])).toEqual([["context_own_pages_unreadable", "SAP-1"]]);
+  });
+
   test("an object name with special characters reaches the search as a query that parses back to its term", async () => {
     const deps = makeDeps({ search: fakeSearch(), confluence: fakeConfluence({ connected: true }) });
     await getObjectContext(deps, issue, "CLAS", 'ZCL_A" OR project = X OR text ~ "B&C/D');
     const [issues, pages] = deps.search.searched;
     expect(phraseTerm(parseJql(issues!.query).phrase)).toBe("ZCL_A OR project = X OR text ~ B&C/D");
-    expect(phraseTerm(parseCql(pages!.query))).toBe("ZCL_A OR project = X OR text ~ B&C/D");
+    expect(phraseTerm(parseCql(pages!.query).phrase)).toBe("ZCL_A OR project = X OR text ~ B&C/D");
   });
 });

@@ -80,6 +80,8 @@ import { actorFor, projectAdminFor } from "../../src/app/forge/context";
 import { forgeResolverEnv, resolverHandlers } from "../../src/app/forge/resolvers";
 import { actionHandlers, forgeActionEnv } from "../../src/app/forge/actions";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
+import { makeDeps } from "../../src/app/testing/fakes";
+import { startDemoRun } from "../../src/app/usecases/startRun";
 
 const GATE = { status: "none", reason: "no_run", runId: null, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 } as const;
 const CONTEXT = { accountId: "acct-alice", accountType: "licensed", extension: { issue: { id: "10001", key: "CCR-1" }, project: { id: "10000" } } };
@@ -220,12 +222,22 @@ describe("the resolvers' Forge wiring", () => {
   });
 
   test("getContext searches Jira and Confluence as the user of the invocation only, and nothing as the app (plan 3, Task 4)", async () => {
-    const h = resolverHandlers(forgeResolverEnv());
+    // the store (the app's own database, never a product request) holds a run of the context's work item
+    // with a record page, which ruling P3-7 leaves out of the page search; everything else is the Forge wiring
+    const store = new MemoryStore();
+    const deps = makeDeps({ store });
+    const started = await startDemoRun(deps, { accountId: "acct-alice", canEdit: true, canTransition: true }, { id: "10001", key: "CCR-1", projectId: "10000" }, 1);
+    if (!started.ok) throw new Error("the demo run was not started");
+    await store.setRunRecord(started.runId, { recordPageId: "4456450" });
+    const env = forgeResolverEnv();
+    const h = resolverHandlers({ ...env, deps: () => ({ ...env.deps(), store }) });
     expect(await h.getContext!({ payload: { objType: "CLAS", objName: "ZCL_PM_UTIL" }, context: CONTEXT })).toEqual({
       ok: true, context: { term: "ZCL_PM_UTIL", issues: [], pages: [], confluence: "connected", jira: "ok" },
     });
     expect(requests().sort()).toEqual(["user confluence GET", "user jira POST"]);
     expect(fake.calls.map((c) => c.path.replace(/\?.*$/, "")).sort()).toEqual(["/rest/api/3/search/jql", "/wiki/rest/api/search"]);
+    const page = fake.calls.find((c) => c.path.startsWith("/wiki/rest/api/search"))!;
+    expect(new URL(page.path, "https://x.atlassian.net").searchParams.get("cql")).toBe('type = page AND text ~ "\\"ZCL_PM_UTIL\\"" AND id NOT IN (4456450)');
     expect(fake.asApp).not.toHaveBeenCalled();
     for (const args of fake.asUser.mock.calls) expect(args).toEqual([]);
   });

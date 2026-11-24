@@ -570,6 +570,17 @@ export class SqlStore implements Store {
     });
   }
 
+  async recordPageIds(issueId: string, limit: number): Promise<string[]> {
+    const n = limitOf(limit);
+    if (n === 0) return [];
+    const rows = await this.read<{ record_page_id: string | null }>(
+      "SELECT record_page_id FROM runs WHERE issue_id = ? AND record_page_id IS NOT NULL AND record_page_id <> '' " +
+        `ORDER BY started_at DESC, run_id DESC LIMIT ${n}`,
+      [issueId],
+    );
+    return [...new Set(rows.map((r) => r.record_page_id ?? "").filter((id) => id !== ""))];
+  }
+
   async getSettings(projectId: string): Promise<Settings> {
     const rows = await this.read<SettingsRow>(
       "SELECT project_id, independent_approval, allow_demo_runs, confluence_space_id FROM settings WHERE project_id = ?", [projectId],

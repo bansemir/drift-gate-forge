@@ -10,6 +10,14 @@
 //
 // - The work item itself is excluded (in the JQL and again here), and each source gives at most
 //   CONTEXT_LIMIT hits.
+// - The work item's own record pages are excluded too (ruling P3-7, after the site check showed
+//   GEC-1's own record page among its hits): the page ids stored on its runs (Store.recordPageIds, at
+//   most MAX_EXCLUDED_PAGES of the newest runs) go into the CQL as `AND id NOT IN (...)`, digits-only
+//   ids only, so the cut to five stays exact, and every hit with one of the stored ids is removed again.
+//   The record pages of other work items stay. The ids are read from the app's store, which may only
+//   remove hits, never add any; the search itself stays the user's. The ids are read only when pages are
+//   searched; a failed read is logged (`context_own_pages_unreadable`) and the search goes on without
+//   the clause (the own pages may then appear, as they would to the user in Confluence).
 // - Confluence not connected: no page is searched, the work items are still shown, and the answer
 //   says `not_connected`.
 // - A search that fails gives its empty list and the state `failed`, logged as `context_search_failed`
@@ -19,9 +27,9 @@
 //   the user, nothing is answered, and an empty list would read as "nothing found".
 // - A missing consent passes on (isConsentMissing), so that the platform asks the user to allow access.
 import type { ObjType } from "../../engine";
-import { cqlForObject, jqlForObject, searchTerm } from "../domain/search";
+import { cqlForObject, jqlForObject, MAX_EXCLUDED_PAGES, searchTerm } from "../domain/search";
 import type { IssueRef } from "../domain/types";
-import { isConsentMissing, isNoUser, type Deps, type IssueHit, type PageHit } from "../ports";
+import { isConsentMissing, isNoUser, type Deps, type IssueHit, type PageHit, type Store } from "../ports";
 import { errorFields } from "./common";
 
 /** The most work items and the most pages one context shows. */
@@ -66,7 +74,7 @@ function isoTime(s: string): string {
  * file). The two searches run at once; a missing consent from either passes on.
  */
 export async function getObjectContext(
-  deps: Pick<Deps, "search" | "confluence" | "log">,
+  deps: { store: Pick<Store, "recordPageIds"> } & Pick<Deps, "search" | "confluence" | "log">,
   issue: IssueRef,
   objType: ObjType,
   objName: string,
@@ -88,9 +96,24 @@ export async function getObjectContext(
     }
   };
 
+  /** The page ids of the work item's own record pages; [] when they cannot be read (logged). */
+  const ownPages = async (): Promise<string[]> => {
+    try {
+      return await deps.store.recordPageIds(issue.id, MAX_EXCLUDED_PAGES);
+    } catch (err) {
+      deps.log.error("context_own_pages_unreadable", { issueId: issue.id, issueKey: issue.key, ...errorFields(err) });
+      return [];
+    }
+  };
+  let own: readonly string[] = [];
+  const searchPages = async (): Promise<PageHit[]> => {
+    own = await ownPages();
+    return deps.search.searchPages(cqlForObject(term, own), CONTEXT_LIMIT);
+  };
+
   const [issues, pages] = await Promise.all([
     attempt("issues", () => deps.search.searchIssues(jqlForObject(term, issue.key), CONTEXT_LIMIT)),
-    connected ? attempt("pages", () => deps.search.searchPages(cqlForObject(term), CONTEXT_LIMIT)) : Promise.resolve(null),
+    connected ? attempt("pages", searchPages) : Promise.resolve(null),
   ]);
   if (issues.kind === "no_user" || pages?.kind === "no_user") return { ok: false, reason: "no_user" };
 
@@ -101,7 +124,9 @@ export async function getObjectContext(
       issues: issues.kind === "ok"
         ? issues.hits.filter((h) => h.key !== issue.key).slice(0, CONTEXT_LIMIT).map((h) => ({ ...h, updated: isoTime(h.updated) }))
         : [],
-      pages: pages?.kind === "ok" ? pages.hits.slice(0, CONTEXT_LIMIT).map((p) => ({ ...p, lastModified: isoTime(p.lastModified) })) : [],
+      pages: pages?.kind === "ok"
+        ? pages.hits.filter((p) => !own.includes(p.id)).slice(0, CONTEXT_LIMIT).map((p) => ({ ...p, lastModified: isoTime(p.lastModified) }))
+        : [],
       confluence: pages === null ? "not_connected" : pages.kind === "ok" ? "connected" : "failed",
       jira: issues.kind === "ok" ? "ok" : "failed",
     },

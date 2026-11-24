@@ -140,6 +140,29 @@ class SelfApprovalLost extends MemoryStore {
   }
 }
 
+// plan 3, Task 4 (ruling P3-7): the record page ids of an issue's runs
+class PageIdsOfEveryIssue extends MemoryStore {
+  // the issue is not compared: every run's page is listed
+  override async recordPageIds(_issueId: string, limit: number): Promise<string[]> {
+    const ids = [...this.runs.values()].map((r) => r.recordPageId ?? "").filter((id) => id !== "");
+    return [...new Set(ids)].slice(0, Math.max(0, limit));
+  }
+}
+class PageIdsOldestFirst extends MemoryStore {
+  override async recordPageIds(issueId: string, limit: number): Promise<string[]> {
+    return (await super.recordPageIds(issueId, 1000)).reverse().slice(0, Math.max(0, limit));
+  }
+}
+class PageIdsWithBlank extends MemoryStore {
+  // "" is kept as an id
+  override async recordPageIds(issueId: string, limit: number): Promise<string[]> {
+    const ids = [...this.runs.values()].filter((r) => r.issueId === issueId && r.recordPageId !== null)
+      .sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0)).map((r) => r.recordPageId as string);
+    return [...new Set(ids)].slice(0, Math.max(0, limit));
+  }
+}
+const PAGE_IDS = "the record page ids of an issue's runs, newest run first, each once, to the limit (plan 3, Task 4, ruling P3-7)";
+
 const MUTANTS: [defect: string, make: () => MemoryStore, failing: string][] = [
   ["a second active run per issue", () => new SecondActiveRun(), "of two simultaneous creates for one issue exactly one succeeds"],
   ["a stale running run taken over by a claim", () => new StaleTakeover(), "claim succeeds only for a queued run"],
@@ -161,6 +184,9 @@ const MUTANTS: [defect: string, make: () => MemoryStore, failing: string][] = [
   ["a history without the self-approval flag", () => new SelfApprovalLost(), "history lists done runs of other runs, any issue, newest first, with the latest decision"],
   ["a record job claim that forgets the job id", () => new RecordJobNotKept(), "a record job is claimed once per job id (ruling F23)"],
   ["a record job claim that forgets the job id, through the record job", () => new RecordJobNotKept(), "a redelivered record job attaches once (ruling F23)"],
+  ["record page ids of every issue", () => new PageIdsOfEveryIssue(), PAGE_IDS],
+  ["record page ids oldest first", () => new PageIdsOldestFirst(), PAGE_IDS],
+  ["a blank record page id listed", () => new PageIdsWithBlank(), PAGE_IDS],
 ];
 
 test.each(MUTANTS)("the contract catches %s", async (_defect, make, failing) => {

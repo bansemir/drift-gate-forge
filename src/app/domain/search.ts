@@ -12,6 +12,15 @@
 // the text search's analyzer splits or drops, not syntax. The CQL travels URL-encoded in the request's
 // query string (adapters/userSearch.ts, `route`), the JQL as a JSON value, so neither can break the
 // request either.
+//
+// Ruling P3-7 (plan 3, Task 4, phase 2, after the site check): the page query leaves out the work
+// item's own record pages, as the JQL leaves out the work item: the panel and the History tab already
+// show them, while the record pages of other work items stay (another acceptance touched the object).
+// They are named by the page ids stored on the work item's runs, never by title, as `AND id NOT IN
+// (...)` (the live CQL field reference, checked 2026-11-24: the field `id` supports `=`, `!=`, `IN` and
+// `NOT IN`, example `id in (123, 223, 323)`; the operator reference: "a comma-delimited list,
+// surrounded by parentheses"). Only digits-only ids are written, so the clause cannot break the query;
+// anything else is dropped. The search's cut to five hits then stays exact.
 import type { ObjType } from "../../engine";
 
 /** The fewest code points a search term has: a shorter name would match too much to be context. */
@@ -23,6 +32,25 @@ const DROPPED = /["\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 const NAMES_SOMETHING = /[\p{L}\p{N}]/u;
 /** A work item key as Jira writes it: a project key (an upper-case letter, then upper-case letters, digits or `_`), a hyphen, a number. */
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]*-[1-9][0-9]*$/;
+/** A Confluence page id as the CQL clause may hold it: ASCII digits only, at most 20 (a 64-bit number). */
+const PAGE_ID = /^[0-9]{1,20}$/;
+
+/**
+ * The most page ids one page query leaves out (ruling P3-7): the record pages of a work item's 50 most
+ * recent runs that have one. An older run's page can then appear among the hits; a clause of 50 ids
+ * keeps the query about 1,100 characters long.
+ */
+export const MAX_EXCLUDED_PAGES = 50;
+
+/** The page ids of `ids` that the CQL clause may hold: digits only, each once, in the given order, at most MAX_EXCLUDED_PAGES. */
+export function excludedPageIds(ids: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const id of ids) {
+    if (out.length === MAX_EXCLUDED_PAGES) break;
+    if (typeof id === "string" && PAGE_ID.test(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
 
 /** `s` without the characters no query carries. */
 const clean = (s: string): string => s.replace(DROPPED, "");
@@ -58,7 +86,12 @@ export function jqlForObject(term: string, excludeIssueKey: string): string {
   return `text ~ ${phrase(term)} AND key != ${key} ORDER BY updated DESC`;
 }
 
-/** The CQL of the pages that mention `term` as a phrase: `type = page AND text ~ "\"term\""`, the term cleaned again. */
-export function cqlForObject(term: string): string {
-  return `type = page AND text ~ ${phrase(term)}`;
+/**
+ * The CQL of the pages that mention `term` as a phrase: `type = page AND text ~ "\"term\""`, the term
+ * cleaned again; with `AND id NOT IN (1, 2)` for the ids of `excludePageIds` that excludedPageIds keeps
+ * (ruling P3-7), and without the clause when it keeps none.
+ */
+export function cqlForObject(term: string, excludePageIds: readonly string[] = []): string {
+  const ids = excludedPageIds(excludePageIds);
+  return `type = page AND text ~ ${phrase(term)}${ids.length === 0 ? "" : ` AND id NOT IN (${ids.join(", ")})`}`;
 }

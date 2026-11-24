@@ -120,6 +120,14 @@ export interface Store {
    * id), or nulls.
    */
   objectHistory(objType: ObjType, objName: string, excludeRunId: string, limit: number): Promise<HistoryEntry[]>;
+  /**
+   * The Confluence page ids of the issue's record pages (plan 3, Task 4, ruling P3-7): the runs of the
+   * issue whose recordPageId is neither null nor "", newest startedAt first (ties: the greater run id
+   * first), at most `limit` runs, each id once. A limit below 1 answers [] without a read.
+   * `SELECT record_page_id FROM runs WHERE issue_id = ? AND record_page_id IS NOT NULL AND
+   * record_page_id <> '' ORDER BY started_at DESC, run_id DESC LIMIT n`.
+   */
+  recordPageIds(issueId: string, limit: number): Promise<string[]>;
   /** The project's settings; a project without saved settings has independentApproval and allowDemoRuns true and confluenceSpaceId null. */
   getSettings(projectId: string): Promise<Settings>;
   /**

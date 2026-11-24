@@ -166,6 +166,16 @@ export class MemoryStore implements Store {
     return entries.slice(0, Math.max(0, Math.trunc(limit)));
   }
 
+  async recordPageIds(issueId: string, limit: number): Promise<string[]> {
+    const n = Math.trunc(limit);
+    if (!Number.isSafeInteger(n) || n < 1) return [];
+    const runs = [...this.runs.values()]
+      .filter((r) => r.issueId === issueId && r.recordPageId !== null && r.recordPageId !== "")
+      .sort((a, b) => byString(b.startedAt, a.startedAt) || byString(b.id, a.id))
+      .slice(0, n);
+    return [...new Set(runs.map((r) => r.recordPageId as string))];
+  }
+
   async getSettings(projectId: string): Promise<Settings> {
     return this.settingsOf(projectId);
   }

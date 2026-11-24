@@ -440,6 +440,30 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     eq(latest?.recordPageUrl, url, "the latest run's page link");
   }],
 
+  ["the record page ids of an issue's runs, newest run first, each once, to the limit (plan 3, Task 4, ruling P3-7)", async (c) => {
+    const issue = c.id();
+    const other = c.id();
+    eq(await c.s.recordPageIds(issue, 50), [], "an issue without runs");
+    const first = done(c, issue, at(3), { startedAt: at(1) });
+    const second = done(c, issue, at(4), { startedAt: at(2) });
+    const third = done(c, issue, at(5), { startedAt: at(3) });
+    const blank = done(c, issue, at(6), { startedAt: at(4) });
+    const elsewhere = done(c, other, at(7), { startedAt: at(5) });
+    await create(c, first, second, third, blank, elsewhere);
+    eq(await c.s.recordPageIds(issue, 50), [], "runs without a record page");
+    await c.s.setRunRecord(first.id, { recordPageId: "65538" });
+    await c.s.setRunRecord(third.id, { recordPageId: "4456450" });
+    await c.s.setRunRecord(blank.id, { recordPageId: "" });
+    await c.s.setRunRecord(elsewhere.id, { recordPageId: "77777" });
+    eq(await c.s.recordPageIds(issue, 50), ["4456450", "65538"], "the issue's page ids, newest run first, without the run that has none or \"\"");
+    eq(await c.s.recordPageIds(issue, 1), ["4456450"], "to the limit");
+    eq(await c.s.recordPageIds(issue, 0), [], "a limit of 0");
+    eq(await c.s.recordPageIds(other, 50), ["77777"], "another issue's page id");
+    // a second run of the same page (a record written again after a lost id) is listed once
+    await c.s.setRunRecord(second.id, { recordPageId: "65538" });
+    eq(await c.s.recordPageIds(issue, 50), ["4456450", "65538"], "a page id held by two runs, once");
+  }],
+
   ["a record job writes its page and stores the page's id, link and notice (plan 3, Task 3)", async (c) => {
     const run = done(c, c.id(), at(2), { auditHeader: header() });
     await create(c, run);
