@@ -350,6 +350,30 @@ describe("payload validation", () => {
     await expect(h.getContext!({ payload, context: ctx(ALICE, { extension: {} }) })).rejects.toThrow(/names no work item/);
   });
 
+  test("getContext's resolver_failed line names the error by its kind only, never its message (fix round 1, the Task 4 review's Important 1)", async () => {
+    // a consent error of another @forge/api copy: the use case passes it on by its name, but it is no instance of this copy's class
+    const foreign = Object.assign(new Error('Authentication Required for text ~ "ZCL_SECRET_NAME"'), { name: "NEEDS_AUTHENTICATION_ERR", status: 401 });
+    const deps = makeDeps({ search: fakeSearch() });
+    deps.search.searchIssues = async () => {
+      throw foreign;
+    };
+    const { h, log } = setup(deps);
+    await expect(h.getContext!({ payload: { objType: "CLAS", objName: "ZCL_SECRET_NAME" }, context: ctx() })).rejects.toBe(foreign);
+    expect(log.entries).toEqual([{
+      event: "resolver_failed",
+      fields: { resolver: "getContext", issueKey: "CCR-1", projectId: "10000", errorName: "NEEDS_AUTHENTICATION_ERR", status: "401", errorCode: "" },
+    }]);
+    expect(JSON.stringify(log.entries)).not.toMatch(/secret/i);
+    // the other resolvers keep the full error fields
+    const failing = makeDeps();
+    failing.store.ready = async () => {
+      throw new Error("Forge SQL is not reachable");
+    };
+    const other = setup(failing);
+    await expect(other.h.getPanel!({ payload: {}, context: ctx() })).rejects.toThrow(/not reachable/);
+    expect(other.log.entries[0]!.fields).toMatchObject({ resolver: "getPanel", errorMessage: "Forge SQL is not reachable" });
+  });
+
   test("getContext without a user to search as refuses (no_user); a missing consent passes on unlogged (the Task 1 minor)", async () => {
     const deps = { ...makeDeps({ confluence: fakeConfluence({ connected: true }) }), search: denyAllSearch };
     const { h, log } = setup(deps as unknown as TestDeps);

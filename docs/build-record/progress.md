@@ -2560,3 +2560,38 @@ Mutation checks: each of these, restored from a copy afterwards, turned at least
 - The store contract on the site (`diag` `storeContract`) now has one more check.
 
 **Deployed:** `bfe3afa` as development 6.9.0, a minor version (no prompt, no new scope); the installation 399f8f70 stays up to date at major version 6.
+
+### Fix round 1: no product error text in the context's log lines (the Task 4 review's Important 1)
+
+**Finding.** `context_search_failed` logged `errorFields(err)`, which includes the error's message and stack. The adapters copy up to 300 characters of a product's error answer into that message (`userSearch.ts` `failure`, `confluenceGateway.ts` `confluenceFailure`), and the answer to a refused query quotes the query, so the object's name could reach the log. Confluence's "Could not parse cql : ..." is the main case. The earlier test that claimed "never the object's name" used only fixed fake error texts, which quote nothing.
+
+**What changed.**
+- New `safeErrorFields(err)` in `usecases/common.ts`. It logs the error's kind only:
+  - `errorName`: the class name, such as `Error`, `TypeError` or `NEEDS_AUTHENTICATION_ERR`; for a value that is no Error, its type;
+  - `status`: the HTTP status, a safe integer or one to three digits;
+  - `errorCode`: `code`, or else Forge's `errorCode`.
+
+  Each is kept only when it is a bare token (letters, digits, `_ . : -`, at most 64 characters), else "". It never logs the message or the stack. `errorFields` is unchanged for every other caller.
+- Every log line on the context path now uses it:
+  - `context_search_failed` (the search, the work item key, the kind);
+  - `context_own_pages_unreadable` (issue id and key, the kind; a Forge SQL error's message and `context.debug.sqlMessage` stay out);
+  - `resolver_failed` for `getContext`. `guarded` takes `logged: "full" | "kind"`, and only `getContext` passes `"kind"`. This line is reachable by a consent error from another copy of `@forge/api`: the use case passes it on by its name, but `guarded`'s `instanceof` check does not match it.
+- Checked with no change needed:
+  - The adapters log nothing on the context path. `space_operations_unreadable` and `spaces_unreadable` belong to the settings path and stay as they are.
+  - The consent and `no_user` paths log nothing.
+  - `requireIssue`'s error names no input.
+
+**Tests** (RED first: 3 failed before the fix):
+- `test/app/context.test.ts`:
+  - Through the real `ForgeUserSearch`, a Jira 400 whose `errorMessages` quote the name and a Confluence 400 "Could not parse cql : ... ZCL_SECRET_NAME ...". Both parts end `failed`; two `context_search_failed` lines with status 400, name `Error` and exactly the fields `search, issueKey, errorName, status, errorCode`; nothing in the log matches `secret`, `could not parse`, `errorMessages` or `JQL Query`.
+  - A `TypeError`, an error whose `code` is not a token, and a Forge SQL error from the store, each quoting the name: none of it is logged, and each line's fields are pinned.
+  - `safeErrorFields`'s token rules, directly.
+  - The earlier "never the object's name" test stays.
+- `test/app/resolvers.test.ts`: `getContext`'s `resolver_failed` for a consent error from another copy of `@forge/api` whose message quotes the name. The line holds resolver, key, project, name, status 401 and code only. `getPanel`'s line keeps the full message.
+
+**Mutation checks.** Each of these, restored afterwards, turned a test red: adding the message back to either context line; dropping `"kind"` from `getContext`; widening the token pattern to any text.
+
+**Verification.**
+- `npm test` passed 7,161 tests in 48 files on Node 24.22.3 and on Node 26.13.1.
+- The first Node 26 run had one failure: the engine's wall-clock bound "one line of 20,000 EXEC SQL blocks lexes in linear time" (under 2 s). It ran right after the mutation runs, with 48 workers. The same test alone took about 0.5 s, three times out of three, and the full rerun passed. Neither the engine nor its tests are touched.
+- Typecheck and lint exit 0; `npx forge lint -e development` says "No issues found."; the byte check prints nothing.

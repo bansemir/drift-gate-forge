@@ -16,12 +16,15 @@
 //   ids only, so the cut to five stays exact, and every hit with one of the stored ids is removed again.
 //   The record pages of other work items stay. The ids are read from the app's store, which may only
 //   remove hits, never add any; the search itself stays the user's. The ids are read only when pages are
-//   searched; a failed read is logged (`context_own_pages_unreadable`) and the search goes on without
-//   the clause (the own pages may then appear, as they would to the user in Confluence).
+//   searched; a failed read is logged (`context_own_pages_unreadable`, the error's kind only, as above)
+//   and the search goes on without the clause (the own pages may then appear, as they would to the user
+//   in Confluence).
 // - Confluence not connected: no page is searched, the work items are still shown, and the answer
 //   says `not_connected`.
 // - A search that fails gives its empty list and the state `failed`, logged as `context_search_failed`
-//   (ruling F18) with the search and the work item's key, never the object's name; never an exception.
+//   (ruling F18) with the search, the work item's key and the error's kind only (safeErrorFields: name,
+//   HTTP status, code), never its message or stack, which can quote the query and so the object's name
+//   (fix round 1, the Task 4 review's Important 1); never an exception.
 // - A search that has no user to search as (deps.ts denyAllSearch throws the NO_USER error) refuses the
 //   whole answer (`no_user`; the Task 1 review's minor): when the caller's access cannot be verified as
 //   the user, nothing is answered, and an empty list would read as "nothing found".
@@ -30,7 +33,7 @@ import type { ObjType } from "../../engine";
 import { cqlForObject, jqlForObject, MAX_EXCLUDED_PAGES, searchTerm } from "../domain/search";
 import type { IssueRef } from "../domain/types";
 import { isConsentMissing, isNoUser, type Deps, type IssueHit, type PageHit, type Store } from "../ports";
-import { errorFields } from "./common";
+import { safeErrorFields } from "./common";
 
 /** The most work items and the most pages one context shows. */
 export const CONTEXT_LIMIT = 5;
@@ -91,7 +94,7 @@ export async function getObjectContext(
     } catch (err) {
       if (isConsentMissing(err)) throw err;
       if (isNoUser(err)) return { kind: "no_user" };
-      deps.log.error("context_search_failed", { search, issueKey: issue.key, ...errorFields(err) });
+      deps.log.error("context_search_failed", { search, issueKey: issue.key, ...safeErrorFields(err) });
       return { kind: "failed" };
     }
   };
@@ -101,7 +104,7 @@ export async function getObjectContext(
     try {
       return await deps.store.recordPageIds(issue.id, MAX_EXCLUDED_PAGES);
     } catch (err) {
-      deps.log.error("context_own_pages_unreadable", { issueId: issue.id, issueKey: issue.key, ...errorFields(err) });
+      deps.log.error("context_own_pages_unreadable", { issueId: issue.id, issueKey: issue.key, ...safeErrorFields(err) });
       return [];
     }
   };

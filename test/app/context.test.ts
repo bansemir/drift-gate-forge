@@ -7,12 +7,14 @@
 // tests parse each query back instead of comparing it with a pattern. Ruling P3-7 (phase 2, after the
 // site check): the work item's own record pages, by the page ids stored on its runs, are left out of
 // the page hits (`AND id NOT IN (...)`, digits-only ids), and so is any hit with such an id.
-import { NeedsAuthenticationError } from "@forge/api";
+import { NeedsAuthenticationError, type APIResponse } from "@forge/api";
 import { describe, expect, test } from "vitest";
+import { ForgeUserSearch } from "../../src/app/adapters/userSearch";
 import { cqlForObject, excludedPageIds, jqlForObject, MAX_EXCLUDED_PAGES, MIN_TERM, searchTerm } from "../../src/app/domain/search";
 import type { IssueRef, Run } from "../../src/app/domain/types";
 import { isConsentMissing, noUserError, type UserSearch } from "../../src/app/ports";
 import { fakeConfluence, fakeSearch, makeDeps, type TestDeps } from "../../src/app/testing/fakes";
+import { safeErrorFields } from "../../src/app/usecases/common";
 import { CONTEXT_LIMIT, getObjectContext } from "../../src/app/usecases/objectContext";
 import { defaultWaveConfig } from "../../src/engine";
 
@@ -395,6 +397,64 @@ describe("getObjectContext (usecases/objectContext.ts)", () => {
     expect(a.ok && [a.context.confluence, a.context.pages.length]).toEqual(["connected", 2]);
     expect(deps.search.searched.find((x) => x.kind === "pages")!.query).toBe(cqlForObject("ZCL_PM_UTIL"));
     expect(deps.log.entries.map((e) => [e.event, e.fields.issueKey])).toEqual([["context_own_pages_unreadable", "SAP-1"]]);
+  });
+
+  // fix round 1 (the Task 4 review, Important 1): a product's answer to a refused query quotes the query, and the
+  // adapters copy up to 300 characters of it into the error's message; no log line of the context path carries it
+  test("a refused query's answer, which quotes the object's name, never reaches the log: through the real ForgeUserSearch", async () => {
+    const NAME = "ZCL_SECRET_NAME";
+    const answer = (body: string, status: number) => new Response(body, { status, statusText: "Bad Request" }) as unknown as APIResponse;
+    const jira = async () => answer(JSON.stringify({ errorMessages: [`Error in the JQL Query: the text query '"${NAME}"' is not valid near ${NAME}.`] }), 400);
+    const confluence = async () => answer(`Could not parse cql : type = page AND text ~ "\\"${NAME}\\""`, 400);
+    const deps = makeDeps({ search: new ForgeUserSearch(confluence, jira) as never, confluence: fakeConfluence({ connected: true }) });
+    expect(await getObjectContext(deps, issue, "CLAS", NAME)).toEqual({
+      ok: true, context: { term: NAME, issues: [], pages: [], confluence: "failed", jira: "failed" },
+    });
+    expect(deps.log.entries.map((e) => e.event)).toEqual(["context_search_failed", "context_search_failed"]);
+    expect(deps.log.entries.map((e) => [e.fields.search, e.fields.status, e.fields.errorName]).sort()).toEqual([["issues", "400", "Error"], ["pages", "400", "Error"]]);
+    const logged = JSON.stringify(deps.log.entries);
+    expect(logged).not.toMatch(/secret/i);
+    expect(logged).not.toMatch(/could not parse|errorMessages|JQL Query/i);
+    // only the safe fields: no message, no stack
+    for (const e of deps.log.entries) expect(Object.keys(e.fields).sort()).toEqual(["errorCode", "errorName", "issueKey", "search", "status"]);
+  });
+
+  test("safeErrorFields keeps the error's name, status and code only when each is a bare token, and never the message or stack", () => {
+    expect(safeErrorFields(Object.assign(new Error("ZCL_SECRET_NAME"), { status: 400 }))).toEqual({ errorName: "Error", status: "400", errorCode: "" });
+    expect(safeErrorFields(Object.assign(new Error("x"), { name: "PROXY_ERR", status: "502", errorCode: "BAD_GATEWAY" })))
+      .toEqual({ errorName: "PROXY_ERR", status: "502", errorCode: "BAD_GATEWAY" });
+    // a name, status or code that could carry text is left out
+    expect(safeErrorFields(Object.assign(new Error("x"), { name: "text ~ ZCL_SECRET_NAME", status: "400 ZCL_SECRET_NAME", code: "a b" })))
+      .toEqual({ errorName: "Error", status: "", errorCode: "" });
+    expect(safeErrorFields(Object.assign(new Error("x"), { status: 4.5, code: "x".repeat(65) }))).toEqual({ errorName: "Error", status: "", errorCode: "" });
+    expect(safeErrorFields("ZCL_SECRET_NAME")).toEqual({ errorName: "string", status: "", errorCode: "" });
+    expect(safeErrorFields(null)).toEqual({ errorName: "object", status: "", errorCode: "" });
+    expect(safeErrorFields({ name: "NotAnError", status: 500 })).toEqual({ errorName: "object", status: "500", errorCode: "" });
+  });
+
+  test("an error thrown with the name in its message, or a store error that quotes it, is logged without it", async () => {
+    const NAME = "ZCL_SECRET_NAME";
+    const search = fakeSearch();
+    search.searchIssues = async () => {
+      throw new TypeError(`fetch failed for text ~ "${NAME}"`);
+    };
+    search.searchPages = async () => {
+      throw Object.assign(new Error(`Confluence search: HTTP 400 ${NAME}`), { status: 400, code: `bad ${NAME}` });
+    };
+    const deps = makeDeps({ search, confluence: fakeConfluence({ connected: true }) });
+    deps.store.recordPageIds = async () => {
+      throw Object.assign(new Error(`Failed to execute query near '${NAME}'`), { code: "SQL_EXECUTION_ERROR", context: { debug: { sqlMessage: NAME } } });
+    };
+    await getObjectContext(deps, issue, "CLAS", NAME);
+    expect(deps.log.entries.map((e) => e.event).sort()).toEqual(["context_own_pages_unreadable", "context_search_failed", "context_search_failed"]);
+    expect(JSON.stringify(deps.log.entries)).not.toMatch(/secret/i);
+    const own = deps.log.entries.find((e) => e.event === "context_own_pages_unreadable")!;
+    expect(own.fields).toEqual({ issueId: "10001", issueKey: "SAP-1", errorName: "Error", status: "", errorCode: "SQL_EXECUTION_ERROR" });
+    const issues = deps.log.entries.find((e) => e.fields.search === "issues")!;
+    expect(issues.fields).toEqual({ search: "issues", issueKey: "SAP-1", errorName: "TypeError", status: "", errorCode: "" });
+    // a code that is not token-shaped is left out
+    const pages = deps.log.entries.find((e) => e.fields.search === "pages")!;
+    expect(pages.fields).toEqual({ search: "pages", issueKey: "SAP-1", errorName: "Error", status: "400", errorCode: "" });
   });
 
   test("an object name with special characters reaches the search as a query that parses back to its term", async () => {

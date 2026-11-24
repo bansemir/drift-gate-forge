@@ -38,7 +38,9 @@
 //
 // An error of a use case (the store or Jira cannot be reached) is logged (`resolver_failed`, ruling F18)
 // and passed on, so that the panel's invoke fails; a missing consent passes unlogged, as the platform
-// then asks the user to allow access.
+// then asks the user to allow access. getContext's line names the error by its kind only (name, HTTP
+// status, code; safeErrorFields), never its message or stack, which can quote the searched name (plan
+// 3, Task 4, fix round 1).
 import Resolver from "@forge/resolver";
 import { NeedsAuthenticationError } from "@forge/api";
 import type { ObjType } from "../../engine";
@@ -48,7 +50,7 @@ import { consoleLog } from "../adapters/system";
 import { buildWaveConfig, MAX_OBJ_NAME } from "../domain/inputs";
 import type { Actor, DecisionKind, IssueRef } from "../domain/types";
 import type { Deps, Logger, SpaceInfo } from "../ports";
-import { errorFields } from "../usecases/common";
+import { errorFields, safeErrorFields } from "../usecases/common";
 import { decide } from "../usecases/decide";
 import { getObjectContext } from "../usecases/objectContext";
 import { getObjectDetail } from "../usecases/objectDetail";
@@ -144,14 +146,18 @@ type Handler = (request: Request) => Promise<unknown>;
 
 /** The resolver functions by key, over `env` (a test passes fakes). */
 export function resolverHandlers(env: ResolverEnv = forgeResolverEnv()): Record<string, Handler> {
-  const guarded = (name: string, fn: (p: Record<string, unknown>, c: ResolverContext) => Promise<unknown>): Handler => async ({ payload, context }) => {
+  /** `logged` "kind": the log line carries the error's kind only (safeErrorFields), for a resolver whose errors may quote the user's input. */
+  const guarded = (
+    name: string, fn: (p: Record<string, unknown>, c: ResolverContext) => Promise<unknown>, logged: "full" | "kind" = "full",
+  ): Handler => async ({ payload, context }) => {
     const c = contextOf(context);
     try {
       return await fn(fields(payload), c);
     } catch (err) {
       if (!(err instanceof NeedsAuthenticationError)) {
         env.log.error("resolver_failed", {
-          resolver: name, issueKey: idOf(c.extension?.issue?.key) ?? "", projectId: projectFromContext(c) ?? "", ...errorFields(err),
+          resolver: name, issueKey: idOf(c.extension?.issue?.key) ?? "", projectId: projectFromContext(c) ?? "",
+          ...(logged === "kind" ? safeErrorFields(err) : errorFields(err)),
         });
       }
       throw err;
@@ -197,7 +203,7 @@ export function resolverHandlers(env: ResolverEnv = forgeResolverEnv()): Record<
       const objName = objNameOf(p.objName);
       if (!objType || objName === null) return INVALID_INPUT;
       return getObjectContext(env.deps(), issue, objType, objName);
-    }),
+    }, "kind"),
 
     decide: guarded("decide", async (p, c) => {
       const issue = requireIssue(c);
