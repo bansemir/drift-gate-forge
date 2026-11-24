@@ -2498,3 +2498,5 @@ The object modal gets a third tab, Context / Kontext, after Findings and History
 **Verification.** `npm test` 7,147 passed in 48 files under Node 26.13.1 and Node 24.22.3 (7,090 before); typecheck and lint exit 0; `npx forge lint -e development` "No issues found."; the byte check prints nothing; `src/engine` is untouched; no manifest change, so no new scope.
 
 **For the site.** Whether `Tabs` `onChange` fires in UI Kit (if not, the tab stays on its spinner); whether Jira accepts the JQL as bounded; whether the phrase search finds `ZCL_PM_UTIL` in a work item and a page; and one open point: the record pages Drift Gate writes mention every object of their run, so they appear among the page hits. The History tab already lists those acceptances; if they crowd out the pages people wrote, phase 2 can leave them out of the CQL by their title.
+
+**Deployed:** `faf3977` as development 6.8.0, a minor version (no prompt, no new scope; `forge lint` clean); the installation 399f8f70 on one-atlas-ctzy (Jira required, Confluence connected) stays up to date at major version 6.
