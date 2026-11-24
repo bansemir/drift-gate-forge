@@ -15,6 +15,7 @@ Jira's navigation calls a project a "space". The app's own texts say "project". 
 - To block a workflow transition: permission to edit that space's workflow. In a company-managed space this is usually a Jira admin. In a team-managed space it is a space admin.
 - To change the app's settings: permission to administer the space (a project admin or a Jira admin).
 - For the agent (optional): Rovo on the site.
+- For MCP clients (optional): an installation from the app's installation link (a shared app) and an organization admin who turns the tools on.
 - For the demo: nothing else. No SAP system is needed; the app brings its own sample archives.
 - For your own run: two ZIP exports of the same ABAP package made with abapGit, one from before the AI change and one from after it. Each file may be at most 20 MiB.
 
@@ -145,7 +146,28 @@ Without a chosen space, the panel says "No Confluence space is chosen for this p
 
 ## Use the tools from an MCP client (optional)
 
-Not part of this version. Inside Jira, the Rovo agent answers questions about the results.
+Drift Gate offers its seven read-only tools to AI clients outside Atlassian that speak the Model Context Protocol (MCP), such as Claude Code, through Atlassian's `rovo:mcp` module (in Preview). Inside Jira, the Rovo agent answers questions about the results without any of this.
+
+**Not tested end to end yet.** Atlassian lets an admin turn the tools on only for an app that is shared, that is, installed from its installation link out of the production environment. On the development installation used to build the app, Atlassian Administration shows no Tools tab ("Enable app sharing to see all details … sharing is disabled"), and the client's sign-in offers no site to choose. The live test follows with the shared version (plan 4 of the build). The steps below follow Atlassian's documentation.
+
+1. **Turn the tools on** (an organization admin, once per site). In Atlassian Administration open Apps > Sites > your site > "Connected apps", choose "Drift Gate", then "View app details" and the tab "Tools" ("Tools selection"). Turn the tools on.
+   - External access is off by default and is set per site. During the Preview all seven tools are turned on together.
+2. **Add the server to your client.** In Claude Code:
+   `claude mcp add --transport http drift-gate https://mcp.atlassian.com/forge/27292065-3eeb-4fe6-b8ef-c22818f9ccb4`
+   - The last part of the address is the app's id (`app.id` in `manifest.yml`, without its `ari:cloud:ecosystem::app/` prefix). Add `--scope user` to use the server in every project.
+   - Other clients: add the same address as a remote MCP server over HTTP.
+3. **Sign in.** In a Claude Code session run `/mcp`, choose `drift-gate` and "Authenticate". A browser window opens Atlassian's consent screen: choose your site, sign in with your Atlassian account, check the app's permissions and tools, and approve.
+   - Expected: Claude Code lists the server as connected with seven tools.
+   - If the consent screen says "Your organization admin must authorize access from this redirect URL", an organization admin adds the client's redirect address under Atlassian Administration > Rovo > Rovo MCP server > "Domain settings".
+
+What the tools do from outside Jira:
+
+- **Always available:** `list-rules` (the rules the audit applies, with their default severity), `explain-rule` (what a rule detects and why it matters) and `check-object`. They read no stored data and need no work item.
+- **`check-object`** audits one source file before and after a change: give the object type (`PROG`, `CLAS` for a class's main source, or `INTF`), the object name and both complete sources, each at most 100,000 characters. It answers the verdict, at most 50 findings (FAIL first, with the total) and excerpts of the two sources you gave; it stores nothing. It is a single-file check: other files of the object, such as local class includes and metadata, are not audited, and function groups (`FUGR`) are checked as an archive pair on a work item. A source dominated by renamed FORM routines above about 30,000 characters can exceed the tool's 55-second limit; check such an object as part of an archive pair.
+- **The work-item tools** (`gate-status`, `object-findings`, `open-reviews`) need the work item's key, as no work item is open outside Jira. They answer only when your access to that work item can be verified as you. Otherwise they answer "I could not verify your access to this work item …": open the "Drift Gate" panel on a work item once and allow access, which gives your account the app's consent that Atlassian requires for calls from outside clients. Drift Gate never falls back to its own identity. `object-history` lists only work items you may browse.
+- No tool approves, rejects or changes anything. Decisions are made by people in the panel.
+
+For coding agents there is an open skill file, `docs/skill/drift-gate/SKILL.md`: it tells an agent to check every ABAP object it edited with `check-object` before it reports the change as done, and how to report FAIL, REVIEW and PASS.
 
 ## What the app stores
 
@@ -160,6 +182,8 @@ The app stores:
 - For a run's record: the id of the last attached file, and with Confluence the id and link of the record page and whether the last record job could write it.
 
 The app does not store the archives. It reads them from the work item's attachments for the run and keeps only their names, attachment ids and hashes.
+
+The single-object check (`check-object`, for MCP clients) stores nothing: it audits the two sources it is given and returns its findings, with their excerpts, in its answer only.
 
 On the work item itself, Jira stores what the app writes there:
 
@@ -240,6 +264,14 @@ The Rovo agent:
 - It needs each person's consent: open the "Drift Gate" panel once and allow access.
 - It only reads. It refuses to approve or reject, in any phrasing. Rovo's own content filter already stops literal requests such as "Approve ZCL_PM_UTIL for me".
 - Its wording varies between answers. Where it and the panel differ, the panel is right.
+
+The tools for MCP clients:
+
+- They can be turned on only for a shared app (see "Use the tools from an MCP client"). They have not been tested end to end yet.
+- `check-object` takes sources of at most 100,000 characters each. A source dominated by renamed FORM routines above about 30,000 characters can exceed the tool's 55-second limit (on the build site, 30,000 such characters took about 32 seconds and 40,000 about 53); check such an object as part of an archive pair.
+- `check-object` is a single-file check for `PROG`, `CLAS` and `INTF`. Other files of the object are not audited.
+- An answer with many long findings can exceed what a client shows at once: Claude Code hands a tool answer above 25,000 tokens (its default) over as a file.
+- The work-item tools refuse when the caller's access cannot be verified, for example without the app's consent; they never answer as the app.
 
 After an app upgrade:
 

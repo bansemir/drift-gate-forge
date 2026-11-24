@@ -55,15 +55,10 @@ function engineRefusal(call: () => unknown): { en: string; de: string } {
 }
 
 describe("the refusals and the input (ruling F16)", () => {
-  test("the size refusal is the brief's text while the bound is 200,000; both texts carry the bound", () => {
-    // the brief's exact text; F17 may lower the bound after the site's cost check, and the texts follow it
-    if (MAX_SOURCE_CHARS === 200_000) {
-      expect(tooLarge("en")).toBe("Each source may be at most 200,000 characters. Check the object as part of an archive pair instead.");
-      expect(tooLarge("de")).toBe("Jeder Quelltext darf h\u00f6chstens 200.000 Zeichen lang sein. Pr\u00fcfe das Objekt stattdessen als Teil eines Archivpaars.");
-    }
-    const en = MAX_SOURCE_CHARS.toString().replace(/\B(?=(\d{3})+$)/g, ",");
-    expect(tooLarge("en")).toContain(` ${en} characters.`);
-    expect(tooLarge("de")).toContain(` ${en.replaceAll(",", ".")} Zeichen `);
+  test("the bound is 100,000 characters (ruling P3-6, amending F17) and the size refusal is the brief's text with it, in both languages", () => {
+    expect(MAX_SOURCE_CHARS).toBe(100_000);
+    expect(tooLarge("en")).toBe("Each source may be at most 100,000 characters. Check the object as part of an archive pair instead.");
+    expect(tooLarge("de")).toBe("Jeder Quelltext darf h\u00f6chstens 100.000 Zeichen lang sein. Pr\u00fcfe das Objekt stattdessen als Teil eines Archivpaars.");
   });
 
   test("the object type is trimmed and upper-cased; the name comes back as the engine reads it back", () => {
@@ -238,6 +233,8 @@ describe("the open skill file for coding agents (docs/skill/drift-gate/SKILL.md,
     expect(flat).toContain("You cannot approve anything. Approval happens in Jira");
     expect(flat).toContain(METHOD_NOTE.en.replace("Deterministic heuristic audit with REVIEW escalation. ", ""));
     expect(flat).toContain("deterministic heuristic audit with REVIEW escalation");
+    // the bound as the tool applies it (ruling P3-6)
+    expect(flat).toContain(`at most ${MAX_SOURCE_CHARS.toString().replace(/\B(?=(\d{3})+$)/g, ",")} characters each`);
     expect(skill).not.toMatch(/guarantee|verified correct|AI-powered/i);
     expect(skill.match(/\b[A-Z][A-Z0-9_]*-[1-9][0-9]*\b/g) ?? []).toEqual([]);
     expect(/^[\x00-\x7f]*$/.test(skill)).toBe(true);

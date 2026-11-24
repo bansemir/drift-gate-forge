@@ -219,12 +219,12 @@ modules:
           title: Source before the change
           type: string
           required: true
-          description: The complete source of the object before the change, as plain text. At most 200,000 characters.
+          description: The complete source of the object before the change, as plain text. At most 100,000 characters.
         newSource:
           title: Source after the change
           type: string
           required: true
-          description: The complete source of the object after the change, as plain text. At most 200,000 characters.
+          description: The complete source of the object after the change, as plain text. At most 100,000 characters.
         language:
           title: Language
           type: string

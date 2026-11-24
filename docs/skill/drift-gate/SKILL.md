@@ -50,8 +50,10 @@ could not be verified, tell the user and stop.
 
 - It is a single-file check: only the source you give is compared. Other files of the object (local
   class includes, metadata) are not audited; the `scope_note` says so.
-- `check-object` supports `PROG`, `CLAS` and `INTF`. A function group (`FUGR`) and sources over the
-  size limit are checked as part of an archive pair on the Jira work item instead.
+- `check-object` supports `PROG`, `CLAS` and `INTF`, with sources of at most 100,000 characters each.
+  A function group (`FUGR`), a larger source, and a source dominated by renamed FORM routines above
+  about 30,000 characters (which can exceed the tool's time limit) are checked as part of an archive
+  pair on the Jira work item instead.
 - Nothing you send is stored.
 
 ## The method

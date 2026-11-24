@@ -2432,3 +2432,34 @@ Brief: `.superpowers/sdd/2026-11-21-drift-gate-cut-b/task-6-brief.md`, with the 
 **What changed (phase 2a).** The sweep: `diag({check: "objectCostSweep", sizes?})` starts one chain per shape of `SWEEP_SHAPES` (`execsql`, `renamed`) at the first of `SWEEP_SIZES` (10,000, 15,000, 20,000, 25,000, 30,000, 40,000, 50,000, 75,000, 100,000 and 150,000 characters, those within `MAX_SOURCE_CHARS`) or of the payload's 1 to 20 ascending sizes. Each event carries the sizes after its own (`next`); one that finishes logs `object_cost` and enqueues the next size of its shape (`object_cost_next`; a failed enqueue logs `object_cost_next_failed` and ends the chain). A chain therefore ends at the first size that did not finish: the size after the last `object_cost` line of that shape. An event whose `next` is not ascending above its own size is dropped. The developer controls got a "Sweep" button that reads the characters field as a list (`sizeList`, in `view.ts`; empty: the default sizes). Tests RED first (8 failed); mutation checks (no enqueue of the next size, no "above its own size" guard, the sweep's `next` dropped in `diag`) each turned a test red.
 
 **Verification.** `npm test` 7,090 passed in 47 files under Node 26.13.1 and Node 24.22.3; typecheck and lint exit 0; `npx forge lint -e development` "No issues found."; the byte check prints nothing; the engine is untouched.
+
+### Phase 2b: the sweep, ruling P3-6, and the MCP section of the guide (2026-11-24)
+
+**The sweep on the site** (the coordinator, development 6.6.0, from 00:29Z; each size one event of the dev consumer, 55 s and 512 MB; the 10,000 and 15,000 points fell outside the log window read):
+
+| Shape | Characters per source | Time |
+|---|---|---|
+| `renamed` (small FORM routines, all renamed) | 20,000 | 14.2 s |
+| | 25,000 | 21.0 s |
+| | 30,000 | 31.6 s |
+| | 40,000 | 53.1 s |
+| | 50,000 | timed out (55 s) |
+| `execsql` (many identical statements) | 100,000 | 17.0 s |
+| | 150,000 | 50.2 s |
+| | 200,000 | timed out (phase 2a) |
+
+Every other shape finished at 200,000 characters in 2.7 s or less (phase 2a). The chains worked as designed: each shape's line stops at its first size that did not finish. `renamed` grows about quadratically (20,000 to 40,000 characters: 3.7 times the time), `execsql` faster than quadratically (100,000 to 150,000: 3 times).
+
+**Ruling P3-6 (the coordinator, amending F17): `MAX_SOURCE_CHARS` = 100,000.** F17 asked for the size where every shape finishes in about 30 seconds, which would be about 25,000 to 30,000 characters because of `renamed`. Only that pathological shape is slow below 100,000; ordinary objects are not built of thousands of renamed FORM routines, and a bound of 25,000 would refuse ordinary large objects. At 100,000 `execsql` takes 17 s. The cost: a source dominated by renamed FORM routines above about 30,000 characters can exceed the action's 55 seconds; the platform then ends the call (nothing is stored, so nothing is harmed) and the client sees an error. SETUP's Known limits and its MCP section say so and point to the archive pair. Changed: the constant (its comment holds the figures), the refusal "Each source may be at most 100,000 characters. Check the object as part of an archive pair instead." (German "Jeder Quelltext darf höchstens 100.000 Zeichen lang sein. …"), pinned without a condition now, the manifest's source descriptions ("At most 100,000 characters.", pinned to the constant), the skill file (pinned too), and the sweep's default sizes (those within the bound: 10,000 to 100,000).
+
+**MCP (brief Step 6): not verified, deferred to plan 4 by the user's decision** (phase 2a: no Tools tab for an unshared app, no site in the consent). F19's question is therefore answered differently from the expectation of phase 1: what blocks external access on the development installation is that the app is not shared, and sharing needs the production deploy of plan 4.
+
+**Brief Step 7: `docs/SETUP.md`.**
+- "Use the tools from an MCP client (optional)": the sharing prerequisite and that the section is not tested end to end yet (the live test follows with the shared version, plan 4); the admin's steps (Atlassian Administration > Apps > Sites > site > Connected apps > Drift Gate > View app details > Tools); the client command with this app's id and how to find it; the sign-in through `/mcp` and the consent; the redirect-address case; which tools always work (`list-rules`, `explain-rule`, `check-object`); `check-object`'s inputs, bound, single-file scope and the renamed-FORM note; that the work-item tools need the key and answer only when the caller's access can be verified (the consent entry; never as the app); that no tool decides anything; the skill file.
+- "What you need": a shared installation and an organization admin, for MCP clients.
+- "What the app stores": `check-object` stores nothing.
+- Known limits, new block "The tools for MCP clients": shared app only and not tested end to end; the 100,000 bound and the renamed-FORM note with the site's figures; single-file; Claude Code hands answers above 25,000 tokens over as a file; the work-item tools refuse without verified access.
+
+**Verification.** `npm test` 7,090 passed in 47 files under Node 26.13.1 and Node 24.22.3 (the count is unchanged: the bound test lost its condition and gained a pin, and the skill test gained an assertion); typecheck and lint exit 0; `npx forge lint -e development` "No issues found."; the byte check prints nothing; `src/engine` is untouched; the reference is clean.
+
+**Open, carried to plan 4:** brief Step 6 over a shared installation (the admin's Tools toggle, `claude mcp add`, the consent; `list-rules` 12 rules, `explain-rule` DR-AUTH-001, `check-object` on the brief's pair, `gate-status` for a work item with a run: an answer or the access refusal, never `no_run` for a work item that has a run, as external calls run in the Confluence context of the installation). Still to ask the agent on the site: the "never state ... approved" hedge on a cleared gate, and how Rovo renders HTML in a tool value.

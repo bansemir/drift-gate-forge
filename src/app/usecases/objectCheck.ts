@@ -20,8 +20,8 @@
 //   EXCERPT_KEEP code points (a longer one is cut and ends with CUT_MARK).
 // Ruling F17: each source is at most MAX_SOURCE_CHARS characters (code points). The engine call is
 // synchronous and a few shapes cost worse than quadratic time (README, "What the caller must do"), and
-// an action has 55 seconds; the bound is measured on the site by the dev-only cost check
-// (src/app/forge/objectCost.ts).
+// an action has 55 seconds; the bound was measured on the site by the dev-only cost check
+// (src/app/forge/objectCost.ts) and set by ruling P3-6 (below).
 //
 // listRulesTool lists the rules the audit applies: the catalog's rules that have a detector, in the
 // catalog's order, with their default severity, title and category. rulesAnswer is the list-rules
@@ -35,10 +35,17 @@ import { EXCERPT_KEEP, firstCodePoints } from "../domain/storageFit";
 import { failFirst, MAX_AGENT_FINDINGS } from "./agent";
 
 /**
- * The most characters (code points) each source of a single-object check may have (ruling F17). The
- * plan's figure; the site's cost check decides whether it stays.
+ * The most characters (code points) each source of a single-object check may have: 100,000 (ruling
+ * P3-6, amending F17; the plan said 200,000). Measured on the site (development 6.5.0 and 6.6.0,
+ * 2026-11-24) in a function of an action's size (55 s, 512 MB): at 200,000 characters four of the six
+ * cost shapes finished in 2.7 s or less, while many identical statements (`execsql`) took 17.0 s at
+ * 100,000 and 50.2 s at 150,000 and timed out at 200,000, and small renamed FORM routines (`renamed`)
+ * took 14.2 s at 20,000, 21.0 s at 25,000, 31.6 s at 30,000 and 53.1 s at 40,000 and timed out at
+ * 50,000. Only the renamed-FORM shape, which no ordinary object has, is slow below 100,000; a bound of
+ * 25,000 would refuse ordinary large objects. Such a source above about 30,000 characters can exceed
+ * the action's 55 seconds (SETUP's Known limits); it is checked as part of an archive pair instead.
  */
-export const MAX_SOURCE_CHARS = 200_000;
+export const MAX_SOURCE_CHARS = 100_000;
 /** The most findings one answer lists (fail first); the total is given. The agent's bound (ruling F16). */
 export const MAX_TOOL_FINDINGS = MAX_AGENT_FINDINGS;
 /** What ends an excerpt or detail text that was cut to EXCERPT_KEEP code points. */
