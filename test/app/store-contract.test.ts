@@ -163,6 +163,53 @@ class PageIdsWithBlank extends MemoryStore {
 }
 const PAGE_IDS = "the record page ids of an issue's runs, newest run first, each once, to the limit (plan 3, Task 4, ruling P3-7)";
 
+// plan 3, Task 5: the previous done run, and the two new fields
+const PREVIOUS = "previous done run skips failed and later runs";
+const startOrder = (a: Run, b: Run): number => (a.startedAt < b.startedAt ? -1 : a.startedAt > b.startedAt ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+class PreviousOfAnyStatus extends MemoryStore {
+  // a failed run counts as a previous run
+  override async previousDoneRun(issueId: string, beforeRunId: string): Promise<Run | null> {
+    const before = this.runs.get(beforeRunId);
+    if (!before) return null;
+    const found = [...this.runs.values()].filter((r) => r.issueId === issueId && startOrder(r, before) < 0).sort(startOrder).at(-1);
+    return found ? { ...structuredClone(found), auditHeader: null } : null;
+  }
+}
+class PreviousIsLatestDone extends MemoryStore {
+  // the latest done run of the issue, a later one included
+  override async previousDoneRun(issueId: string, beforeRunId: string): Promise<Run | null> {
+    const found = [...this.runs.values()].filter((r) => r.issueId === issueId && r.status === "done" && r.id !== beforeRunId).sort(startOrder).at(-1);
+    return found ? { ...structuredClone(found), auditHeader: null } : null;
+  }
+}
+class PreviousByTimeOnly extends MemoryStore {
+  // `started_at < ?` alone: a run of the same start time and a smaller id is missed
+  override async previousDoneRun(issueId: string, beforeRunId: string): Promise<Run | null> {
+    const before = this.runs.get(beforeRunId);
+    if (!before) return null;
+    const found = [...this.runs.values()].filter((r) => r.issueId === issueId && r.status === "done" && r.startedAt < before.startedAt).sort(startOrder).at(-1);
+    return found ? { ...structuredClone(found), auditHeader: null } : null;
+  }
+}
+class PreviousWithHeader extends MemoryStore {
+  override async previousDoneRun(issueId: string, beforeRunId: string): Promise<Run | null> {
+    const found = await super.previousDoneRun(issueId, beforeRunId);
+    return found ? structuredClone(this.runs.get(found.id)!) : null;
+  }
+}
+class CarriedFromLost extends MemoryStore {
+  // the column carried_from not written
+  override async appendDecision(d: Decision): Promise<void> {
+    return super.appendDecision({ ...d, carriedFrom: null });
+  }
+}
+class FindingsHashLost extends MemoryStore {
+  // the column findings_hash not written (its default '')
+  override async replaceObjectResults(runId: string, results: ObjectResult[]): Promise<void> {
+    return super.replaceObjectResults(runId, results.map((r) => ({ ...r, findingsHash: "" })));
+  }
+}
+
 const MUTANTS: [defect: string, make: () => MemoryStore, failing: string][] = [
   ["a second active run per issue", () => new SecondActiveRun(), "of two simultaneous creates for one issue exactly one succeeds"],
   ["a stale running run taken over by a claim", () => new StaleTakeover(), "claim succeeds only for a queued run"],
@@ -187,6 +234,12 @@ const MUTANTS: [defect: string, make: () => MemoryStore, failing: string][] = [
   ["record page ids of every issue", () => new PageIdsOfEveryIssue(), PAGE_IDS],
   ["record page ids oldest first", () => new PageIdsOldestFirst(), PAGE_IDS],
   ["a blank record page id listed", () => new PageIdsWithBlank(), PAGE_IDS],
+  ["a previous run of any status", () => new PreviousOfAnyStatus(), PREVIOUS],
+  ["the latest done run as the previous one", () => new PreviousIsLatestDone(), PREVIOUS],
+  ["a previous run by start time alone", () => new PreviousByTimeOnly(), PREVIOUS],
+  ["a previous run read with its header", () => new PreviousWithHeader(), PREVIOUS],
+  ["a decision's origin lost", () => new CarriedFromLost(), "decisions are append-only and ordered"],
+  ["an object's findings hash lost", () => new FindingsHashLost(), "replaceObjectResults twice leaves one set"],
 ];
 
 test.each(MUTANTS)("the contract catches %s", async (_defect, make, failing) => {

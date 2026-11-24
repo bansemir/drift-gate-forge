@@ -77,17 +77,27 @@ export type RecordPageNotice =
   | "page_without_excerpts"
   | "page_findings_only";
 
-/** One entry of the audit's `objects`, UNKNOWN inventory entries included; `fails`/`reviews`/`infos` count findings. */
+/**
+ * One entry of the audit's `objects`, UNKNOWN inventory entries included; `fails`/`reviews`/`infos` count findings.
+ * `findingsHash` (plan 3, Task 5, preflight ruling F12): the SHA-256 of the canonical JSON of the object's full
+ * findings, taken before the audit was fitted for storage (domain/carryOver.ts findingsHash); "" for a row stored
+ * before the column existed, which never carries a decision.
+ */
 export interface ObjectRow {
   runId: string; seq: number; objType: ObjType; objName: string; change: ObjectChange; verdict: ObjectVerdict;
-  fails: number; reviews: number; infos: number; notAudited: boolean; fileHashOld: string; fileHashNew: string;
+  fails: number; reviews: number; infos: number; notAudited: boolean; fileHashOld: string; fileHashNew: string; findingsHash: string;
 }
 export interface ObjectResult extends ObjectRow { audit: ObjectAudit; truncated: boolean }
 
-/** Append-only. The wave-level acknowledgement of a run that audited nothing has objType "UNKNOWN" and objName "" (domain/gate.ts). */
+/**
+ * Append-only. The wave-level acknowledgement of a run that audited nothing has objType "UNKNOWN" and objName "" (domain/gate.ts).
+ * `carriedFrom` (plan 3, Task 5): null for a decision a person made in this run; for a decision carried over from an
+ * earlier run onto an unchanged REVIEW object (domain/carryOver.ts), the id of the run the person made it in. A carried
+ * decision keeps the person, the time, the comment and the self-approval flag of the one it copies.
+ */
 export interface Decision {
   id: string; runId: string; objType: ObjType; objName: string; decision: DecisionKind;
-  accountId: string; decidedAt: string; comment: string; selfApproval: boolean;
+  accountId: string; decidedAt: string; comment: string; selfApproval: boolean; carriedFrom: string | null;
 }
 
 /** `fails` counts FAIL objects, `rejected` and `openReviews` REVIEW objects (not findings). */

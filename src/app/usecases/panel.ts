@@ -12,8 +12,15 @@ import type { Actor, AttachmentInfo, Decision, DecisionKind, GateState, IssueRef
 import type { Deps } from "../ports";
 import { errorFields, readCurrentRun } from "./common";
 
-/** One object of the current run with its latest decision in that run; the nulls and false when it has none. */
-export interface ObjectView extends ObjectRow { decision: DecisionKind | null; decidedBy: string | null; decidedAt: string | null; selfApproval: boolean }
+/**
+ * One object of the current run with its latest decision in that run; the nulls and false when it has
+ * none. `carriedFrom` (plan 3, Task 5, ruling F14): the run the latest decision was made in when it was
+ * carried over into this run, else null, so that the panel never shows a carried decision as one made
+ * in this run.
+ */
+export interface ObjectView extends ObjectRow {
+  decision: DecisionKind | null; decidedBy: string | null; decidedAt: string | null; selfApproval: boolean; carriedFrom: string | null;
+}
 
 /**
  * What the panel tells the reader besides the gate. `nothing_audited`: the done run audited no object
@@ -187,7 +194,10 @@ function panelRun(run: Run): PanelRun {
 }
 
 function objectView(row: ObjectRow, d: Decision | undefined): ObjectView {
-  return { ...row, decision: d?.decision ?? null, decidedBy: d?.accountId ?? null, decidedAt: d?.decidedAt ?? null, selfApproval: d?.selfApproval ?? false };
+  return {
+    ...row, decision: d?.decision ?? null, decidedBy: d?.accountId ?? null, decidedAt: d?.decidedAt ?? null, selfApproval: d?.selfApproval ?? false,
+    carriedFrom: d?.carriedFrom ?? null,
+  };
 }
 
 function waveAckView(d: Decision | undefined, decide: DecideCheck): WaveAckView {

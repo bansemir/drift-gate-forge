@@ -119,7 +119,7 @@ describe("the record's order and escaping (ruling F9)", () => {
     const objects = s.objects.map((o) => (o === target ? { ...o, objName: evil, audit: { ...o.audit, obj_name: evil } } : o));
     const decisions: Decision[] = [
       { id: "d1", runId, objType: target.objType, objName: evil, decision: "approved", accountId: "bob|`x`", decidedAt: "2026-12-01T10:05:00.000Z",
-        comment: "```\nfence | pipe\r\n<i>it</i> `tick` \\ end", selfApproval: false },
+        comment: "```\nfence | pipe\r\n<i>it</i> `tick` \\ end", selfApproval: false, carriedFrom: null },
     ];
     const record = buildRecordMarkdown(s.run, objects, decisions, "en", { rules: ALLOWED, writtenAt: "2026-12-01T10:06:00.000Z" });
     const app = appPart(record);
@@ -146,7 +146,7 @@ describe("the record's order and escaping (ruling F9)", () => {
   test("the identical-inputs and nothing-audited notices, the shortened objects and a failed run's error text are the app's, escaped", () => {
     const run = baseRun({ identicalInputs: true, sha256Old: "a".repeat(64), sha256New: "a".repeat(64) });
     const unknown = objectResult(run.id, 0, "UNKNOWN", "src/readme|`x`.txt", { truncated: true });
-    const ack: Decision = { id: "d1", runId: run.id, objType: "UNKNOWN", objName: "", decision: "approved", accountId: "bob", decidedAt: "t", comment: "", selfApproval: false };
+    const ack: Decision = { id: "d1", runId: run.id, objType: "UNKNOWN", objName: "", decision: "approved", accountId: "bob", decidedAt: "t", comment: "", selfApproval: false, carriedFrom: null };
     const record = buildRecordMarkdown(run, [unknown], [ack], "en", { rules: ALLOWED });
     const app = appPart(record);
     expect(app).toContain("**Before and after are identical.**");
@@ -427,7 +427,7 @@ function baseRun(over: Partial<Run> = {}): Run {
 
 function objectResult(runId: string, seq: number, objType: ObjectResult["objType"], objName: string, over: Partial<ObjectResult> = {}): ObjectResult {
   return {
-    runId, seq, objType, objName, change: "unchanged", verdict: "pass", fails: 0, reviews: 0, infos: 0, notAudited: true, fileHashOld: "", fileHashNew: "",
+    runId, seq, objType, objName, change: "unchanged", verdict: "pass", fails: 0, reviews: 0, infos: 0, notAudited: true, fileHashOld: "", fileHashNew: "", findingsHash: "",
     truncated: false,
     audit: {
       obj_type: objType, obj_name: objName, change: "unchanged", verdict: "pass", findings: [], format_drift: [], containers: [], files_old: [objName],

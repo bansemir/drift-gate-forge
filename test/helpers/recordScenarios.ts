@@ -68,7 +68,7 @@ export function plainRun(over: Partial<Run> = {}): Run {
 /** An inventory entry that the engine does not audit, as record.test.ts's objectResult. */
 export function unknownObject(runId: string, seq: number, objName: string, over: Partial<ObjectResult> = {}): ObjectResult {
   return {
-    runId, seq, objType: "UNKNOWN", objName, change: "unchanged", verdict: "pass", fails: 0, reviews: 0, infos: 0, notAudited: true, fileHashOld: "", fileHashNew: "",
+    runId, seq, objType: "UNKNOWN", objName, change: "unchanged", verdict: "pass", fails: 0, reviews: 0, infos: 0, notAudited: true, fileHashOld: "", fileHashNew: "", findingsHash: "",
     truncated: false,
     audit: {
       obj_type: "UNKNOWN", obj_name: objName, change: "unchanged", verdict: "pass", findings: [], format_drift: [], containers: [], files_old: [objName],
@@ -105,7 +105,7 @@ export async function recordScenarios(): Promise<RecordScenario[]> {
 
   // identical inputs, nothing audited, shortened for storage, the wave acknowledged; then not acknowledged
   const ident = plainRun({ identicalInputs: true, sha256Old: "a".repeat(64), sha256New: "a".repeat(64) });
-  const ack: Decision = { id: "d1", runId: ident.id, objType: "UNKNOWN", objName: "", decision: "approved", accountId: "bob", decidedAt: "t", comment: "", selfApproval: false };
+  const ack: Decision = { id: "d1", runId: ident.id, objType: "UNKNOWN", objName: "", decision: "approved", accountId: "bob", decidedAt: "t", comment: "", selfApproval: false, carriedFrom: null };
   const readme = unknownObject(ident.id, 0, "src/readme|`x`.txt", { truncated: true });
   add("identical, nothing audited, acknowledged", { run: ident, objects: [readme], decisions: [ack] }, { rules: ALLOWED });
   add("nothing audited, not acknowledged", { run: plainRun(), objects: [{ ...readme, truncated: false }], decisions: [] }, { rules: ALLOWED });
@@ -122,9 +122,9 @@ export async function recordScenarios(): Promise<RecordScenario[]> {
   const objects = s1.objects.map((o) => (o === target ? { ...o, objName: evil, audit: { ...o.audit, obj_name: evil } } : o));
   const decisions: Decision[] = [
     { id: "d1", runId: s1.run.id, objType: target.objType, objName: evil, decision: "approved", accountId: "bob|`x`", decidedAt: "2026-12-01T10:05:00.000Z",
-      comment: "```\nfence | pipe\r\n<i>it</i> `tick` \\ end", selfApproval: false },
-    { id: "d2", runId: s1.run.id, objType: target.objType, objName: evil, decision: "maybe" as Decision["decision"], accountId: "", decidedAt: "", comment: "", selfApproval: true },
-    { id: "d3", runId: "another run", objType: target.objType, objName: evil, decision: "approved", accountId: "carol", decidedAt: "x", comment: "not this run", selfApproval: false },
+      comment: "```\nfence | pipe\r\n<i>it</i> `tick` \\ end", selfApproval: false, carriedFrom: null },
+    { id: "d2", runId: s1.run.id, objType: target.objType, objName: evil, decision: "maybe" as Decision["decision"], accountId: "", decidedAt: "", comment: "", selfApproval: true, carriedFrom: null },
+    { id: "d3", runId: "another run", objType: target.objType, objName: evil, decision: "approved", accountId: "carol", decidedAt: "x", comment: "not this run", selfApproval: false, carriedFrom: null },
   ];
   add("hostile values", { run: s1.run, objects, decisions }, { rules: ALLOWED, writtenAt: "2026-12-01T10:06:00.000Z" });
 

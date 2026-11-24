@@ -3,7 +3,7 @@
 // pushes one event, and `runMigration` (its 900-second consumer) runs the migration runner, which
 // applies each name once per installation, in this order (storage-reference/sql-api-schema). Every
 // statement is idempotent, as the documentation demands. The store's ready() probes what the LAST
-// migration creates (sqlStore.ts READY_PROBE: since plan 3, Task 3 the column runs.record_page_url),
+// migration creates (sqlStore.ts READY_PROBE: since plan 3, Task 5 the column object_results.findings_hash),
 // so a new migration must move the probe.
 //
 // Changes to the plan's schema (build record, plan 2, Task 8): `runs` carries `demo_step` (ruling
@@ -17,7 +17,12 @@
 // without reading the header), in the same form. Plan 3, Task 3 adds `runs.record_notice` (what the last
 // record job says about the Confluence page; preflight ruling F7 renamed the plan's v008 to v011) and
 // `runs.record_page_url` (the page's link as Confluence wrote it; ruling F9), as two statements, as every
-// migration here is one: a TEXT column, as a VARCHAR would cut a long link silently.
+// migration here is one: a TEXT column, as a VARCHAR would cut a long link silently. Plan 3, Task 5
+// adds `decisions.carried_from` (the run a carried decision was made in; NULL for a decision made in its
+// own run; a run id has at most 32 characters, as `run_id`) and `object_results.findings_hash` (the
+// SHA-256 of the object's findings, 64 hex characters, which a VARCHAR(64) holds exactly; '' for a row
+// written before it, which never carries a decision; preflight ruling F12). The brief's
+// v009_decisions_carried_from was taken, so they are v013 and v014.
 import { Queue } from "@forge/events";
 import { migrationRunner } from "@forge/sql";
 
@@ -57,6 +62,8 @@ export const MIGRATIONS: readonly (readonly [name: string, statement: string])[]
   ["v010_runs_objects_total", "ALTER TABLE runs ADD COLUMN IF NOT EXISTS objects_total INT NULL"],
   ["v011_runs_record_notice", "ALTER TABLE runs ADD COLUMN IF NOT EXISTS record_notice VARCHAR(32) NOT NULL DEFAULT ''"],
   ["v012_runs_record_page_url", "ALTER TABLE runs ADD COLUMN IF NOT EXISTS record_page_url TEXT NULL"],
+  ["v013_decisions_carried_from", "ALTER TABLE decisions ADD COLUMN IF NOT EXISTS carried_from VARCHAR(32) NULL"],
+  ["v014_object_results_findings_hash", "ALTER TABLE object_results ADD COLUMN IF NOT EXISTS findings_hash VARCHAR(64) NOT NULL DEFAULT ''"],
 ];
 
 /** The one migration runner chain of the app (enqueue ignores a name it already holds). */

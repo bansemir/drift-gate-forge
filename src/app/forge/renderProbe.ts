@@ -50,7 +50,7 @@ function object(runId: string, seq: number, objType: ObjType, objName: string, v
   const file = `${objName.toLowerCase()}.${objType.toLowerCase()}.abap`;
   return {
     runId, seq, objType, objName, change: "changed", verdict, fails: count("fail"), reviews: count("review"), infos: count("info"), notAudited: false,
-    fileHashOld: "a".repeat(64), fileHashNew: "b".repeat(64), truncated: false,
+    fileHashOld: "a".repeat(64), fileHashNew: "b".repeat(64), findingsHash: "c".repeat(64), truncated: false,
     audit: {
       obj_type: objType, obj_name: objName, change: "changed", verdict, findings, format_drift: [], containers: [], files_old: [file], files_new: [file],
       not_audited_reason_en: "", not_audited_reason_de: "",
@@ -109,6 +109,7 @@ export function probeRecord(input: RenderProbeInput, padding = ""): { run: Run; 
   };
   const decision = (n: number, objName: string, kind: Decision["decision"], comment: string): Decision => ({
     id: `probe-decision-${n}`, runId: id, objType: "CLAS", objName, decision: kind, accountId: input.accountId, decidedAt: input.now, comment, selfApproval: false,
+    carriedFrom: null,
   });
   const decisions = [
     decision(1, "ZCL_PROBE_REVIEW_A", "approved", `Gepr\u00fcft: "ok" & <fine>`),

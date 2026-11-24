@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { SaxesParser } from "saxes";
 import { describe, expect, test } from "vitest";
 import { buildRecordMarkdown, buildRecordModel } from "../../src/app/domain/record";
@@ -37,7 +38,7 @@ function resultsOf(runId: string, audits: readonly ObjectAudit[]): ObjectResult[
   return audits.map((o, i) => ({
     runId, seq: i, objType: o.obj_type, objName: o.obj_name, change: o.change, verdict: o.verdict,
     fails: o.findings.filter((f) => f.severity === "fail").length, reviews: o.findings.filter((f) => f.severity === "review").length,
-    infos: o.findings.filter((f) => f.severity === "info").length, notAudited: false, fileHashOld: "", fileHashNew: "", audit: o, truncated: false,
+    infos: o.findings.filter((f) => f.severity === "info").length, notAudited: false, fileHashOld: "", fileHashNew: "", findingsHash: "", audit: o, truncated: false,
   }));
 }
 
@@ -52,7 +53,7 @@ const run: Run = {
 const objects = resultsOf(run.id, audit.objects);
 const decision: Decision = {
   id: "d1", runId: run.id, objType: "PROG", objName: "ZDEMO", decision: "rejected", accountId: "acc-bob",
-  decidedAt: "2026-12-01T11:00:00.000Z", comment: "see <ticket> & \"note\"", selfApproval: false,
+  decidedAt: "2026-12-01T11:00:00.000Z", comment: "see <ticket> & \"note\"", selfApproval: false, carriedFrom: null,
 };
 
 // ---- helpers ---------------------------------------------------------------------------------------
@@ -608,5 +609,39 @@ describe("ruling P3-3 and the page's style (plan 3, Task 3)", () => {
     expect(text).not.toContain("ri:user");
     expect(parse(text).text).toContain("acc-bob");
     expect(parse(text).text).toContain("by acc-alice");
+  });
+});
+
+// ---- plan 3, Task 5: a decision carried over from an earlier run (ruling F14) ---------------------
+
+describe("a carried decision is marked in both renderers, from the one TEXTS table (plan 3, Task 5, ruling F14)", () => {
+  const origin = "fedcba9876543210fedcba9876543210";
+  const carried: Decision = { ...decision, id: "d2", carriedFrom: origin };
+  test("the model's note names the run the decision was made in, in each language; a decision made here has none", () => {
+    const en = buildRecordModel(run, objects, [carried], "en", ALLOWED).decisions[0]!;
+    const de = buildRecordModel(run, objects, [carried], "de", ALLOWED).decisions[0]!;
+    expect(en.notes).toEqual([`carried over from run ${origin}`]);
+    expect(de.notes).toEqual([`\u00fcbernommen aus Lauf ${origin}`]);
+    expect(buildRecordModel(run, objects, [decision], "en", ALLOWED).decisions[0]!.notes).toEqual([]);
+    // with the other notes, in their order: self-approval, carried, replaced
+    const later: Decision = { ...decision, id: "d3", decidedAt: "2026-12-01T12:00:00.000Z" };
+    const both = buildRecordModel(run, objects, [{ ...carried, selfApproval: true }, later], "en", ALLOWED).decisions[0]!;
+    expect(both.notes).toEqual(["self-approval", `carried over from run ${origin}`, "replaced by a later decision"]);
+  });
+  test("the Markdown record and the page show the mark; the Markdown escapes a hostile id, the page's parser reads it back", () => {
+    const md = buildRecordMarkdown(run, objects, [carried], "en", ALLOWED);
+    expect(md).toContain(`| see &lt;ticket> & "note" | carried over from run ${origin} |`);
+    expect(buildRecordMarkdown(run, objects, [carried], "de", ALLOWED)).toContain(`| \u00fcbernommen aus Lauf ${origin} |`);
+    const hostile = "r|`x`<b>";
+    expect(buildRecordMarkdown(run, objects, [{ ...carried, carriedFrom: hostile }], "en", ALLOWED)).toContain("carried over from run r\\|\\`x\\`&lt;b> |");
+    expect(parse(pageOf(run, objects, [carried], "en").body).text).toContain(`carried over from run ${origin}`);
+    expect(parse(pageOf(run, objects, [carried], "de").body).text).toContain(`\u00fcbernommen aus Lauf ${origin}`);
+    expect(parse(pageOf(run, objects, [{ ...carried, carriedFrom: hostile }], "en").body).text).toContain(`carried over from run ${hostile}`);
+  });
+  test("the records' text is the panel's text (one wording; the panel names the run by its short id)", () => {
+    const enLocale = JSON.parse(readFileSync("locales/en-US.json", "utf8")) as Record<string, string>;
+    const deLocale = JSON.parse(readFileSync("locales/de-DE.json", "utf8")) as Record<string, string>;
+    expect(buildRecordModel(run, objects, [carried], "en", ALLOWED).decisions[0]!.notes[0]).toBe(enLocale["decision.carried"]!.replace("{id}", origin));
+    expect(buildRecordModel(run, objects, [carried], "de", ALLOWED).decisions[0]!.notes[0]).toBe(deLocale["decision.carried"]!.replace("{id}", origin));
   });
 });

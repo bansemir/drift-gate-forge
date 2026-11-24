@@ -67,7 +67,7 @@ async function storedRun(deps: TestDeps, on: IssueRef, id: string, finishedAt: s
 
 function objectResult(runId: string, seq: number, objType: ObjType, objName: string, verdict: "pass" | "review" | "fail", findings: Finding[] = []): ObjectResult {
   return {
-    runId, seq, objType, objName, change: "changed", verdict, fails: 0, reviews: 0, infos: 0, notAudited: false, fileHashOld: "", fileHashNew: "",
+    runId, seq, objType, objName, change: "changed", verdict, fails: 0, reviews: 0, infos: 0, notAudited: false, fileHashOld: "", fileHashNew: "", findingsHash: "",
     audit: {
       obj_type: objType, obj_name: objName, change: "changed", verdict, findings, format_drift: [], containers: [], files_old: [], files_new: [],
       not_audited_reason_en: "", not_audited_reason_de: "",

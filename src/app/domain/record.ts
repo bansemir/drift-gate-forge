@@ -153,6 +153,8 @@ export interface RecordTexts {
   gateHeading: string; status: Record<GateStatus, string>; reasons: Record<GateReason, string>; counts: string;
   decisionsHeading: string; decisionsNote: string; columns: string[]; decision: Record<DecisionKind, string>;
   waveAck: string; selfApproval: string; replaced: string; noDecisions: string;
+  /** The note of a decision carried over from an earlier run (plan 3, Task 5, ruling F14); `{id}` is that run's id. */
+  carried: string;
   hashesHeading: string; hashColumns: string[]; trademark: string; noReport: string;
   page: RecordPageTexts;
 }
@@ -212,6 +214,7 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
     selfApproval: "self-approval",
     replaced: "replaced by a later decision",
     noDecisions: "No decisions were recorded in this run.",
+    carried: "carried over from run {id}",
     hashesHeading: "Input hashes",
     hashColumns: ["Archive", "File", "SHA-256"],
     trademark:
@@ -325,6 +328,7 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
     selfApproval: "Selbstfreigabe",
     replaced: "durch eine sp\u00e4tere Entscheidung ersetzt",
     noDecisions: "In diesem Lauf wurden keine Entscheidungen festgehalten.",
+    carried: "\u00fcbernommen aus Lauf {id}",
     hashesHeading: "Hashwerte der Eingaben",
     hashColumns: ["Archiv", "Datei", "SHA-256"],
     trademark:
@@ -495,6 +499,8 @@ export function buildRecordModel(run: Run, objects: readonly ObjectResult[], dec
       const ack = d.objType === WAVE_ACK_OBJ_TYPE && d.objName === WAVE_ACK_OBJ_NAME;
       const notes: string[] = [];
       if (d.selfApproval) notes.push(x.selfApproval);
+      // a carried decision is never shown as one made in this run (plan 3, Task 5, ruling F14)
+      if (d.carriedFrom !== null && d.carriedFrom !== "") notes.push(fillTemplate(x.carried, { id: d.carriedFrom }));
       if (latest.get(objectKey(d.objType, d.objName)) !== d) notes.push(x.replaced);
       // a stored decision outside the type is shown as it is, as a value
       const known = Object.hasOwn(x.decision, d.decision);
@@ -545,7 +551,9 @@ export function buildRecordMarkdown(run: Run, objects: readonly ObjectResult[], 
   } else {
     const table = [row(x.columns), row(x.columns.map(() => "---"))];
     for (const d of m.decisions) {
-      table.push(row([markdownPart(d.object), markdownPart(d.decision), value(d.accountId), value(d.decidedAt), value(d.comment), d.notes.join("; ") || DASH]));
+      // a note can hold a value (the run a carried decision was made in), so the notes are escaped too
+      const notes = d.notes.length === 0 ? DASH : d.notes.map(escapeRecordText).join("; ");
+      table.push(row([markdownPart(d.object), markdownPart(d.decision), value(d.accountId), value(d.decidedAt), value(d.comment), notes]));
     }
     parts.push(table.join("\n"));
   }

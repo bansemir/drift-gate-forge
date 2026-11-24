@@ -136,7 +136,7 @@ function result(runId: string, seq: number, objType: ObjType, objName: string, o
   return {
     runId, seq, objType, objName, change: "changed", verdict,
     fails: verdict === "fail" ? 1 : 0, reviews: verdict === "review" ? 1 : 0, infos: 1, notAudited: false,
-    fileHashOld: sha("0"), fileHashNew: sha("1"), audit: audit(objType, objName, verdict), truncated: false, ...over,
+    fileHashOld: sha("0"), fileHashNew: sha("1"), findingsHash: sha("f"), audit: audit(objType, objName, verdict), truncated: false, ...over,
   };
 }
 
@@ -145,6 +145,7 @@ function rowOf(r: ObjectResult): ObjectRow {
   return {
     runId: r.runId, seq: r.seq, objType: r.objType, objName: r.objName, change: r.change, verdict: r.verdict,
     fails: r.fails, reviews: r.reviews, infos: r.infos, notAudited: r.notAudited, fileHashOld: r.fileHashOld, fileHashNew: r.fileHashNew,
+    findingsHash: r.findingsHash,
   };
 }
 const ROW_KEYS = Object.keys(rowOf(result("r", 0, "CLAS", "Z"))).sort();
@@ -152,7 +153,7 @@ const ROW_KEYS = Object.keys(rowOf(result("r", 0, "CLAS", "Z"))).sort();
 function decision(c: Ctx, runId: string, objType: ObjType, objName: string, over: Partial<Decision> = {}): Decision {
   return {
     id: c.id(), runId, objType, objName, decision: "approved", accountId: "acct-bob", decidedAt: at(1), comment: "", selfApproval: false,
-    ...over,
+    carriedFrom: null, ...over,
   };
 }
 
@@ -278,6 +279,35 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     await create(c, done(c, issue, at(10), { id: hi, startedAt: at(4) }), done(c, issue, at(10), { id: lo, startedAt: at(4) }));
     eq((await c.s.latestRunForIssue(issue))?.id, hi, "the latest of two runs started at the same time");
     eq(await c.s.latestRunForIssue(c.id()), null, "the latest run of an issue without runs");
+  }],
+
+  ["previous done run skips failed and later runs", async (c) => {
+    const issueId = c.id();
+    const older = done(c, issueId, at(2), { startedAt: at(1) });
+    const prev = done(c, issueId, at(3), { startedAt: at(2) });
+    const failed = queued(c, issueId, { status: "failed", startedAt: at(3), claimedAt: at(3, 1), finishedAt: at(4), errorCode: "internal_error" });
+    const tieLow = c.id();
+    const current = queued(c, issueId, { startedAt: at(5) });
+    const tieHigh = c.id();
+    const later = done(c, issueId, at(7), { startedAt: at(6) });
+    const elsewhere = done(c, c.id(), at(5), { startedAt: at(4) });
+    await create(c, older, prev, failed, current, later, elsewhere);
+    eq(await c.s.previousDoneRun(issueId, current.id), read(prev), "the previous done run, the failed and the later run skipped");
+    eq(await c.s.previousDoneRun(issueId, prev.id), read(older), "the run before the previous one");
+    eq(await c.s.previousDoneRun(issueId, older.id), null, "before the first run");
+    eq(await c.s.previousDoneRun(issueId, later.id), read(prev), "before the later run: the current run is not done, the failed one is skipped");
+    eq(await c.s.previousDoneRun(issueId, c.id()), null, "before a run that does not exist");
+    eq(await c.s.previousDoneRun(elsewhere.issueId, current.id), null, "a run of another issue");
+    // the same start time: the smaller id is before, the greater after (latestRunForIssue's order)
+    const sameLow = done(c, issueId, at(8), { id: tieLow, startedAt: at(5) });
+    const sameHigh = done(c, issueId, at(8), { id: tieHigh, startedAt: at(5) });
+    await create(c, sameLow, sameHigh);
+    eq(await c.s.previousDoneRun(issueId, current.id), read(sameLow), "a done run of the same start time and a smaller id");
+    eq(await c.s.previousDoneRun(issueId, sameHigh.id), read(sameLow), "before the greater id of the same start time");
+    // a header is never read here, as getRun's
+    const withHeader = done(c, issueId, at(9), { startedAt: at(5, 1), auditHeader: header(), objectsTotal: 3 });
+    await create(c, withHeader);
+    eq(await c.s.previousDoneRun(issueId, later.id), read(withHeader), "the previous run, without its header");
   }],
 
   ["claim succeeds only for a queued run", async (c) => {
@@ -541,7 +571,7 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     const run = done(c, c.id(), at(2));
     await create(c, run);
     const results = [
-      result(run.id, 2, "INTF", c.obj("ZIF_C"), { change: "new", fileHashOld: "" }),
+      result(run.id, 2, "INTF", c.obj("ZIF_C"), { change: "new", fileHashOld: "", findingsHash: "" }),
       result(run.id, 0, "UNKNOWN", c.obj("src/readme.txt"), { verdict: "pass", change: "unchanged", notAudited: true, fails: 0, reviews: 0, infos: 0 }),
       result(run.id, 1, "FUGR", c.obj("ZFG_D"), { verdict: "fail", change: "deleted", fileHashNew: "", fails: 3, reviews: 2, infos: 1, truncated: true }),
     ];
@@ -649,7 +679,8 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     const hi = c.id();
     const late = decision(c, run.id, "CLAS", a, { decision: "rejected", decidedAt: at(5), comment: TRICKY });
     const tieHigh = decision(c, run.id, "CLAS", a, { id: hi, decidedAt: at(3), accountId: "acct-alice", selfApproval: true });
-    const tieLow = decision(c, run.id, "INTF", b, { id: lo, decidedAt: at(3) });
+    // a decision carried over from another run keeps that run's id (plan 3, Task 5)
+    const tieLow = decision(c, run.id, "INTF", b, { id: lo, decidedAt: at(3), carriedFrom: other.id });
     // the wave-level acknowledgement of a run that audited nothing (ruling F1): type UNKNOWN, empty name
     const ack = decision(c, run.id, "UNKNOWN", "", { decidedAt: at(4) });
     for (const d of [late, tieHigh, ack, tieLow]) await c.s.appendDecision(d);

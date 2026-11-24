@@ -27,8 +27,8 @@
 //   with a check that reads the run back when the second attempt changes nothing, so that their own
 //   first attempt is not taken for an end by someone else. claimRun, createRun and appendDecision are
 //   never sent twice: their error is passed on.
-// - A run is read without its header (final fix wave, I2): getRun and latestRunForIssue select every
-//   column but `audit_header`, so that one large header can never block a start, a decision, the
+// - A run is read without its header (final fix wave, I2): getRun, latestRunForIssue and (plan 3,
+//   Task 5) previousDoneRun select every column but `audit_header`, so that one large header can never block a start, a decision, the
 //   validator or a worker; getRunHeader is the one read of it, for the readers that show it.
 import { createHash } from "node:crypto";
 import { sql, type UpdateQueryResponse } from "@forge/sql";
@@ -155,11 +155,15 @@ interface ObjectRowRow {
   run_id: string; seq: number | string; obj_type: string; obj_name: string; change_kind: string; verdict: string;
   fails: number | string; reviews: number | string; infos: number | string; not_audited: number | string;
   file_hash_old: string; file_hash_new: string;
+  /** Since plan 3, Task 5's migration v014 (the column's default '' for a row written before it); a row read before it carries none (undefined, mapped as ""). */
+  findings_hash?: string | null;
 }
 interface ObjectResultRow extends ObjectRowRow { truncated: number | string; audit: string }
 interface DecisionRow {
   decision_id: string; run_id: string; obj_type: string; obj_name: string; decision: string; account_id: string;
   decided_at: string; comment: string; self_approval: number | string;
+  /** Since plan 3, Task 5's migration v013; NULL for a decision made in its own run (undefined before the migration, mapped as null). */
+  carried_from?: string | null;
 }
 interface HistoryRow {
   run_id: string; issue_id: string; issue_key: string; finished_at: string | null; is_demo: number | string;
@@ -177,17 +181,22 @@ const RUN_READ_COLUMNS = [
 /** The columns createRun writes: those read, and the header. */
 const RUN_COLUMNS = [...RUN_READ_COLUMNS, "audit_header"] as const;
 const RUN_SELECT = `SELECT ${RUN_READ_COLUMNS.join(", ")} FROM runs`;
-const ROW_COLUMNS = "run_id, seq, obj_type, obj_name, change_kind, verdict, fails, reviews, infos, not_audited, file_hash_old, file_hash_new";
+const ROW_COLUMNS = "run_id, seq, obj_type, obj_name, change_kind, verdict, fails, reviews, infos, not_audited, file_hash_old, file_hash_new, findings_hash";
 /** getRun's statement, without the header. */
 export const GET_RUN_SQL = `${RUN_SELECT} WHERE run_id = ?`;
 /** getRunHeader's statement (exported for the read-back probe, diag readProbe, which reads the header with exactly it). */
 export const GET_RUN_HEADER_SQL = "SELECT audit_header FROM runs WHERE run_id = ?";
 /** listObjectRows' statement (exported for the read-back probe, as GET_RUN_SQL). */
 export const LIST_OBJECT_ROWS_SQL = `SELECT ${ROW_COLUMNS} FROM object_results WHERE run_id = ? ORDER BY seq, obj_key`;
-const DECISION_COLUMNS = "decision_id, run_id, obj_type, obj_name, decision, account_id, decided_at, comment, self_approval";
+const DECISION_COLUMNS = "decision_id, run_id, obj_type, obj_name, decision, account_id, decided_at, comment, self_approval, carried_from";
+/** previousDoneRun's statement (plan 3, Task 5): the issue's latest done run started before the given run, in latestRunForIssue's order. */
+export const PREVIOUS_DONE_RUN_SQL =
+  `SELECT ${RUN_READ_COLUMNS.map((c) => `r.${c}`).join(", ")} FROM runs r JOIN runs b ON b.run_id = ? AND b.issue_id = r.issue_id ` +
+  "WHERE r.issue_id = ? AND r.status = 'done' AND (r.started_at < b.started_at OR (r.started_at = b.started_at AND r.run_id < b.run_id)) " +
+  "ORDER BY r.started_at DESC, r.run_id DESC LIMIT 1";
 
-/** ready()'s probe: the column of the last migration (migrations.ts v012_runs_record_page_url, plan 3, Task 3). */
-export const READY_PROBE = "SELECT record_page_url FROM runs LIMIT 1";
+/** ready()'s probe: the column of the last migration (migrations.ts v014_object_results_findings_hash, plan 3, Task 5). */
+export const READY_PROBE = "SELECT findings_hash FROM object_results LIMIT 1";
 
 const flag = (v: number | string): boolean => Number(v) !== 0;
 /** A project without saved settings: both toggles on, no Confluence space. */
@@ -229,7 +238,7 @@ function rowOf(r: ObjectRowRow): ObjectRow {
   return {
     runId: r.run_id, seq: int(r.seq), objType: r.obj_type as ObjType, objName: r.obj_name, change: r.change_kind as ObjectChange,
     verdict: r.verdict as ObjectVerdict, fails: int(r.fails), reviews: int(r.reviews), infos: int(r.infos), notAudited: flag(r.not_audited),
-    fileHashOld: r.file_hash_old, fileHashNew: r.file_hash_new,
+    fileHashOld: r.file_hash_old, fileHashNew: r.file_hash_new, findingsHash: r.findings_hash ?? "",
   };
 }
 
@@ -237,6 +246,7 @@ function decisionOf(r: DecisionRow): Decision {
   return {
     id: r.decision_id, runId: r.run_id, objType: r.obj_type as ObjType, objName: r.obj_name, decision: r.decision as DecisionKind,
     accountId: r.account_id, decidedAt: r.decided_at, comment: r.comment, selfApproval: flag(r.self_approval),
+    carriedFrom: r.carried_from ?? null,
   };
 }
 
@@ -371,8 +381,8 @@ export class SqlStore implements Store {
   }
 
   /**
-   * True when the schema is there: the column of the last migration (READY_PROBE; `runs.record_page_url`
-   * since plan 3, Task 3) can be read, and the runner applies the migrations in
+   * True when the schema is there: the column of the last migration (READY_PROBE;
+   * `object_results.findings_hash` since plan 3, Task 5) can be read, and the runner applies the migrations in
    * order, so every earlier one is there too. When it cannot ("table doesn't exist", or "unknown
    * column" on an installation whose last migration is not applied yet), the migrations are applied
    * once (idempotent by name, at most one run at a time in this process) and the answer is whether
@@ -419,6 +429,11 @@ export class SqlStore implements Store {
 
   async latestRunForIssue(issueId: string): Promise<Run | null> {
     const rows = await this.read<RunRow>(`${RUN_SELECT} WHERE issue_id = ? ORDER BY started_at DESC, run_id DESC LIMIT 1`, [issueId]);
+    return rows[0] ? runOf(rows[0]) : null;
+  }
+
+  async previousDoneRun(issueId: string, beforeRunId: string): Promise<Run | null> {
+    const rows = await this.read<RunRow>(PREVIOUS_DONE_RUN_SQL, [beforeRunId, issueId]);
     return rows[0] ? runOf(rows[0]) : null;
   }
 
@@ -496,14 +511,14 @@ export class SqlStore implements Store {
     for (const r of results) {
       await this.write(
         "INSERT INTO object_results (run_id, obj_key, seq, obj_type, obj_name, change_kind, verdict, fails, reviews, infos, not_audited, " +
-          "file_hash_old, file_hash_new, truncated, audit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE " +
+          "file_hash_old, file_hash_new, findings_hash, truncated, audit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE " +
           "seq = VALUES(seq), obj_type = VALUES(obj_type), obj_name = VALUES(obj_name), change_kind = VALUES(change_kind), " +
           "verdict = VALUES(verdict), fails = VALUES(fails), reviews = VALUES(reviews), infos = VALUES(infos), " +
           "not_audited = VALUES(not_audited), file_hash_old = VALUES(file_hash_old), file_hash_new = VALUES(file_hash_new), " +
-          "truncated = VALUES(truncated), audit = VALUES(audit)",
+          "findings_hash = VALUES(findings_hash), truncated = VALUES(truncated), audit = VALUES(audit)",
         [
           runId, objKey(r.objType, r.objName), r.seq, r.objType, r.objName, r.change, r.verdict, r.fails, r.reviews, r.infos,
-          bit(r.notAudited), r.fileHashOld, r.fileHashNew, bit(r.truncated), JSON.stringify(r.audit),
+          bit(r.notAudited), r.fileHashOld, r.fileHashNew, r.findingsHash, bit(r.truncated), JSON.stringify(r.audit),
         ],
         true,
       );
@@ -527,8 +542,8 @@ export class SqlStore implements Store {
 
   async appendDecision(d: Decision): Promise<void> {
     await this.write(
-      `INSERT INTO decisions (${DECISION_COLUMNS}, obj_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [d.id, d.runId, d.objType, d.objName, d.decision, d.accountId, d.decidedAt, d.comment, bit(d.selfApproval), objKey(d.objType, d.objName)],
+      `INSERT INTO decisions (${DECISION_COLUMNS}, obj_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [d.id, d.runId, d.objType, d.objName, d.decision, d.accountId, d.decidedAt, d.comment, bit(d.selfApproval), d.carriedFrom, objKey(d.objType, d.objName)],
       false,
     );
   }

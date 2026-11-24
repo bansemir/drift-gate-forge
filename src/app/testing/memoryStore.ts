@@ -19,6 +19,7 @@ function rowOf(r: ObjectResult): ObjectRow {
   return {
     runId: r.runId, seq: r.seq, objType: r.objType, objName: r.objName, change: r.change, verdict: r.verdict,
     fails: r.fails, reviews: r.reviews, infos: r.infos, notAudited: r.notAudited, fileHashOld: r.fileHashOld, fileHashNew: r.fileHashNew,
+    findingsHash: r.findingsHash,
   };
 }
 
@@ -63,6 +64,18 @@ export class MemoryStore implements Store {
       if (!latest || (byString(r.startedAt, latest.startedAt) || byString(r.id, latest.id)) > 0) latest = r;
     }
     return latest ? withoutHeader(latest) : null;
+  }
+
+  async previousDoneRun(issueId: string, beforeRunId: string): Promise<Run | null> {
+    const before = this.runs.get(beforeRunId);
+    if (!before || before.issueId !== issueId) return null;
+    const order = (a: Run, b: Run): number => byString(a.startedAt, b.startedAt) || byString(a.id, b.id);
+    let found: Run | null = null;
+    for (const r of this.runs.values()) {
+      if (r.issueId !== issueId || r.status !== "done" || order(r, before) >= 0) continue;
+      if (!found || order(r, found) > 0) found = r;
+    }
+    return found ? withoutHeader(found) : null;
   }
 
   async claimRun(id: string, nowIso: string): Promise<boolean> {

@@ -31,6 +31,11 @@ export interface AgentObject {
   findings: AgentFinding[];
   /** Present (true) only when the object name was not abapGit-shaped and `name` is the placeholder. */
   unusual_name?: true;
+  /**
+   * Present only when the object's decision was carried over from an earlier run (plan 3, Task 5,
+   * ruling F14, its optional item): the id of the run the person made it in.
+   */
+  carried_over_from_run?: string;
 }
 export interface AgentRule {
   rule_id: string; severity: FindingSeverity; title: string; rationale: string; references: { label: string; url: string }[];
@@ -156,6 +161,7 @@ export function toAgentObject(o: ObjectResult, d: Decision | null, lang: Languag
     type: o.objType, name, change: agentChange(o.objType, o.change), verdict: o.verdict, decision: own?.decision ?? null, decided_by: own?.accountId ?? null,
     findings: o.audit.findings.map((f) => toAgentFinding(f, lang)),
     ...(unusual_name ? { unusual_name } : {}),
+    ...(own !== null && own.carriedFrom !== null && own.carriedFrom !== "" ? { carried_over_from_run: own.carriedFrom } : {}),
   };
 }
 

@@ -397,7 +397,7 @@ function WaveAck({ panel, run, t, locale, lang, busy, onAcknowledge }: WaveAckPr
         </Stack>
       </SectionMessage>
       {area.decisionLine && ack.decision !== null && ack.decidedBy !== null && ack.decidedAt !== null && (
-        <DecisionLine d={{ decision: ack.decision, accountId: ack.decidedBy, decidedAt: ack.decidedAt, comment: "", selfApproval: ack.selfApproval }} t={t} locale={locale} />
+        <DecisionLine d={{ decision: ack.decision, accountId: ack.decidedBy, decidedAt: ack.decidedAt, comment: "", selfApproval: ack.selfApproval, carriedFrom: null }} t={t} locale={locale} />
       )}
       {area.controls && (
         <Stack space="space.100">

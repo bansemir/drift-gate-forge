@@ -208,9 +208,26 @@ export function findingCounts(o: Pick<ObjectView, "fails" | "reviews" | "infos" 
   return parts.length > 0 ? parts.join(" \u00b7 ") : t("table.none");
 }
 
-/** The second line of an object cell: its type and its change, or "not compared" for a file the engine does not compare (M5). */
-export const objectSubline = (o: Pick<ObjectView, "objType" | "change">, t: T): string =>
-  `${o.objType} \u00b7 ${t(notCompared(o) ? "change.not_compared" : changeKey(o.change))}`;
+/** A run's id as the panel names it: its first eight characters, as the record's file name does (recordFileName). */
+export const shortRunId = (runId: string): string => runId.slice(0, 8);
+
+/**
+ * The mark of a decision carried over from an earlier run (plan 3, Task 5, ruling F14): "carried over
+ * from run" and that run's short id; null for a decision made in this run (or none).
+ */
+export const carriedText = (carriedFrom: string | null | undefined, t: T): string | null =>
+  carriedFrom === null || carriedFrom === undefined || carriedFrom === "" ? null : fmt(t("decision.carried"), { id: shortRunId(carriedFrom) });
+
+/**
+ * The second line of an object cell: its type and its change, or "not compared" for a file the engine
+ * does not compare (M5), and, when its latest decision was carried over from an earlier run (plan 3,
+ * Task 5, ruling F14), that mark, so that the row never shows a carried decision as one made in this run.
+ */
+export const objectSubline = (o: Pick<ObjectView, "objType" | "change"> & Partial<Pick<ObjectView, "carriedFrom">>, t: T): string => {
+  const line = `${o.objType} \u00b7 ${t(notCompared(o) ? "change.not_compared" : changeKey(o.change))}`;
+  const carried = carriedText(o.carriedFrom, t);
+  return carried === null ? line : `${line} \u00b7 ${carried}`;
+};
 
 /**
  * Whether the panel shows, under the objects, that independent approval keeps a person from deciding

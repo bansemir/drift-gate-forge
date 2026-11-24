@@ -63,6 +63,17 @@ export interface Store {
   getRun(id: string): Promise<Run | null>;
   /** The issue's run with the greatest startedAt; of two with the same, the one with the greater id. Its `auditHeader` null, as getRun's. */
   latestRunForIssue(issueId: string): Promise<Run | null>;
+  /**
+   * The issue's latest done run before the run `beforeRunId` (plan 3, Task 5: the run whose decisions
+   * carry over): of the issue's runs whose status is done and that were started before it (a smaller
+   * startedAt, or the same and a smaller id: the order of latestRunForIssue), the greatest; a failed,
+   * queued or running run is skipped, and so is every run started after it. Null when there is none, or
+   * when `beforeRunId` is no run of this issue. Its `auditHeader` null, as getRun's. `SELECT ... FROM runs
+   * r JOIN runs b ON b.run_id = ? AND b.issue_id = r.issue_id WHERE r.issue_id = ? AND r.status = 'done'
+   * AND (r.started_at < b.started_at OR (r.started_at = b.started_at AND r.run_id < b.run_id))
+   * ORDER BY r.started_at DESC, r.run_id DESC LIMIT 1`.
+   */
+  previousDoneRun(issueId: string, beforeRunId: string): Promise<Run | null>;
   /** The run's stored header, or null (no such run, or none stored): the one read of the column, for the readers that show it. */
   getRunHeader(id: string): Promise<AuditHeader | null>;
   /**

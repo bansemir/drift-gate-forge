@@ -65,7 +65,7 @@ export async function decide(deps: Deps, actor: Actor, issue: IssueRef, input: D
   if (!check.ok) return check;
   const decision: Decision = {
     id: deps.ids.next(), runId: run.id, objType: target.objType, objName: target.objName, decision: input.decision,
-    accountId: actor.accountId, decidedAt: now, comment: cutComment(input.comment), selfApproval: check.selfApproval,
+    accountId: actor.accountId, decidedAt: now, comment: cutComment(input.comment), selfApproval: check.selfApproval, carriedFrom: null,
   };
   if (!decisionsFitReadBack(await deps.store.listDecisions(run.id), decision)) return { ok: false, reason: "too_many_decisions" };
   await deps.store.appendDecision(decision);

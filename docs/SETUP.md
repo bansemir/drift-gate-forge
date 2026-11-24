@@ -54,20 +54,24 @@ The demo runs the same audit on bundled sample archives of a fictional plant-mai
    - Under "Decision": "Only REVIEW objects are decided. A FAIL is resolved by a new run with corrected code."
    - Select "Close".
    - Other findings show both sides. Open `ZCL_PM_COST_CALC` the same way: its finding `DR-SUP-001` shows the code under "Before" and under "After". Select "Close".
-4. Open a REVIEW object: select "Details" in the row of `ZCL_PM_UTIL`.
+4. Open a REVIEW object and approve it: select "Details" in the row of `ZCL_PM_UTIL`.
    - Expected: the verdict "REVIEW", two findings (`DR-AUTH-001` and `DR-HYG-002`), and under "Decision" the buttons "Approve" and "Reject".
-   - Do not decide yet: step 6 starts a new run, and decisions belong to one run. Select "Close".
+   - Optionally write a "Comment (optional)", then select "Approve".
+   - Expected: "Decision recorded for ZCL_PM_UTIL: APPROVED." The row shows "APPROVED" and "self-approval": the demo lets the person who started it decide. The gate stays "BLOCKED", because the FAIL objects still hold it.
+   - Step 6 starts a new run. This decision carries over to it, because `ZCL_PM_UTIL` does not change between the two steps.
 5. Optional, with Rovo: keep the work item open and open Rovo chat. In Rovo's agent switcher, search for "Drift Gate" and select the agent. Choose the conversation starter "Why is this work item blocked?".
    - Expected: an answer that names rule ids such as `DR-AUTH-001`, files and line ranges, and says that the run is demo data. It contains no source code.
    - If the agent says it could not verify your access, see Troubleshooting.
 6. Back in the panel, select "Run the demo (step 2: corrected code)".
-   - Expected: "BLOCKED" with "Blocked: 2 review(s) waiting for a decision.", "Demo step 2", and the summary "11 object(s): 0 FAIL · 2 REVIEW · 9 PASS".
-7. Approve both REVIEW objects. For `ZCL_PM_LOCK_MGR` and then `ZCL_PM_UTIL`: select "Details", optionally write a "Comment (optional)", select "Approve".
-   - Expected after each: "Decision recorded for ZCL_PM_LOCK_MGR: APPROVED." (and the same for `ZCL_PM_UTIL`). The row shows "APPROVED" and "self-approval": the demo lets the person who started it decide.
-   - After the second approval: the gate status "CLEARED" with "Cleared: every object passed or was approved."
+   - Expected: "BLOCKED" with "Blocked: 1 review(s) waiting for a decision.", "Demo step 2", and the summary "11 object(s): 0 FAIL · 2 REVIEW · 9 PASS".
+   - The row of `ZCL_PM_UTIL` shows "APPROVED" and "self-approval", and under its name "carried over from run" with eight characters: the first eight characters of step 1's run id. The object and its findings did not change, so the decision from step 1 carries over. Its "Details" show the decision with the same mark.
+   - Without a decision in step 1, both REVIEW objects wait: "Blocked: 2 review(s) waiting for a decision."
+7. Approve the other REVIEW object: select "Details" in the row of `ZCL_PM_LOCK_MGR`, optionally write a "Comment (optional)", select "Approve".
+   - Expected: "Decision recorded for ZCL_PM_LOCK_MGR: APPROVED." The row shows "APPROVED" and "self-approval".
+   - Then the gate status "CLEARED" with "Cleared: every object passed or was approved."
 8. Under "Acceptance record", select "Attach the acceptance record".
    - Expected: "The record is being written and attached to this work item. The link appears here when it is ready." Then "The acceptance record is attached to this work item." and "Attached record:" with a file named `drift-gate-record-` and eight characters, ending in `.md`.
-   - The file is also in the work item's attachments. It lists the run, the gate status, the decisions with the people who made them, the hashes of both archives and the engine's report.
+   - The file is also in the work item's attachments. It lists the run, the gate status, the decisions with the people who made them, the hashes of both archives and the engine's report. The carried decision's note reads "carried over from run" and step 1's full run id.
 
 ## Block a workflow transition
 
@@ -97,8 +101,8 @@ The rule "Drift Gate: acceptance cleared" refuses a transition until the work it
    - Expected: Jira refuses the transition ("Transition failed") with "Drift Gate: no acceptance run yet. Open the Drift Gate panel on this work item and start a run."
 2. In its "Drift Gate" panel, select "Run the demo (step 1: the AI change)". When the result is there, try the transition again.
    - Expected: refused with "Drift Gate: blocked — 6 failed, 0 rejected, 2 open review(s). Open the Drift Gate panel on this work item."
-3. Select "Run the demo (step 2: corrected code)" and approve both REVIEW objects, as in the tour (steps 6 and 7). Try the transition again.
-   - Expected: the work item moves to Done.
+3. Approve both REVIEW objects, `ZCL_PM_LOCK_MGR` and `ZCL_PM_UTIL`, as in the tour (step 4). Then select "Run the demo (step 2: corrected code)". When the result is there, try the transition again.
+   - Expected: in step 2 both rows show "APPROVED" and "carried over from run" with the first eight characters of step 1's run id, the gate status is "CLEARED", and the work item moves to Done.
 
 The validator's message is in English. It always names the counts of failed objects, rejected reviews and open reviews when objects hold the gate.
 
@@ -121,6 +125,7 @@ The validator's message is in English. It always names the counts of failed obje
    - REVIEW: a person checks the change and selects "Approve" or "Reject" in "Details".
    - With "Independent approval" on (the default), the person who started the run cannot decide on its REVIEW objects. Another person who may edit and transition the work item decides.
    - Testing alone? Switch "Independent approval" off under Space settings > Apps > "Drift Gate". Your decisions are then marked "self-approval" in the panel and in the record.
+   - A new run on the work item keeps the decisions on REVIEW objects that did not change: same files, same findings, REVIEW in both runs. Such a decision is marked "carried over from run" and the run it was made in. With "Independent approval" on, a decision by the person who starts the new run, and a self-approval, do not carry over. Decisions never carry over between a demo run and a run on attachments.
 7. When the gate is "CLEARED", attach the acceptance record as in the tour (step 8).
 
 What the panel tells you about your pair:
@@ -175,9 +180,9 @@ The app keeps its data in its own database on Atlassian's Forge platform, inside
 
 The app stores:
 
-- Findings, including the code excerpts in their evidence: whole statements and, for one rule (`DR-HYG-002`, test classes shrunk or removed), a complete test-class include. Very long excerpts are shortened for storage, and the panel says so.
+- Findings, including the code excerpts in their evidence: whole statements and, for one rule (`DR-HYG-002`, test classes shrunk or removed), a complete test-class include. Very long excerpts are shortened for storage, and the panel says so. Per object, the SHA-256 hashes of its files and of its findings, which decide whether a decision carries over to a new run.
 - Run metadata: the work item, who started the run and when, the wave name, the declared producer, the names of both attachments, the SHA-256 hashes of both archives, the verdicts, the engine and rule-catalog versions, and the error text of a failed run.
-- Decisions: the account id of the person, approve or reject, the time, the comment and whether it was a self-approval.
+- Decisions: the account id of the person, approve or reject, the time, the comment, whether it was a self-approval, and for a decision carried over to a new run, the run it was made in.
 - Per project: the two settings, "Independent approval" and "Allow demo runs", and the Confluence space chosen for the record pages, if any.
 - For a run's record: the id of the last attached file, and with Confluence the id and link of the record page and whether the last record job could write it.
 
@@ -212,7 +217,7 @@ Runs on Forge:
 
 - A run has at most 15 minutes and 1,024 MB of memory. A package near the upload limit (4,000 programs, about 100 MB of source) took about four minutes. Some shapes exceed the limits, for example a single statement of 20 million characters, or hundreds of thousands of identical statements in one object. The platform then ends the run, and the run is not accepted.
 - A run the platform ended shows "The audit is running." until it is 17 minutes old. Then the panel shows it as interrupted ("The run did not finish."). The gate stays blocked, and a new run can start.
-- Every finished run must stay readable. A run fails with "The result is too large to store." when its object list would exceed about 3 MiB, or its panel answer about 4 MB. With short names that is about 6,600 objects, more than the 5,000 files an archive may hold; very long names or paths reach it sooner. One object with very many findings can reach it too.
+- Every finished run must stay readable. A run fails with "The result is too large to store." when its object list would exceed about 3 MiB, or its panel answer about 4 MB. With short names that is about 5,300 objects, more than the 5,000 files an archive may hold; very long names or paths reach it sooner. One object with very many findings can reach it too.
 
 Demo runs and identical archives:
 

@@ -15,7 +15,7 @@ import {
   attachmentLabel, attachmentPath, browsePath, decideArea, inputValue, sizeList, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive,
   independentApprovalLine, locationText, notCompared, objectSubline, phaseOf, RECORD_MAX_POLLS, recordRefusalKey, recordWaitStep, refusalKey, runErrorText,
   readOnPress, recordConfluenceKey, runLines, shownNotices, startOnPress, startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally, waveAckArea,
-  RECORD_NOTICES, recordNoticeKey, recordPageLink, contextView, CONTEXT_TEXTS, siteLink,
+  RECORD_NOTICES, recordNoticeKey, recordPageLink, contextView, CONTEXT_TEXTS, siteLink, carriedText, recordFileName, shortRunId,
 } from "../../src/frontend/panel/view";
 import { fakeConfluence, fakeSearch } from "../../src/app/testing/fakes";
 import { getObjectContext, type ObjectContext } from "../../src/app/usecases/objectContext";
@@ -612,5 +612,36 @@ describe("the acknowledgement of a run that audited nothing (final fix wave, M2)
   test("the acknowledged notice names no time and no person: the decision's line shows both", () => {
     expect(t("notice.acknowledged")).not.toMatch(/\{|by$/);
     expect(tde("notice.acknowledged")).not.toMatch(/\{|von$/);
+  });
+});
+
+// ---- plan 3, Task 5 ------------------------------------------------------------------------------
+
+describe("a decision carried over from an earlier run (plan 3, Task 5, ruling F14)", () => {
+  const runId = "3f9a1c2b0123456789abcdef01234567";
+  test("the row's second line says so, with the run's short id, in both languages; a decision made here adds nothing", () => {
+    expect(shortRunId(runId)).toBe("3f9a1c2b");
+    expect(objectSubline({ objType: "CLAS", change: "changed", carriedFrom: runId }, t)).toBe("CLAS \u00b7 changed \u00b7 carried over from run 3f9a1c2b");
+    expect(objectSubline({ objType: "CLAS", change: "changed", carriedFrom: runId }, tde)).toBe("CLAS \u00b7 ge\u00e4ndert \u00b7 \u00fcbernommen aus Lauf 3f9a1c2b");
+    expect(objectSubline({ objType: "CLAS", change: "changed", carriedFrom: null }, t)).toBe("CLAS \u00b7 changed");
+    expect(objectSubline({ objType: "CLAS", change: "changed", carriedFrom: "" }, t)).toBe("CLAS \u00b7 changed");
+  });
+  test("the decision line's mark is the same text; none without an origin", () => {
+    expect(carriedText(runId, t)).toBe("carried over from run 3f9a1c2b");
+    expect(carriedText(runId, tde)).toBe("\u00fcbernommen aus Lauf 3f9a1c2b");
+    expect(carriedText(null, t)).toBeNull();
+    expect(carriedText(undefined, t)).toBeNull();
+  });
+  test("the short id is the one the record's file name carries", () => {
+    expect(recordFileName(runId)).toBe(`drift-gate-record-${shortRunId(runId)}.md`);
+  });
+  test("the object modal's decision line and the row both show the mark (source check)", () => {
+    const modal = readFileSync(join("src", "frontend", "panel", "ObjectModal.tsx"), "utf8");
+    expect(modal).toMatch(/const carried = carriedText\(d\.carriedFrom, t\);/);
+    expect(modal).toMatch(/\{carried !== null && <Text size="small" color="color\.text\.subtle">\{carried\}<\/Text>\}/);
+    const panel = readFileSync(join("src", "frontend", "panel", "index.tsx"), "utf8");
+    expect(panel).toMatch(/\{objectSubline\(o, t\)\}/);
+    // the wave-level acknowledgement is never carried
+    expect(panel).toMatch(/selfApproval: ack\.selfApproval, carriedFrom: null \}/);
   });
 });

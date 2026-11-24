@@ -291,7 +291,7 @@ describe("panel state", () => {
     const audit = runAudit(DEMO_OLD, DEMO_NEW, defaultWaveConfig()).objects.find((o) => o.verdict === "review")!;
     const left: ObjectResult = {
       runId, seq: 0, objType: audit.obj_type, objName: audit.obj_name, change: audit.change, verdict: audit.verdict,
-      fails: 0, reviews: audit.findings.length, infos: 0, notAudited: false, fileHashOld: "", fileHashNew: "", audit, truncated: false,
+      fails: 0, reviews: audit.findings.length, infos: 0, notAudited: false, fileHashOld: "", fileHashNew: "", findingsHash: "", audit, truncated: false,
     };
     await deps.store.replaceObjectResults(runId, [left]);
     expect(await deps.store.finishRun(runId, {
@@ -484,7 +484,7 @@ describe("object detail", () => {
     const d = (await getObjectDetail(deps, bob, issue, runId, review!.objType, review!.objName))!;
     expect(d.decisions).toEqual([{
       id: expect.stringMatching(/^[0-9a-f]{32}$/), runId, objType: review!.objType, objName: review!.objName, decision: "approved",
-      accountId: "bob", decidedAt: deps.clock.now(), comment: "looks right", selfApproval: false,
+      accountId: "bob", decidedAt: deps.clock.now(), comment: "looks right", selfApproval: false, carriedFrom: null,
     }]);
   });
 
@@ -702,8 +702,8 @@ describe("decide", () => {
     deps.clock.advance(1000);
     expect((await decide(deps, alice, issue, { runId, objType: second!.objType, objName: second!.objName, decision: "rejected", comment: "" })).ok).toBe(true);
     expect(await deps.store.listDecisions(runId)).toEqual([
-      { id: expect.any(String), runId, objType: first!.objType, objName: first!.objName, decision: "approved", accountId: "bob", decidedAt: "2026-12-01T10:00:00.000Z", comment: "fine", selfApproval: false },
-      { id: expect.any(String), runId, objType: second!.objType, objName: second!.objName, decision: "rejected", accountId: "alice", decidedAt: "2026-12-01T10:00:01.000Z", comment: "", selfApproval: true },
+      { id: expect.any(String), runId, objType: first!.objType, objName: first!.objName, decision: "approved", accountId: "bob", decidedAt: "2026-12-01T10:00:00.000Z", comment: "fine", selfApproval: false, carriedFrom: null },
+      { id: expect.any(String), runId, objType: second!.objType, objName: second!.objName, decision: "rejected", accountId: "alice", decidedAt: "2026-12-01T10:00:01.000Z", comment: "", selfApproval: true, carriedFrom: null },
     ]);
   });
 
@@ -827,7 +827,7 @@ describe("decisions per run are bounded by the read budget (final fix wave, M15)
     const review = (await getPanelState(deps, bob, issue)).objects.find((o) => o.verdict === "review")!;
     const long = "c".repeat(2_000);
     const one: Decision = {
-      id: "seed-0", runId, objType: review.objType, objName: review.objName, decision: "rejected", accountId: "bob", decidedAt: "2026-12-01T09:00:00.000Z", comment: long, selfApproval: false,
+      id: "seed-0", runId, objType: review.objType, objName: review.objName, decision: "rejected", accountId: "bob", decidedAt: "2026-12-01T09:00:00.000Z", comment: long, selfApproval: false, carriedFrom: null,
     };
     // fill the run with decisions up to the budget
     const count = Math.floor(READ_BUDGET_BYTES / READ_ESCAPE_FACTOR / jsonBytes([one]));

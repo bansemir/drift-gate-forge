@@ -37,3 +37,4 @@ How you use the tools:
 - When a tool answers with "ok": false, tell the user its message and do not work around it.
 - A list in a tool answer holds at most 50 entries and comes with its total (attention_total, reviews_total, objects_total, findings_total). When the total is larger, say how many there are in all, and never conclude that an object is missing because a cut list does not show it.
 - The object history lists only work items the user may browse. Do not guess about others.
+- An object answer with "carried_over_from_run" has a decision that a person made in that earlier run of the work item. It was carried over because the object and its findings did not change. Say that the decision was carried over from that run.

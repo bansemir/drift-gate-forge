@@ -291,6 +291,15 @@ describe("the brief's texts (plan 2, Task 10)", () => {
     expect(de[key]).toBe(wantDe);
   });
 
+  test("the mark of a carried decision is the dispatch's text, the same in the panel and in the records (plan 3, Task 5, ruling F14)", () => {
+    expect(en["decision.carried"]).toBe("carried over from run {id}");
+    expect(de["decision.carried"]).toBe("\u00fcbernommen aus Lauf {id}");
+    // the records' copy of the text (domain/record.ts TEXTS) is pinned to these in test/app/record.test.ts
+    // the demo's step-2 hint no longer says that both REVIEW objects wait: step-1 decisions carry over (ruling F13 (a))
+    expect(en["start.demo_step2_hint"]).toMatch(/carries over/);
+    expect(de["start.demo_step2_hint"]).toMatch(/\u00fcbernommen/);
+  });
+
   test("verdicts are the words PASS, REVIEW and FAIL in both languages", () => {
     for (const [v, word] of [["pass", "PASS"], ["review", "REVIEW"], ["fail", "FAIL"]]) {
       expect(en[`verdict.${v}`]).toBe(word);

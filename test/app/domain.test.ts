@@ -8,7 +8,8 @@ import {
   staleBefore,
 } from "../../src/app/domain/inputs";
 import {
-  decisionsFitReadBack, jsonBytes, listingReadBytes, MAX_OBJECT_BYTES, MAX_STORED_BYTES, PANEL_BUDGET_BYTES, panelReadBytes, READ_BUDGET_BYTES, READ_ESCAPE_FACTOR,
+  decisionsFitReadBack, decisionsThatFit, jsonBytes, listingReadBytes, MAX_OBJECT_BYTES, MAX_STORED_BYTES, PANEL_BUDGET_BYTES, PANEL_DECISION_BYTES, panelReadBytes,
+  READ_BUDGET_BYTES, READ_ESCAPE_FACTOR,
   resultFitsReadBack,
 } from "../../src/app/domain/storageFit";
 import { RUN_ERROR_ACTIONS, validatorMessage } from "../../src/app/domain/messages";
@@ -42,10 +43,10 @@ const run = (over: Partial<Run> = {}): Run => ({
 const row = (objName: string, verdict: ObjectRow["verdict"]): ObjectRow => ({
   runId: "r1", seq: 0, objType: "CLAS", objName, change: "changed", verdict,
   fails: verdict === "fail" ? 1 : 0, reviews: verdict === "review" ? 1 : 0, infos: 0, notAudited: false,
-  fileHashOld: "0".repeat(64), fileHashNew: "1".repeat(64),
+  fileHashOld: "0".repeat(64), fileHashNew: "1".repeat(64), findingsHash: "f".repeat(64),
 });
 const dec = (objName: string, decision: Decision["decision"], decidedAt: string, accountId = "bob"): Decision => ({
-  id: `${objName}-${decidedAt}`, runId: "r1", objType: "CLAS", objName, decision, accountId, decidedAt, comment: "", selfApproval: false,
+  id: `${objName}-${decidedAt}`, runId: "r1", objType: "CLAS", objName, decision, accountId, decidedAt, comment: "", selfApproval: false, carriedFrom: null,
 });
 const settings: Settings = { projectId: "10000", independentApproval: true, allowDemoRuns: true, confluenceSpaceId: null };
 /** The gate rules of a project that allows demo runs (the default). */
@@ -574,15 +575,17 @@ describe("the read-back budgets (final fix wave, I2 and M15)", () => {
     expect(resultFitsReadBack(small, warnings)).toBe(false);
   });
   test("with the measured factor 1, a run of wave4000's shape fits again, and so does the engine's 5,000 objects (the coordinator's ruling)", () => {
-    // rows as executeRun stores a wave program: a 32-character run id, a PROG name, two SHA-256 file hashes, counts
+    // rows as executeRun stores a wave program: a 32-character run id, a PROG name, two SHA-256 file hashes, counts, and
+    // (plan 3, Task 5, ruling F12) the findings hash, which makes a row 425 bytes instead of 343
     const waveRow = (i: number): ObjectRow => ({
       runId: "0123456789abcdef0123456789abcdef", seq: i, objType: "PROG", objName: `ZCW${String(i).padStart(5, "0")}`, change: "changed", verdict: "fail",
-      fails: 8, reviews: 1, infos: 0, notAudited: false, fileHashOld: "a".repeat(64), fileHashNew: "b".repeat(64),
+      fails: 8, reviews: 1, infos: 0, notAudited: false, fileHashOld: "a".repeat(64), fileHashNew: "b".repeat(64), findingsHash: "c".repeat(64),
     });
     const header = { stats: {}, footer: { serializer_warnings_en: [], serializer_warnings_de: [] } } as unknown as Parameters<typeof resultFitsReadBack>[1];
     expect(READ_ESCAPE_FACTOR).toBe(1);
     const wave4000 = Array.from({ length: 4_000 }, (_, i) => waveRow(i));
-    expect(listingReadBytes(wave4000)).toBeLessThan(0.5 * READ_BUDGET_BYTES);
+    // 1,698,891 bytes since the findings hash (1,370,891 before it, below half the budget)
+    expect(listingReadBytes(wave4000)).toBeLessThan(0.55 * READ_BUDGET_BYTES);
     expect(resultFitsReadBack(wave4000, header)).toBe(true);
     expect(resultFitsReadBack(Array.from({ length: 5_000 }, (_, i) => waveRow(i)), header)).toBe(true);
     expect(MAX_STORED_BYTES).toBe(MAX_OBJECT_BYTES);
@@ -601,5 +604,42 @@ describe("the read-back budgets (final fix wave, I2 and M15)", () => {
     expect(listingReadBytes(full)).toBeLessThanOrEqual(READ_BUDGET_BYTES);
     expect(decisionsFitReadBack(full.slice(0, -1), d(999_999, long))).toBe(true);
     expect(decisionsFitReadBack(full, d(999_999, long))).toBe(false);
+  });
+
+  test("decisionsThatFit counts, in order, the decisions for which decisionsFitReadBack holds in turn (plan 3, Task 5, ruling F12)", () => {
+    const pad = (i: number): string => String(i).padStart(6, "0");
+    const d = (i: number, comment: string): Decision => ({ ...dec(`ZCL_${pad(i)}`, "approved", `T${pad(i)}`), id: `d${pad(i)}`, comment });
+    expect(decisionsThatFit([], [])).toBe(0);
+    expect(decisionsThatFit([d(0, "a")], [d(1, "b"), d(2, "c")])).toBe(2);
+    // varied sizes, multi-byte text included, against the one-by-one rule, from an empty and from a filled run
+    const sizes = [1_900_000, 900_000, 300_000, 50_000, 10];
+    const next = sizes.map((n, i) => d(i + 1, `${"\u00e4".repeat(n / 2)}x`));
+    for (const start of [[], [d(0, "c".repeat(100_000))]]) {
+      let fit = 0;
+      const kept = [...start];
+      for (const nd of next) {
+        if (!decisionsFitReadBack(kept, nd)) break;
+        kept.push(nd);
+        fit += 1;
+      }
+      expect(decisionsThatFit(start, next)).toBe(fit);
+      expect(fit).toBeGreaterThan(0);
+      expect(fit).toBeLessThan(next.length);
+    }
+  });
+
+  test("the panel's allowance per object covers its decision fields at their largest, the carried decision's run included (plan 3, Task 5, ruling F14)", () => {
+    // the fields an ObjectView adds to its row: the latest decision, an account id of the schema's 128 characters, a time,
+    // the self-approval flag and the run a carried decision was made in (a run id of the schema's 32 characters)
+    const fields = { decision: "rejected", decidedBy: "a".repeat(128), decidedAt: "2026-12-01T10:00:00.000Z", selfApproval: false, carriedFrom: "f".repeat(32) };
+    // the object's text without its braces, and the comma that joins it to the row's fields
+    const largest = jsonBytes(fields) - 2 + 1;
+    expect(largest).toBe(274);
+    expect(PANEL_DECISION_BYTES).toBeGreaterThanOrEqual(largest);
+    expect(PANEL_DECISION_BYTES).toBeGreaterThanOrEqual(320);
+    // and it is what panelReadBytes adds per row
+    const header = { stats: {}, footer: { serializer_warnings_en: [], serializer_warnings_de: [] } } as unknown as Parameters<typeof panelReadBytes>[1];
+    const rows = [row("ZCL_A", "review"), row("ZCL_B", "pass")];
+    expect(panelReadBytes(rows, header) - panelReadBytes([], header)).toBe(jsonBytes(rows) - jsonBytes([]) + 2 * PANEL_DECISION_BYTES);
   });
 });
