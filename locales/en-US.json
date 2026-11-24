@@ -60,6 +60,7 @@
   "notice.page_too_large": "The record is too large for a Confluence page, even shortened, so no page was written. The Markdown record attached to this work item holds everything.",
   "notice.page_without_excerpts": "The Confluence page was shortened to fit Confluence's size limit: it leaves out the code excerpts. The Markdown record attached to this work item holds them.",
   "notice.page_findings_only": "The Confluence page was shortened to fit Confluence's size limit: it lists the findings by rule, severity and location only. The Markdown record attached to this work item holds them in full.",
+  "notice.record_conflict": "The record could not take its number in the run's record chain: another record of this run was written at the same moment, or the storage did not answer. Nothing was written. Ask for the record again.",
   "error.invalid_zip": "An archive could not be read.",
   "error.upload_too_large": "An archive is larger than the limit.",
   "error.decompressed_too_large": "An archive unpacks to more than the limit.",

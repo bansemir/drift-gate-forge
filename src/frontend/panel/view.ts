@@ -419,6 +419,7 @@ export const RECORD_NOTICES: Readonly<Record<RecordPageNotice, string | null>> =
   page_too_large: "notice.page_too_large",
   page_without_excerpts: "notice.page_without_excerpts",
   page_findings_only: "notice.page_findings_only",
+  record_conflict: "notice.record_conflict",
 };
 
 /** The key of the run's record notice, or null for none and for a notice outside the type (it is informational). */
@@ -427,7 +428,7 @@ export const recordNoticeKey = (run: Pick<PanelRun, "recordNotice">): string | n
 
 /** Whether a record notice says that something failed (shown as a warning) rather than how the page was written. */
 export const recordNoticeIsWarning = (run: Pick<PanelRun, "recordNotice">): boolean =>
-  run.recordNotice === "confluence_failed" || run.recordNotice === "link_failed" || run.recordNotice === "page_too_large";
+  run.recordNotice === "confluence_failed" || run.recordNotice === "link_failed" || run.recordNotice === "page_too_large" || run.recordNotice === "record_conflict";
 
 /**
  * The record page's link as the panel may open it: the link Confluence answered (stored, never built

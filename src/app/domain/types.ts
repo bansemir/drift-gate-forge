@@ -67,6 +67,9 @@ export interface Run {
  * or could not be reached. `link_failed`: the page was written, the work item's link to it was not.
  * `page_too_large`: even the shortest page is over the request budget, so none was written.
  * `page_without_excerpts` and `page_findings_only`: the page was written shortened (recordPage.ts levels).
+ * `record_conflict` (plan 3, Task 7, ruling P3-9): the record's version could not be reserved in the
+ * run's record chain (another record of the run took the number, or the store did not answer), so
+ * nothing was written; the person asks for the record again.
  */
 export type RecordPageNotice =
   | ""
@@ -75,7 +78,8 @@ export type RecordPageNotice =
   | "link_failed"
   | "page_too_large"
   | "page_without_excerpts"
-  | "page_findings_only";
+  | "page_findings_only"
+  | "record_conflict";
 
 /**
  * One entry of the audit's `objects`, UNKNOWN inventory entries included; `fails`/`reviews`/`infos` count findings.

@@ -16,22 +16,22 @@
 // request's context named it, carried in the job (ruling F10; the run's own project for a job queued
 // before the job carried one).
 //
-// Plan 3, Task 7 (preflight ruling F22, the dispatch's order): every record is a version of the run's
-// record chain (domain/recordChain.ts). The job reads the run's versions with its other reads; after the
-// claim it numbers the record (the greatest stored version plus 1), computes its digest, renders the
-// record with these values, writes it, and only then appends the version, and only when the record was
-// written: the attachment, and the page too when one was attempted (a page too large for Confluence is
-// not attempted). The version a record shows is the version appended: when the number was taken
-// meanwhile (appendRecordVersion answers false) the versions are read again; if they hold this record's
-// version (an equal export) nothing more is done; otherwise the record is written again with the next
-// number and that version is appended, once (a retry that would show the same values writes nothing
-// again). When the append finally fails the written record stays as it is and `record_version_failed`
-// is logged with the error's kind only.
+// Plan 3, Task 7 (ruling P3-9, which amends F22's order: reserve first): every record is a version of
+// the run's record chain (domain/recordChain.ts). After the claim the job reads the run's versions and,
+// once, its decisions; numbers the record (the greatest stored version plus 1); computes the digests over
+// that decision snapshot; and reserves the version (appendRecordVersion). A number taken meanwhile
+// (false), or a reservation that fails, is read again and reserved once more with the next number; when
+// that fails too, nothing is written: `record_version_conflict` is logged and the run's notice
+// `record_conflict` asks the person to ask again. Only a reserved version is rendered, from the same
+// snapshot, and written (the attachment, and the page when one is due). So no copy ever shows a number
+// whose row holds another digest. A reserved version whose writes all failed stays without a copy (the
+// table is append-only) and is logged as `record_version_unwritten`; a failed page beside a written
+// attachment leaves the version standing, because a copy exists.
 import type { Language } from "../../engine";
 import { effectiveRun } from "../domain/gate";
 import { buildRecordMarkdown, checkRecord, recordFilename } from "../domain/record";
 import type { RecordOptions, RecordRefusal } from "../domain/record";
-import { holdsVersion, nextRecordVersion } from "../domain/recordChain";
+import { nextRecordVersion } from "../domain/recordChain";
 import { buildRecordPage } from "../domain/recordPage";
 import type { Actor, Decision, IssueRef, ObjectResult, RecordPageNotice, RecordVersion, Run } from "../domain/types";
 import type { Deps, PageRef } from "../ports";
@@ -70,17 +70,16 @@ export const recordLinkId = (runId: string): string => `drift-gate-record-${runI
 
 /**
  * The record job (the consumer's `record` event). Reads the run (through effectiveRun) and its header,
- * its object rows and then every object result one by one, its decisions, its record versions (plan 3,
- * Task 7), the settings of `projectId`
+ * its object rows and then every object result one by one, the settings of `projectId`
  * (the work item's project from the request, ruling F10; the run's project when the job names none):
  * its "Allow demo runs" is the gate's rule (final fix wave I1, ruling P23) and its space is where the
  * page goes; and the work item's latest run (final fix wave, M4: a newer run started since the request
- * makes the record say that its gate status is not the work item's). Builds the record in `lang` as
- * the run's next record version (Task 7: its number, digest and previous digest in "Record data");
- * claims `jobId` for the run (Store.claimRecordJob, ruling F23: a redelivered event finds its own job
- * id and attaches nothing); attaches the record to the run's work item as recordFilename(run id), as
- * the app; and stores the new attachment's id as the run's record. Without `jobId` the job is a new
- * one (an id from `deps.ids`).
+ * makes the record say that its gate status is not the work item's). Claims `jobId` for the run (Store.claimRecordJob, ruling F23: a redelivered event finds its own job
+ * id and attaches nothing); then reserves the record's version over one read of the decisions (Task 7,
+ * ruling P3-9: the file's header says how); builds the record in `lang` from that snapshot, with its
+ * number, digest and previous digest in "Record data"; attaches it to the run's work item as
+ * recordFilename(run id), as the app; and stores the new attachment's id as the run's record. Without
+ * `jobId` the job is a new one (an id from `deps.ids`).
  *
  * Then the Confluence page (plan 3, Task 3; ruling F9), when Confluence is connected and the project
  * has a space: the attachment's id is stored with the notice `page_pending` (the panel waits for the
@@ -95,10 +94,9 @@ export const recordLinkId = (runId: string): string => `drift-gate-record-${runI
  * never throws either: its failures are logged and become the notice; only a store that cannot take the
  * page's id answers `failed` (logged as `record_page_link_failed`; the page is in Confluence then).
  *
- * Last, the record version (Task 7, the file's header says the order): appended when the record was
- * written, retried once over a number taken meanwhile; `record_version_skipped` when the page write
- * failed (no version is appended then), `record_version_failed` when the append finally fails. Neither
- * changes the answer, and neither throws.
+ * A version that cannot be reserved answers `failed` with the notice `record_conflict` and writes
+ * nothing (logged as `record_version_conflict`); a reserved version whose attachment fails is logged as
+ * `record_version_unwritten` too. Nothing after the claim throws.
  */
 export async function exportRecord(
   deps: Deps, runId: string, lang: Language, jobId: string = deps.ids.next(), projectId: string | null = null,
@@ -117,51 +115,92 @@ export async function exportRecord(
     if (!o) throw new Error(`the run ${run.id} lists an object whose result cannot be read`);
     objects.push(o);
   }
-  const decisions = await deps.store.listDecisions(run.id);
-  const versions = await deps.store.listRecordVersions(run.id);
   const settings = await deps.store.getSettings(projectId !== null && projectId !== "" ? projectId : run.projectId);
   const demoRunsAllowed = !run.isDemo || settings.allowDemoRuns === true;
   const latest = await deps.store.latestRunForIssue(run.issueId);
   const superseded = latest !== null && latest.id !== run.id;
   // the page goes to the project's space, and only while Confluence is connected (the Jira-only app writes the Markdown file alone)
   const spaceId = settings.confluenceSpaceId !== null && settings.confluenceSpaceId !== "" && deps.confluence.connected() ? settings.confluenceSpaceId : null;
-  const job: RecordJob = { run, objects, decisions, lang, rules: { demoRunsAllowed }, superseded, spaceId, jobId };
-  // number the record, compute its digest and render it with these values (before the claim, as every read), then write it, then append the version
-  let version = nextRecordVersion(run.id, versions, decisions, deps.clock.now());
-  const text = renderMarkdown(job, version);
   if (!(await deps.store.claimRecordJob(run.id, jobId))) return "skipped";
-  let written = await writeRecord(deps, job, version, text);
-  const at = (v: RecordVersion) => ({ runId: run.id, issueKey: run.issueKey, jobId, version: String(v.version) });
-  if (!written.complete) {
-    // the attachment is there but the page is not: no version (the upload's own failure is logged as before)
-    if (written.pageFailed) deps.log.error("record_version_skipped", { ...at(version), reason: "page_not_written" });
-    return written.result;
-  }
-  try {
-    let taken = await appendVersion(deps, version);
-    if (taken !== null) {
-      // the number is another export's, or the append failed: retry once, writing the record again when what it shows changes
-      const next = nextRecordVersion(run.id, taken.versions, decisions, deps.clock.now());
-      if (next.version !== version.version || next.digest !== version.digest || next.prevDigest !== version.prevDigest) {
-        version = next;
-        const again = { ...job, run: written.run };
-        written = await writeRecord(deps, again, version, renderMarkdown(again, version));
-        if (!written.complete) {
-          if (written.pageFailed) deps.log.error("record_version_skipped", { ...at(version), reason: "page_not_written" });
-          return written.result;
-        }
-      }
-      taken = await appendVersion(deps, version);
-      if (taken !== null) {
-        const why = taken.error === null ? { reason: "version_taken" } : { reason: "append_failed", ...safeErrorFields(taken.error) };
-        deps.log.error("record_version_failed", { ...at(version), ...why });
-      }
+  const at = { runId: run.id, issueKey: run.issueKey, jobId };
+
+  // ruling P3-9: reserve the record's version, over one snapshot of the decisions, before anything is written
+  const reserved = await reserveVersion(deps, run.id);
+  if (!reserved.ok) {
+    const why = reserved.error === null ? { reason: "version_taken" } : { reason: "reservation_failed", ...safeErrorFields(reserved.error) };
+    deps.log.error("record_version_conflict", { ...at, version: reserved.version === null ? "" : String(reserved.version), ...why });
+    try {
+      await deps.store.setRunRecord(run.id, { recordNotice: "record_conflict" });
+    } catch (err) {
+      deps.log.error("record_notice_failed", { ...at, ...safeErrorFields(err) });
     }
-  } catch (err) {
-    // the versions cannot be read back (or the record cannot be rendered again): the written record stays as it is
-    deps.log.error("record_version_failed", { ...at(version), reason: "error", ...safeErrorFields(err) });
+    return "failed";
   }
+  const { decisions, version } = reserved;
+  const job: RecordJob = { run, objects, decisions, lang, rules: { demoRunsAllowed }, superseded, spaceId, jobId };
+  const written = await writeRecord(deps, job, version);
+  // the version is reserved and stays (append-only): without any copy, say so
+  if (!written.attached) deps.log.error("record_version_unwritten", { ...at, version: String(version.version) });
   return written.result;
+}
+
+/** A reserved version and the decision snapshot its digest covers, or why none could be reserved (the number last tried, or null). */
+type Reservation =
+  | { ok: true; decisions: Decision[]; version: RecordVersion }
+  | { ok: false; version: number | null; error: unknown };
+
+/**
+ * Reserves the run's next record version (ruling P3-9): reads the versions and, once, the decisions,
+ * numbers the version (nextRecordVersion: the greatest stored number plus 1, linked to its digest) and
+ * appends it. When the append answers false (the number is taken) or fails, the versions are read again
+ * and the next version, over the same snapshot, is appended once more. A failed append whose row is there
+ * afterwards, exactly as sent (its time included), was applied (a request lost in transport): it is this
+ * export's. Never throws.
+ */
+async function reserveVersion(deps: Deps, runId: string): Promise<Reservation> {
+  let tried: number | null = null;
+  try {
+    let versions = await deps.store.listRecordVersions(runId);
+    const decisions = await deps.store.listDecisions(runId);
+    let error: unknown = null;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const version = nextRecordVersion(runId, versions, decisions, deps.clock.now());
+      tried = version.version;
+      const result = await tryReserve(deps, version);
+      if (result.ok) return { ok: true, decisions, version };
+      error = result.error;
+      if (attempt === 2) break;
+      versions = result.versions ?? (await deps.store.listRecordVersions(runId));
+    }
+    return { ok: false, version: tried, error };
+  } catch (err) {
+    return { ok: false, version: tried, error: err };
+  }
+}
+
+/**
+ * One reservation of `v`: ok when this call stored it, or when it failed and the row is there exactly as
+ * sent; else the versions read back (null when they could not be read) and the append's error (null
+ * when it answered false).
+ */
+async function tryReserve(deps: Deps, v: RecordVersion): Promise<{ ok: true } | { ok: false; versions: RecordVersion[] | null; error: unknown }> {
+  let error: unknown = null;
+  try {
+    if (await deps.store.appendRecordVersion(v)) return { ok: true };
+  } catch (err) {
+    error = err;
+  }
+  let versions: RecordVersion[];
+  try {
+    versions = await deps.store.listRecordVersions(v.runId);
+  } catch (err) {
+    return { ok: false, versions: null, error: error ?? err };
+  }
+  const same = (x: RecordVersion): boolean =>
+    x.runId === v.runId && x.version === v.version && x.digest === v.digest && x.prevDigest === v.prevDigest && x.createdAt === v.createdAt;
+  // only a failed request can have been applied: a false is another export's row, whatever it holds
+  if (error !== null && versions.some(same)) return { ok: true };
+  return { ok: false, versions, error };
 }
 
 /** What the record job writes: the run as read (its stored page id included), what the record shows, the gate's rules, and where. */
@@ -170,13 +209,8 @@ interface RecordJob {
   rules: RecordOptions["rules"]; superseded: boolean; spaceId: string | null; jobId: string;
 }
 
-/**
- * What a write of the record did: the job's answer so far; whether the record was written, so that its
- * version may be appended (the attachment, and the page when one was attempted); whether the page was
- * attempted and not written (the attachment then is); and the run with the page it now links, for a
- * second write.
- */
-interface Written { result: RecordResult; complete: boolean; pageFailed: boolean; run: Run }
+/** What a write of the record did: the job's answer, and whether the Markdown file was attached (a copy of the version exists). */
+interface Written { result: RecordResult; attached: boolean }
 
 /** The options of the record of `job` as `version`: its number, digest and previous digest, and `version.createdAt` as the time written. */
 function recordOptions(job: RecordJob, version: RecordVersion): RecordOptions {
@@ -186,60 +220,39 @@ function recordOptions(job: RecordJob, version: RecordVersion): RecordOptions {
   };
 }
 
-/** The Markdown record of `job` as `version`. */
-const renderMarkdown = (job: RecordJob, version: RecordVersion): string => buildRecordMarkdown(job.run, job.objects, job.decisions, job.lang, recordOptions(job, version));
-
 /**
- * Writes the record of `job` as `version`: attaches `text` (renderMarkdown of the same) and stores its
- * id, then, with a space, writes the page (writeRecordPage, with the same options) and stores its id,
- * link and notice. Failures are logged as before Task 7 (ruling F18); never throws.
+ * Writes the record of `job` as the reserved `version`, from the decision snapshot its digest covers
+ * (ruling P3-9): renders the Markdown record, attaches it and stores its id, then, with a space, writes
+ * the page (writeRecordPage, from the same options) and stores its id, link and notice. Failures are
+ * logged as before Task 7 (ruling F18); never throws.
  */
-async function writeRecord(deps: Deps, job: RecordJob, version: RecordVersion, text: string): Promise<Written> {
+async function writeRecord(deps: Deps, job: RecordJob, version: RecordVersion): Promise<Written> {
   const { run, spaceId, jobId } = job;
   const options = recordOptions(job, version);
   let attachmentId: string;
   try {
+    const text = buildRecordMarkdown(run, job.objects, job.decisions, job.lang, options);
     attachmentId = await deps.jira.attachText(run.issueId, recordFilename(run.id), text);
   } catch (err) {
     deps.log.error("record_attach_failed", { runId: run.id, issueKey: run.issueKey, jobId, ...errorFields(err) });
-    return { result: "failed", complete: false, pageFailed: false, run };
+    return { result: "failed", attached: false };
   }
   try {
     await deps.store.setRunRecord(run.id, { recordAttachmentId: attachmentId, recordNotice: spaceId === null ? "" : "page_pending" });
   } catch (err) {
-    // the file is on the work item, but the panel does not link it; the page is not attempted
+    // the file is on the work item, but the panel does not link it
     deps.log.error("record_link_failed", { runId: run.id, issueKey: run.issueKey, jobId, attachmentId, ...errorFields(err) });
-    return { result: "failed", complete: true, pageFailed: false, run };
+    return { result: "failed", attached: true };
   }
-  if (spaceId === null) return { result: "attached", complete: true, pageFailed: false, run };
+  if (spaceId === null) return { result: "attached", attached: true };
   const page = await writeRecordPage(deps, { run, objects: job.objects, decisions: job.decisions, lang: job.lang, options, spaceId, jobId });
-  // a page that Confluence did not take leaves the record unwritten there; one too large was not attempted
-  const pageFailed = page.notice === "confluence_failed";
-  const linked = page.ref === null ? run : { ...run, recordPageId: page.ref.id, recordPageUrl: page.ref.url };
   try {
     await deps.store.setRunRecord(run.id, page.ref === null ? { recordNotice: page.notice } : { recordPageId: page.ref.id, recordPageUrl: page.ref.url, recordNotice: page.notice });
   } catch (err) {
     deps.log.error("record_page_link_failed", { runId: run.id, issueKey: run.issueKey, jobId, pageId: page.ref?.id ?? "", ...errorFields(err) });
-    return { result: "failed", complete: !pageFailed, pageFailed, run: linked };
+    return { result: "failed", attached: true };
   }
-  return { result: "attached", complete: !pageFailed, pageFailed, run: linked };
-}
-
-/**
- * Appends `v`: null when the run's versions then hold it (this call stored it, or an equal row is
- * there: an export of the same values, or a request lost in transport that was applied), else the
- * versions as read back and the append's error (null when it answered false). Throws only when the
- * versions cannot be read back.
- */
-async function appendVersion(deps: Deps, v: RecordVersion): Promise<{ versions: RecordVersion[]; error: unknown } | null> {
-  let error: unknown = null;
-  try {
-    if (await deps.store.appendRecordVersion(v)) return null;
-  } catch (err) {
-    error = err;
-  }
-  const versions = await deps.store.listRecordVersions(v.runId);
-  return holdsVersion(versions, v) ? null : { versions, error };
+  return { result: "attached", attached: true };
 }
 
 /** What the record job hands to writeRecordPage: the run as read (its stored page id included), what the record shows, and where. */

@@ -4,6 +4,7 @@ import { decisionsDigest, nextRecordVersion, recordVersionDigest, verifyChain } 
 import type { Decision, RecordVersion } from "../../src/app/domain/types";
 import { fakeConfluence, fakeSearch, makeDeps, type TestDeps } from "../../src/app/testing/fakes";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
+import type { FakeLog } from "../../src/app/testing/fakes";
 import { decide } from "../../src/app/usecases/decide";
 import { executeRun } from "../../src/app/usecases/executeRun";
 import { getPanelState } from "../../src/app/usecases/panel";
@@ -12,11 +13,11 @@ import { setConfluenceSpace } from "../../src/app/usecases/settings";
 import { startDemoRun } from "../../src/app/usecases/startRun";
 
 // Plan 3, Task 7: a tamper-evident digest chain over the record versions of a run. The brief's tests
-// first (the digest over the decisions; verifyChain), then the record job's order (dispatch
-// amendments: read the versions, number and digest, render, write, then append; a version number
-// another export took makes the record be written again with the next number, so that a written record
-// never shows a version whose row holds another digest; an append that finally fails is logged without
-// customer text) and the Jira-only and Confluence paths.
+// first (the digest over the decisions; verifyChain), then the record job under ruling P3-9 (reserve
+// first): after the claim the job reads the versions and, once, the decisions, reserves the next version
+// and only then renders and writes the record from that snapshot. The invariant every test checks
+// (copiesMatchRows): no written copy, attachment or page version, shows a version number whose stored
+// row holds another digest; a row lacks a copy only after a logged write failure.
 
 const hex64 = /^[0-9a-f]{64}$/;
 
@@ -151,8 +152,54 @@ function recordData(markdown: string, heading = "## Record data"): string {
   return markdown.slice(at, end < 0 ? undefined : end);
 }
 
-describe("the record job appends a record version (plan 3, Task 7)", () => {
-  test("Jira only: each export appends the next version; the Markdown record shows version, digest and previous digest", async () => {
+/** Every version, digest and previous digest a written copy shows: the attachments and every page version. */
+function copies(deps: TestDeps): { where: string; version: number; digest: string; prevDigest: string }[] {
+  const out: { where: string; version: number; digest: string; prevDigest: string }[] = [];
+  const read = (where: string, text: string, item: (label: string) => RegExp): void => {
+    // the labels in English and German
+    const version = item("(?:Record version|Protokollversion)").exec(text);
+    const digest = item("(?:Record digest|Protokoll-Digest) \\(SHA-256\\)").exec(text);
+    const prev = item("(?:Previous record digest|Vorheriger Protokoll-Digest)").exec(text);
+    expect(version && digest && prev, `${where} shows its version, digest and previous digest`).toBeTruthy();
+    out.push({ where, version: Number(version![1]), digest: digest![1]!, prevDigest: /^[0-9a-f]{64}$/.test(prev![1]!) ? prev![1]! : "" });
+  };
+  for (const a of deps.jira.attached) read(`attachment ${a.id}`, a.text, (label) => new RegExp(`\\n- ${label}: ([^\\n]+)`));
+  for (const p of deps.confluence.created) read(`page ${p.id}`, p.storageBody, (label) => new RegExp(`<li>${label}: ([^<]+)</li>`));
+  for (const p of deps.confluence.updated) read(`page ${p.pageId} v${p.version}`, p.storageBody, (label) => new RegExp(`<li>${label}: ([^<]+)</li>`));
+  return out;
+}
+
+/** The invariant (ruling P3-9): every copy shows a version whose stored row holds the digest and previous digest it shows. */
+async function copiesMatchRows(deps: TestDeps, runId: string): Promise<void> {
+  const rows = await deps.store.listRecordVersions(runId);
+  for (const c of copies(deps)) {
+    const row = rows.find((r) => r.version === c.version);
+    expect(row, `${c.where}: the row of version ${c.version}`).toBeDefined();
+    expect({ digest: c.digest, prevDigest: c.prevDigest }, c.where).toEqual({ digest: row!.digest, prevDigest: row!.prevDigest });
+  }
+}
+
+const events = (log: FakeLog): string[] => log.entries.map((e) => e.event);
+
+/** A MemoryStore whose next `n` reservations lose to another export: that export's row (another digest) takes the number first. */
+class Contested extends MemoryStore {
+  constructor(public contests: number) {
+    super();
+  }
+  falses = 0;
+  override async appendRecordVersion(v: RecordVersion): Promise<boolean> {
+    if (this.contests > 0) {
+      this.contests -= 1;
+      await super.appendRecordVersion({ ...v, digest: "e".repeat(64), createdAt: "2026-12-01T09:59:59.000Z" });
+    }
+    const ok = await super.appendRecordVersion(v);
+    if (!ok) this.falses += 1;
+    return ok;
+  }
+}
+
+describe("the record job reserves a record version first (plan 3, Task 7, ruling P3-9)", () => {
+  test("Jira only: each export reserves the next version; the Markdown record shows version, digest and previous digest", async () => {
     const deps = makeDeps();
     const runId = await demoRun(deps);
     expect(await exportRecord(deps, runId, "en")).toBe("attached");
@@ -174,6 +221,7 @@ describe("the record job appends a record version (plan 3, Task 7)", () => {
     expect(de).toContain(`- Protokoll-Digest (SHA-256): ${versions[1]!.digest}`);
     expect(de).toContain(`- Vorheriger Protokoll-Digest: ${versions[0]!.digest}`);
     expect(versions[0]!.createdAt).toBe(first!.text.match(/- Record written: (\S+)/)![1]);
+    await copiesMatchRows(deps, runId);
   });
 
   test("with a space: the page shows the same values in Record data, version 2 linking to version 1", async () => {
@@ -193,69 +241,156 @@ describe("the record job appends a record version (plan 3, Task 7)", () => {
     expect(data(second)).toContain(`<li>Record digest (SHA-256): ${v2!.digest}</li>`);
     expect(data(second)).toContain(`<li>Previous record digest: ${v1!.digest}</li>`);
     expect(recordData(deps.jira.attached[1]!.text)).toContain(`- Previous record digest: ${v1!.digest}`);
+    await copiesMatchRows(deps, runId);
   });
 
-  test("a page write that fails appends no version, and says so in the log", async () => {
-    const failing = makeDeps({ confluence: fakeConfluence({ connected: true, failCreate: true }), search: fakeSearch({ spaces: [QA] }) });
-    await setConfluenceSpace(failing, true, "10000", "s1", await failing.search.listSpaces());
-    const runId = await demoRun(failing);
-    expect(await exportRecord(failing, runId, "en")).toBe("attached");
-    expect((await failing.store.getRun(runId))!.recordNotice).toBe("confluence_failed");
-    expect(await failing.store.listRecordVersions(runId)).toEqual([]);
-    expect(failing.log.entries.map((e) => e.event)).toContain("record_version_skipped");
+  test("two concurrent exports: the loser reserves N+1 and writes N+1", async () => {
+    const store = new Contested(0);
+    const deps = makeDeps({ store });
+    const runId = await demoRun(deps);
+    expect(await Promise.all([exportRecord(deps, runId, "en", "job-a"), exportRecord(deps, runId, "en", "job-b")])).toEqual(["attached", "attached"]);
+    // they raced: both read no version, both tried number 1
+    expect(store.falses).toBe(1);
+    const versions = await store.listRecordVersions(runId);
+    expect(versions.map((v) => v.version)).toEqual([1, 2]);
+    expect(verifyChain(versions)).toEqual({ ok: true });
+    expect(copies(deps).map((c) => c.version).sort()).toEqual([1, 2]);
+    await copiesMatchRows(deps, runId);
+
+    // the same against a row of other decisions (deterministic): the loser's copy links to the winner's digest
+    const raced = new Contested(1);
+    const other = makeDeps({ store: raced });
+    const otherRun = await demoRun(other);
+    expect(await exportRecord(other, otherRun, "en")).toBe("attached");
+    expect((await raced.listRecordVersions(otherRun)).map((v) => [v.version, v.digest === "e".repeat(64)])).toEqual([[1, true], [2, false]]);
+    expect(other.jira.attached).toHaveLength(1);
+    expect(copies(other)).toMatchObject([{ version: 2, prevDigest: "e".repeat(64) }]);
+    await copiesMatchRows(other, otherRun);
   });
 
-  test("a version number another export took: the record is written again with the next number, which is appended", async () => {
-    class Raced extends MemoryStore {
-      raced = false;
-      override async appendRecordVersion(v: RecordVersion): Promise<boolean> {
-        if (!this.raced) {
-          this.raced = true;
-          // another export of the run appends this number first, over other decisions
-          await super.appendRecordVersion({ ...v, digest: "e".repeat(64) });
-        }
-        return super.appendRecordVersion(v);
-      }
-    }
-    const store = new Raced();
-    const deps = makeDeps({ store, confluence: fakeConfluence({ connected: true }), search: fakeSearch({ spaces: [QA] }) });
+  test("three concurrent exports: the third writes nothing and gets the notice", async () => {
+    const store = new Contested(0);
+    const deps = makeDeps({ store });
+    const runId = await demoRun(deps);
+    const results = await Promise.all(["job-a", "job-b", "job-c"].map((j) => exportRecord(deps, runId, "en", j)));
+    expect([...results].sort()).toEqual(["attached", "attached", "failed"]);
+    expect((await store.listRecordVersions(runId)).map((v) => v.version)).toEqual([1, 2]);
+    expect(deps.jira.attached).toHaveLength(2);
+    expect(events(deps.log).filter((e) => e === "record_version_conflict")).toHaveLength(1);
+    await copiesMatchRows(deps, runId);
+
+    // deterministic: both reservations lose; nothing is written, the run's notice asks for the record again, the log names no customer text
+    const lost = new Contested(2);
+    const other = makeDeps({ store: lost, confluence: fakeConfluence({ connected: true }), search: fakeSearch({ spaces: [QA] }) });
+    await setConfluenceSpace(other, true, "10000", "s1", await other.search.listSpaces());
+    const otherRun = await demoRun(other);
+    await approveOne(other, otherRun, "secret words");
+    expect(await exportRecord(other, otherRun, "en", "job-x")).toBe("failed");
+    expect(other.jira.attached).toEqual([]);
+    expect(other.confluence.created).toEqual([]);
+    expect((await lost.listRecordVersions(otherRun)).map((v) => v.digest)).toEqual(["e".repeat(64), "e".repeat(64)]);
+    expect((await lost.getRun(otherRun))!.recordNotice).toBe("record_conflict");
+    const conflict = other.log.entries.find((e) => e.event === "record_version_conflict")!;
+    expect(conflict.fields).toEqual({ runId: otherRun, issueKey: "SAP-1", jobId: "job-x", version: "2", reason: "version_taken" });
+    // asked again, the record takes the next number
+    expect(await exportRecord(other, otherRun, "en", "job-y")).toBe("attached");
+    expect(copies(other).map((c) => c.version)).toEqual([3, 3]);
+    expect((await lost.getRun(otherRun))!.recordNotice).toBe("");
+    await copiesMatchRows(other, otherRun);
+  });
+
+  test("the page fails and the attachment is written: the version stands, with the attachment as its copy", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true, failCreate: true }), search: fakeSearch({ spaces: [QA] }) });
     await setConfluenceSpace(deps, true, "10000", "s1", await deps.search.listSpaces());
     const runId = await demoRun(deps);
     expect(await exportRecord(deps, runId, "en")).toBe("attached");
-    const versions = await store.listRecordVersions(runId);
-    expect(versions.map((v) => [v.version, v.digest === "e".repeat(64)])).toEqual([[1, true], [2, false]]);
-    expect(versions[1]!.prevDigest).toBe("e".repeat(64));
-    // the record was written twice; the latest attachment and the page's latest version show version 2 as its row holds it
-    expect(deps.jira.attached).toHaveLength(2);
-    expect(recordData(deps.jira.attached[1]!.text)).toContain(`- Record digest (SHA-256): ${versions[1]!.digest}`);
-    expect(recordData(deps.jira.attached[1]!.text)).toContain("- Record version: 2");
-    expect((await store.getRun(runId))!.recordAttachmentId).toBe(deps.jira.attached[1]!.id);
-    expect(deps.confluence.created).toHaveLength(1);
-    expect(deps.confluence.updated).toHaveLength(1);
-    expect(deps.confluence.updated[0]!.storageBody).toContain(`<li>Record digest (SHA-256): ${versions[1]!.digest}</li>`);
+    expect((await deps.store.getRun(runId))!.recordNotice).toBe("confluence_failed");
+    expect((await deps.store.listRecordVersions(runId)).map((v) => v.version)).toEqual([1]);
+    expect(copies(deps).map((c) => c.where.split(" ")[0])).toEqual(["attachment"]);
+    expect(events(deps.log)).toContain("record_page_failed");
+    expect(events(deps.log)).not.toContain("record_version_unwritten");
+    await copiesMatchRows(deps, runId);
   });
 
-  test("an append lost in transport that was not applied is sent again without writing the record again", async () => {
-    class Lost extends MemoryStore {
-      lost = false;
+  test("all writes fail: the reserved row stays without a copy, logged; the next export takes the next number", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ spaces: [QA] }) });
+    await setConfluenceSpace(deps, true, "10000", "s1", await deps.search.listSpaces());
+    const runId = await demoRun(deps);
+    const attachText = deps.jira.attachText.bind(deps.jira);
+    deps.jira.attachText = async () => {
+      throw new Error("Jira upload: HTTP 503");
+    };
+    expect(await exportRecord(deps, runId, "en", "job-1")).toBe("failed");
+    expect(deps.confluence.created).toEqual([]);
+    expect((await deps.store.listRecordVersions(runId)).map((v) => v.version)).toEqual([1]);
+    expect(deps.log.entries.at(-1)).toEqual({ event: "record_version_unwritten", fields: { runId, issueKey: "SAP-1", jobId: "job-1", version: "1" } });
+    deps.jira.attachText = attachText;
+    expect(await exportRecord(deps, runId, "en", "job-2")).toBe("attached");
+    expect(copies(deps).map((c) => c.version)).toEqual([2, 2]);
+    expect(verifyChain(await deps.store.listRecordVersions(runId))).toEqual({ ok: true });
+    await copiesMatchRows(deps, runId);
+  });
+
+  test("the decisions are read once: the rendered decisions are the snapshot the digest covers, a decision made meanwhile is not", async () => {
+    class LateDecision extends MemoryStore {
+      reads = 0;
+      late: Decision | null = null;
+      override async listDecisions(runId: string): Promise<Decision[]> {
+        this.reads += 1;
+        return super.listDecisions(runId);
+      }
       override async appendRecordVersion(v: RecordVersion): Promise<boolean> {
-        if (!this.lost) {
-          this.lost = true;
-          throw new TypeError("fetch failed");
-        }
+        const ok = await super.appendRecordVersion(v);
+        // a person decides right after the reservation, before the record is rendered
+        if (this.late !== null) await this.appendDecision(this.late);
+        this.late = null;
+        return ok;
+      }
+    }
+    const store = new LateDecision();
+    const deps = makeDeps({ store });
+    const runId = await demoRun(deps);
+    await approveOne(deps, runId, "before the record");
+    const snapshot = await store.listDecisions(runId);
+    const review = (await getPanelState(deps, alice, issue)).objects.filter((o) => o.verdict === "review").at(-1)!;
+    store.late = { ...snapshot[0]!, id: "f".repeat(32), objType: review.objType, objName: review.objName, comment: "made meanwhile", decidedAt: "2026-12-01T23:00:00.000Z" };
+    store.reads = 0;
+    expect(await exportRecord(deps, runId, "en")).toBe("attached");
+    expect(store.reads).toBe(1);
+    const [row] = await store.listRecordVersions(runId);
+    expect(row!.digest).toBe(recordVersionDigest(runId, 1, "", decisionsDigest(snapshot)));
+    const text = deps.jira.attached[0]!.text;
+    expect(text).toContain("before the record");
+    expect(text).not.toContain("made meanwhile");
+    expect((await store.listDecisions(runId)).map((d) => d.comment)).toContain("made meanwhile");
+    await copiesMatchRows(deps, runId);
+  });
+
+  test("a reservation lost in transport but applied is this export's; one not applied is sent again", async () => {
+    class Lost extends MemoryStore {
+      mode: "applied" | "not_applied" | null = null;
+      override async appendRecordVersion(v: RecordVersion): Promise<boolean> {
+        const mode = this.mode;
+        this.mode = null;
+        if (mode === "applied") await super.appendRecordVersion(v);
+        if (mode !== null) throw new TypeError("fetch failed");
         return super.appendRecordVersion(v);
       }
     }
     const store = new Lost();
     const deps = makeDeps({ store });
     const runId = await demoRun(deps);
-    expect(await exportRecord(deps, runId, "en")).toBe("attached");
-    expect((await store.listRecordVersions(runId)).map((v) => v.version)).toEqual([1]);
-    expect(deps.jira.attached).toHaveLength(1);
-    expect(recordData(deps.jira.attached[0]!.text)).toContain((await store.listRecordVersions(runId))[0]!.digest);
+    store.mode = "applied";
+    expect(await exportRecord(deps, runId, "en", "job-1")).toBe("attached");
+    store.mode = "not_applied";
+    expect(await exportRecord(deps, runId, "en", "job-2")).toBe("attached");
+    expect((await store.listRecordVersions(runId)).map((v) => v.version)).toEqual([1, 2]);
+    expect(copies(deps).map((c) => c.version)).toEqual([1, 2]);
+    expect(events(deps.log)).not.toContain("record_version_conflict");
+    await copiesMatchRows(deps, runId);
   });
 
-  test("an append that finally fails is logged without customer text, and the record stays as written", async () => {
+  test("a reservation that keeps failing writes nothing and is logged without customer text", async () => {
     class Refusing extends MemoryStore {
       override async appendRecordVersion(): Promise<boolean> {
         throw Object.assign(new Error("Duplicate entry 'ZCL_SECRET checked with secret words' for key 'PRIMARY'"), { code: "ER_DUP_ENTRY" });
@@ -264,11 +399,12 @@ describe("the record job appends a record version (plan 3, Task 7)", () => {
     const deps = makeDeps({ store: new Refusing() });
     const runId = await demoRun(deps);
     await approveOne(deps, runId, "secret words");
-    expect(await exportRecord(deps, runId, "en")).toBe("attached");
-    expect(deps.jira.attached).toHaveLength(1);
-    const failed = deps.log.entries.filter((e) => e.event === "record_version_failed");
+    expect(await exportRecord(deps, runId, "en")).toBe("failed");
+    expect(deps.jira.attached).toEqual([]);
+    const failed = deps.log.entries.filter((e) => e.event === "record_version_conflict");
     expect(failed).toHaveLength(1);
-    expect(failed[0]!.fields).toMatchObject({ runId, version: "1", errorName: "Error", errorCode: "ER_DUP_ENTRY" });
+    expect(failed[0]!.fields).toMatchObject({ runId, version: "1", reason: "reservation_failed", errorName: "Error", errorCode: "ER_DUP_ENTRY" });
     expect(JSON.stringify(failed[0]!.fields)).not.toMatch(/secret|ZCL_/);
+    expect((await deps.store.getRun(runId))!.recordNotice).toBe("record_conflict");
   });
 });

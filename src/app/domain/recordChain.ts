@@ -5,7 +5,7 @@
 // over the run id, the version number, the previous version's digest and decisionsDigest of the
 // decisions the record shows, so that every version commits to the whole chain before it. The record
 // prints the version, its digest and the previous digest (domain/record.ts, the section "Record data"),
-// and the record job appends the version after the record is written (usecases/record.ts).
+// and the record job reserves the version before the record is written (usecases/record.ts, ruling P3-9).
 //
 // This is a per-export chain, not spec 5.4's per-decision chain (the build record, plan 3, Task 7: Forge
 // SQL has no transactions, so a chain over decisions would fork when two people decide at once). The
@@ -47,11 +47,6 @@ export function nextRecordVersion(runId: string, versions: readonly RecordVersio
   const version = (last?.version ?? 0) + 1;
   const prevDigest = last?.digest ?? "";
   return { runId, version, digest: recordVersionDigest(runId, version, prevDigest, decisionsDigest(decisions)), prevDigest, createdAt };
-}
-
-/** Whether `versions` hold `v` at its number: the same run, digest and previous digest (its time aside). */
-export function holdsVersion(versions: readonly RecordVersion[], v: Pick<RecordVersion, "runId" | "version" | "digest" | "prevDigest">): boolean {
-  return versions.some((s) => s.runId === v.runId && s.version === v.version && s.digest === v.digest && s.prevDigest === v.prevDigest);
 }
 
 /**

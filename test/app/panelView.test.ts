@@ -508,7 +508,7 @@ describe("Confluence and the acceptance record (plan 3, Task 1)", () => {
       expect((en[key] ?? "").trim(), key).not.toBe("");
       expect((de[key] ?? "").trim(), key).not.toBe("");
     }
-    expect(Object.keys(RECORD_NOTICES).sort()).toEqual(["", "confluence_failed", "link_failed", "page_findings_only", "page_pending", "page_too_large", "page_without_excerpts"]);
+    expect(Object.keys(RECORD_NOTICES).sort()).toEqual(["", "confluence_failed", "link_failed", "page_findings_only", "page_pending", "page_too_large", "page_without_excerpts", "record_conflict"]);
     // the brief's text, with the panel's word for the record in German (Task 1, deviation 2)
     expect(en["notice.confluence_failed"]).toBe(
       "The Confluence page could not be written. Check that the space exists and that the app may create pages there. The Markdown record is attached.",

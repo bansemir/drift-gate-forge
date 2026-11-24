@@ -60,6 +60,7 @@
   "notice.page_too_large": "Das Protokoll ist auch gekürzt zu groß für eine Confluence-Seite, daher wurde keine Seite geschrieben. Das Markdown-Protokoll an diesem Vorgang enthält alles.",
   "notice.page_without_excerpts": "Die Confluence-Seite wurde für die Größengrenze von Confluence gekürzt: Sie lässt die Code-Auszüge weg. Das Markdown-Protokoll an diesem Vorgang enthält sie.",
   "notice.page_findings_only": "Die Confluence-Seite wurde für die Größengrenze von Confluence gekürzt: Sie führt die Befunde nur mit Regel, Schweregrad und Fundstelle auf. Das Markdown-Protokoll an diesem Vorgang enthält sie vollständig.",
+  "notice.record_conflict": "Das Protokoll konnte seine Nummer in der Protokollkette des Laufs nicht erhalten: Gleichzeitig wurde ein anderes Protokoll dieses Laufs geschrieben, oder der Speicher hat nicht geantwortet. Es wurde nichts geschrieben. Fordere das Protokoll erneut an.",
   "error.invalid_zip": "Ein Archiv konnte nicht gelesen werden.",
   "error.upload_too_large": "Ein Archiv ist größer als das Limit.",
   "error.decompressed_too_large": "Ein Archiv ist entpackt größer als das Limit.",

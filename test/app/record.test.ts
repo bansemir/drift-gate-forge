@@ -305,7 +305,9 @@ describe("exportRecord (ruling F23)", () => {
       throw new Error("Jira upload to 10001: HTTP 413");
     };
     expect(await exportRecord(deps, runId, "en", "job-1")).toBe("failed");
-    expect(deps.log.entries.at(-1)).toMatchObject({ event: "record_attach_failed", fields: { runId, jobId: "job-1", errorMessage: "Jira upload to 10001: HTTP 413" } });
+    expect(deps.log.entries.at(-2)).toMatchObject({ event: "record_attach_failed", fields: { runId, jobId: "job-1", errorMessage: "Jira upload to 10001: HTTP 413" } });
+    // plan 3, Task 7 (ruling P3-9): the version was reserved before the upload and stays without a copy, which is logged
+    expect(deps.log.entries.at(-1)).toEqual({ event: "record_version_unwritten", fields: { runId, issueKey: "SAP-1", jobId: "job-1", version: "1" } });
     expect((await deps.store.getRun(runId))!.recordAttachmentId).toBeNull();
     // the claimed job stays claimed: a redelivery attaches nothing, a new request does
     const jira = fakeJira();
@@ -323,14 +325,32 @@ describe("exportRecord (ruling F23)", () => {
 
   test("a read that fails throws before the job is claimed, so the platform's redelivery attaches the record", async () => {
     const { deps, runId } = await demoDone();
+    const getSettings = deps.store.getSettings.bind(deps.store);
+    deps.store.getSettings = async () => {
+      throw new TypeError("fetch failed");
+    };
+    await expect(exportRecord(deps, runId, "en", "job-1")).rejects.toThrow(/fetch failed/);
+    deps.store.getSettings = getSettings;
+    expect(await exportRecord(deps, runId, "en", "job-1")).toBe("attached");
+    expect(deps.jira.attached).toHaveLength(1);
+  });
+
+  test("plan 3, Task 7 (ruling P3-9): the decisions are read after the claim; a read that fails there writes nothing and asks for the record again", async () => {
+    const { deps, runId } = await demoDone();
     const listDecisions = deps.store.listDecisions.bind(deps.store);
     deps.store.listDecisions = async () => {
       throw new TypeError("fetch failed");
     };
-    await expect(exportRecord(deps, runId, "en", "job-1")).rejects.toThrow(/fetch failed/);
+    expect(await exportRecord(deps, runId, "en", "job-1")).toBe("failed");
+    expect(deps.jira.attached).toEqual([]);
+    expect(await deps.store.listRecordVersions(runId)).toEqual([]);
+    expect((await deps.store.getRun(runId))!.recordNotice).toBe("record_conflict");
+    expect(deps.log.entries.at(-1)).toMatchObject({ event: "record_version_conflict", fields: { runId, reason: "reservation_failed", errorName: "TypeError" } });
     deps.store.listDecisions = listDecisions;
-    expect(await exportRecord(deps, runId, "en", "job-1")).toBe("attached");
+    expect(await exportRecord(deps, runId, "en", "job-1")).toBe("skipped");
+    expect(await exportRecord(deps, runId, "en", "job-2")).toBe("attached");
     expect(deps.jira.attached).toHaveLength(1);
+    expect((await deps.store.getRun(runId))!.recordNotice).toBe("");
   });
 
   test("a listed object whose result cannot be read fails the job before the claim: no record leaves an object out", async () => {
@@ -687,7 +707,7 @@ describe("the record page in Confluence (plan 3, Task 3)", () => {
     expect(big.jira.linked).toEqual([]);
     expect(await big.store.getRun(other)).toMatchObject({ recordPageId: null, recordNotice: "page_too_large" });
     expect(big.log.entries.map((e) => e.event)).toContain("record_page_too_large");
-    // plan 3, Task 7: a page that fits no level is not attempted, so the attachment's record version is appended
+    // plan 3, Task 7: the version reserved first stands with the attachment, its one copy
     expect((await big.store.listRecordVersions(other)).map((v) => v.version)).toEqual([1]);
     expect(big.jira.attached[0]!.text).toContain(`Record digest (SHA-256): ${(await big.store.listRecordVersions(other))[0]!.digest}`);
   });
