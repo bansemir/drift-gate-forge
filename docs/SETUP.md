@@ -171,7 +171,7 @@ Without Confluence the app works with Jira alone:
 
 Drift Gate offers its seven read-only tools to AI clients outside Atlassian that speak the Model Context Protocol (MCP), such as Claude Code, through Atlassian's `rovo:mcp` module (in Preview). Inside Jira, the Rovo agent answers questions about the results without any of this.
 
-**Not tested end to end yet.** Atlassian lets an admin turn the tools on only for an app that is shared, that is, installed from its installation link out of the production environment. On the development installation used to build the app, Atlassian Administration shows no Tools tab ("Enable app sharing to see all details … sharing is disabled"), and the client's sign-in offers no site to choose. The live test follows with the shared version of the app. The steps below follow Atlassian's documentation for an app's tools, except where a step says otherwise.
+**Not tested end to end yet.** On the development installation used to build the app, Atlassian Administration hides the Tools tab while app sharing is off ("Enable app sharing to see all details … sharing is disabled"), so the tools appear to need a shared installation, that is, one from the app's installation link out of the production environment. The client's sign-in offers no site to choose there. The live test follows with the shared version of the app. The steps below follow Atlassian's documentation for an app's tools, except where a step says otherwise.
 
 1. **Turn the tools on** (an organization admin, once per site). In Atlassian Administration open Apps > Sites > your site > "Connected apps", choose "Drift Gate", then "View app details" and the tab "Tools" ("Tools selection"). Turn the tools on.
    - External access is off by default and is set per site. During the Preview all seven tools are turned on together.
@@ -270,7 +270,7 @@ The acceptance record:
 - It is a snapshot from the moment it was attached. Attach a new one after further decisions.
 - Only a file the app attached is a record. A file a person attaches under the same name is not one.
 - Its last part is the engine's report, which quotes text from the archives. Treat it as untrusted text: raw HTML in it shows in a viewer that renders HTML.
-- Each record of a run is one version in a digest chain, shown under "Record data": the record digest is a SHA-256 over the run id, the version, the previous record digest and the run's decisions. The chain is tamper-evident, not tamper-proof. It is stored in the app's database, with the decisions it covers, so it cannot prove by itself that nothing was changed there. The evidence against a later change is the copies: the records attached to the work item earlier and the record page's history in Confluence, whose digests a changed decision would no longer match.
+- Each record of a run is one version in a digest chain, shown under "Record data": the record digest is a SHA-256 over the run id, the version, the previous record digest and the run's decisions. The chain is tamper-evident, not tamper-proof. It is stored in the app's database, with the decisions it covers, so it cannot prove by itself that nothing was changed there. The evidence against a later change is the copies. The records attached to the work item earlier and the versions in the record page's history in Confluence keep the decisions as they were when each was written. A later record whose decisions table differs from an earlier copy shows a change, unless a row is marked "replaced by a later decision". The digests link the versions: a stored version that was rewritten no longer matches the digest its copies show. A record does not list everything its digest covers, so the digest cannot be recomputed from a copy; only the app can recompute it, and this version does so in a developer check only.
 
 The record page in Confluence:
 
@@ -284,6 +284,7 @@ The record page in Confluence:
 - The app restores nothing in Confluence. If it can no longer edit a run's page (for example because its permission in the old space was removed), or the page is in the trash or archived and Confluence keeps its title, no page can be written for that run: every new record of it says "The Confluence page could not be written.", and the Markdown file is still attached. Restore the page in Confluence, or give the app its permission again, then attach the record again. The app's log names this case (`record_page_unreachable`, with the page id and the reason).
 - The space list holds at most the first 1,000 spaces a person may view. A space beyond them cannot be chosen.
 - A page that Confluence no longer has is written again as a new page on the next record. The app deletes nothing in Confluence.
+- If the record job is interrupted while it writes the page (for example when the platform stops it), the panel can keep saying that the Confluence page is being written, and after a while that the record has not arrived yet, although the file is attached. Attaching a new record resolves it.
 
 People and permissions:
 
@@ -299,7 +300,7 @@ The Rovo agent:
 
 The tools for MCP clients:
 
-- They can be turned on only for a shared app (see "Use the tools from an MCP client"). They have not been tested end to end yet.
+- On the development installation, Atlassian Administration hides the Tools tab while app sharing is off, so the tools appear to need a shared installation (see "Use the tools from an MCP client"). They have not been tested end to end yet.
 - `check-object` takes sources of at most 100,000 characters each. A source dominated by renamed FORM routines above about 30,000 characters can exceed the tool's 55-second limit (on the build site, 30,000 such characters took about 32 seconds and 40,000 about 53); check such an object as part of an archive pair.
 - `check-object` is a single-file check for `PROG`, `CLAS` and `INTF`. Other files of the object are not audited.
 - `check-object`'s answer is at most 20,000 bytes, a conservative bound chosen with a margin below Claude Code's documented limits: it hands a tool answer over as a file above 25,000 tokens (its default) or 50,000 characters. 20,000 bytes are at most 20,000 characters, and at most 20,000 tokens if each token stands for at least one byte of text (an assumption about the tokenizer, which is not documented). An answer with many or long findings therefore lists fewer of them, says "Shown N of M findings", and gives the total. The complete list is in the panel after a run on an archive pair.

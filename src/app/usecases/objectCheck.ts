@@ -211,8 +211,9 @@ export function checkObjectTool(input: CheckObjectInput, budget: number = MAX_AN
     findings, findings_total: ordered.length, findings_shown: findings.length, ...(note === null ? {} : { findings_note: note }),
     scope_note: lang === "de" ? check.scope_note_de : check.scope_note_en, method_note: agentText(METHOD_NOTE, lang),
   });
-  // the base reserves the longest note it can carry: findings_shown has at most as many digits as MAX_TOOL_FINDINGS
-  const base = jsonBytes(answer([], findingsNote(MAX_TOOL_FINDINGS, ordered.length, lang)));
+  // the base reserves the longest note it can carry and the most digits findings_shown can take (as many as
+  // MAX_TOOL_FINDINGS), so that an answer showing 10 or more findings is not a byte over the budget
+  const base = jsonBytes({ ...answer([], findingsNote(MAX_TOOL_FINDINGS, ordered.length, lang)), findings_shown: MAX_TOOL_FINDINGS });
   const findings = fitFindings(base, candidates, budget);
   return answer(findings, findings.length < ordered.length ? findingsNote(findings.length, ordered.length, lang) : null);
 }

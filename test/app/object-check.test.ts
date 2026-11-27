@@ -264,6 +264,19 @@ describe("the answer's total size (MAX_ANSWER_BYTES)", () => {
     expect(de.findings_note).toBe(`${de.findings_shown} von 30 Befunden gezeigt, FAIL zuerst. Pr\u00fcfe das Objekt als Teil eines Archivpaars an einem Jira-Vorgang, um alle zu sehen.`);
   });
 
+  test("the answer never exceeds the budget it was asked to fit, also when 10 or more findings are shown (two digits in findings_shown)", () => {
+    const stmt = (i: number) => `AUTHORITY-CHECK OBJECT 'Z${i}' ID 'ACTVT' FIELD '03'.\n`;
+    const old = `REPORT z.\n${Array.from({ length: 30 }, (_, i) => stmt(i)).join("")}WRITE 'x'.\n`;
+    let twoDigits = 0;
+    for (let budget = 6_000; budget <= 9_000; budget += 1) {
+      const r = checkObjectTool({ objectType: "PROG", objectName: "z", oldSource: old, newSource: "REPORT z.\nWRITE 'x'.\n" }, budget);
+      if (!r.ok) throw new Error(r.message);
+      if (r.findings_shown >= 10) twoDigits += 1;
+      expect(bytes(r), `budget ${budget}`).toBeLessThanOrEqual(budget);
+    }
+    expect(twoDigits).toBeGreaterThan(100);
+  });
+
   test("an answer that shows every finding has no note", () => {
     const r = checkObjectTool({ objectType: "PROG", objectName: "zdemo", oldSource: OLD, newSource: NEW });
     if (!r.ok) throw new Error(r.message);
@@ -271,7 +284,7 @@ describe("the answer's total size (MAX_ANSWER_BYTES)", () => {
     expect("findings_note" in r).toBe(false);
   });
 
-  test("the answer without findings fits the budget even for the longest name the tool takes", () => {
+  test("the answer for the longest name the tool takes fits the budget", () => {
     const name = "Z".repeat(MAX_OBJ_NAME);
     const r = checkObjectTool({ objectType: "PROG", objectName: name, oldSource: OLD, newSource: NEW });
     if (!r.ok) throw new Error(r.message);

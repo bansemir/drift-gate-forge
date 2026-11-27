@@ -246,7 +246,7 @@ async function writeRecord(deps: Deps, job: RecordJob, version: RecordVersion): 
     const text = buildRecordMarkdown(run, job.objects, job.decisions, job.lang, options);
     attachmentId = await deps.jira.attachText(run.issueId, recordFilename(run.id), text);
   } catch (err) {
-    deps.log.error("record_attach_failed", { runId: run.id, issueKey: run.issueKey, jobId, ...errorFields(err) });
+    deps.log.error("record_attach_failed", { runId: run.id, issueKey: run.issueKey, jobId, ...safeErrorFields(err) });
     return { result: "failed", attached: false };
   }
   try {
@@ -286,7 +286,7 @@ const LEVEL_NOTICE: Readonly<Record<"full" | "without_excerpts" | "findings_only
  * fits, nothing is written (`page_too_large`). The page is written by putRecordPage; when that fails,
  * the run keeps the page it links (`confluence_failed`). Then the remote link with the global id
  * recordLinkId(run), the page's title and its link as Confluence answered it; when that fails, the page
- * stands (`link_failed`). Each failure is logged with the run, the space and the error (ruling F18).
+ * stands (`link_failed`). Each failure is logged with the run, the space and the error's kind only (safeErrorFields: never a message or stack, which can quote the wave name; ruling F18 and the final review's M1).
  */
 async function writeRecordPage(deps: Deps, job: PageJob): Promise<PageOutcome> {
   const { run, spaceId, jobId } = job;
@@ -304,14 +304,14 @@ async function writeRecordPage(deps: Deps, job: PageJob): Promise<PageOutcome> {
     notice = LEVEL_NOTICE[page.level];
     ref = await putRecordPage(deps, at, run, page.title, page.body, versionMessage(run, deps.clock.now()));
   } catch (err) {
-    deps.log.error("record_page_failed", { ...at, pageId: run.recordPageId ?? "", ...errorFields(err) });
+    deps.log.error("record_page_failed", { ...at, pageId: run.recordPageId ?? "", ...safeErrorFields(err) });
     return { ref: null, notice: "confluence_failed" };
   }
   try {
     if (ref.url === "") throw new Error(`Confluence answered the page ${ref.id} without its link`);
     await deps.jira.linkRecord(run.issueId, ref.url, title, recordLinkId(run.id));
   } catch (err) {
-    deps.log.error("record_remote_link_failed", { ...at, pageId: ref.id, ...errorFields(err) });
+    deps.log.error("record_remote_link_failed", { ...at, pageId: ref.id, ...safeErrorFields(err) });
     return { ref, notice: "link_failed" };
   }
   return { ref, notice };
@@ -358,7 +358,7 @@ async function putRecordPage(deps: Deps, at: PageAt, run: Run, title: string, bo
         unreachable("not_editable", err);
         throw err;
       }
-      deps.log.error("record_page_gone", { runId: run.id, pageId: own, ...errorFields(err) });
+      deps.log.error("record_page_gone", { runId: run.id, pageId: own, ...safeErrorFields(err) });
     }
   }
   try {

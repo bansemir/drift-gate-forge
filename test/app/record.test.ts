@@ -305,7 +305,7 @@ describe("exportRecord (ruling F23)", () => {
       throw new Error("Jira upload to 10001: HTTP 413");
     };
     expect(await exportRecord(deps, runId, "en", "job-1")).toBe("failed");
-    expect(deps.log.entries.at(-2)).toMatchObject({ event: "record_attach_failed", fields: { runId, jobId: "job-1", errorMessage: "Jira upload to 10001: HTTP 413" } });
+    expect(deps.log.entries.at(-2)).toMatchObject({ event: "record_attach_failed", fields: { runId, jobId: "job-1", errorName: "Error" } });
     // plan 3, Task 7 (ruling P3-9): the version was reserved before the upload and stays without a copy, which is logged
     expect(deps.log.entries.at(-1)).toEqual({ event: "record_version_unwritten", fields: { runId, issueKey: "SAP-1", jobId: "job-1", version: "1" } });
     expect((await deps.store.getRun(runId))!.recordAttachmentId).toBeNull();
@@ -714,6 +714,58 @@ describe("the record page in Confluence (plan 3, Task 3)", () => {
     // the general failure line and the 404's own line stay as before
     expect(deps.log.entries.filter((e) => e.event === "record_page_gone")).toHaveLength(2);
     expect(deps.log.entries.filter((e) => e.event === "record_page_failed")).toHaveLength(2);
+  });
+
+  // final review M1: the page path's log lines carry the error's kind only, never its message or stack,
+  // which can quote the wave name (the adapters copy up to 300 characters of the product's answer)
+  test("record_attach_failed, record_page_failed, record_page_gone and record_remote_link_failed log the error's kind only, never a message or stack that quotes a wave name", async () => {
+    const quoting = (what: string, status?: number): Error => Object.assign(new Error(`${what} of "Wave ZCL_SECRET_NAME": HTTP ${status ?? 500} quoted ZCL_SECRET_NAME`), status === undefined ? {} : { status });
+    const lines = (deps: TestDeps, event: string) => deps.log.entries.filter((e) => e.event === event);
+    const clean = (deps: TestDeps, event: string, status: string) => {
+      const found = lines(deps, event);
+      expect(found, event).toHaveLength(1);
+      expect(JSON.stringify(found), event).not.toContain("ZCL_SECRET_NAME");
+      expect(found[0]!.fields, event).not.toHaveProperty("errorMessage");
+      expect(found[0]!.fields, event).not.toHaveProperty("errorStack");
+      expect(found[0]!.fields, event).toMatchObject({ errorName: "Error", status });
+    };
+    // the Jira upload
+    const attach = confluenceDeps();
+    await chooseSpace(attach, "s1");
+    const a = await demoDone(1, attach);
+    attach.jira.attachText = async () => {
+      throw quoting("Jira upload", 413);
+    };
+    await exportRecord(attach, a.runId, "en", "job-1");
+    clean(attach, "record_attach_failed", "413");
+    // the page create
+    const create = confluenceDeps();
+    await chooseSpace(create, "s1");
+    const c = await demoDone(1, create);
+    create.confluence.createPage = async () => {
+      throw quoting("Confluence create", 400);
+    };
+    await exportRecord(create, c.runId, "en", "job-1");
+    clean(create, "record_page_failed", "400");
+    // an update that answers 404, then a create that works: the 404's own line
+    const gone = confluenceDeps();
+    await chooseSpace(gone, "s1");
+    const g = await demoDone(1, gone);
+    await exportRecord(gone, g.runId, "en", "job-1");
+    gone.confluence.updatePage = async () => {
+      throw quoting("Confluence update", 404);
+    };
+    await exportRecord(gone, g.runId, "en", "job-2");
+    clean(gone, "record_page_gone", "404");
+    // the remote link
+    const link = confluenceDeps();
+    await chooseSpace(link, "s1");
+    const l = await demoDone(1, link);
+    link.jira.linkRecord = async () => {
+      throw quoting("Jira remote link", 400);
+    };
+    await exportRecord(link, l.runId, "en", "job-1");
+    clean(link, "record_remote_link_failed", "400");
   });
 
   test("no record_page_unreachable when the run has no page yet, or when its gone page is written again", async () => {
