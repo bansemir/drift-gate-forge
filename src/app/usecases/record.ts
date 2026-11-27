@@ -155,7 +155,10 @@ type Reservation =
  * appends it. When the append answers false (the number is taken) or fails, the versions are read again
  * and the next version, over the same snapshot, is appended once more. A failed append whose row is there
  * afterwards, exactly as sent (its time included), was applied (a request lost in transport): it is this
- * export's. Never throws.
+ * export's, whichever read finds it (fix round 1, the review's I1: when tryReserve's own read-back fails,
+ * the read here applies the same check, so that an applied row is adopted and written, never left behind
+ * for the next number). When no read succeeds the job ends as a conflict whose log line names the number
+ * last tried, the only number this export can have stored without a copy. Never throws.
  */
 async function reserveVersion(deps: Deps, runId: string): Promise<Reservation> {
   let tried: number | null = null;
@@ -169,8 +172,11 @@ async function reserveVersion(deps: Deps, runId: string): Promise<Reservation> {
       const result = await tryReserve(deps, version);
       if (result.ok) return { ok: true, decisions, version };
       error = result.error;
+      // tryReserve could not read back: read here, with the same ownership check (a throw ends the job as a conflict naming `tried`)
+      const read = result.versions ?? (await deps.store.listRecordVersions(runId));
+      if (result.versions === null && result.thrown && read.some(sameAs(version))) return { ok: true, decisions, version };
       if (attempt === 2) break;
-      versions = result.versions ?? (await deps.store.listRecordVersions(runId));
+      versions = read;
     }
     return { ok: false, version: tried, error };
   } catch (err) {
@@ -178,29 +184,35 @@ async function reserveVersion(deps: Deps, runId: string): Promise<Reservation> {
   }
 }
 
+/** Whether a stored row is `v` exactly as this export sent it, its time included. */
+const sameAs = (v: RecordVersion) => (x: RecordVersion): boolean =>
+  x.runId === v.runId && x.version === v.version && x.digest === v.digest && x.prevDigest === v.prevDigest && x.createdAt === v.createdAt;
+
 /**
  * One reservation of `v`: ok when this call stored it, or when it failed and the row is there exactly as
- * sent; else the versions read back (null when they could not be read) and the append's error (null
- * when it answered false).
+ * sent; else the versions read back (null when they could not be read), whether the append threw (only
+ * a thrown append can have been applied: a false is another export's row, whatever it holds) and the
+ * error (the append's, else the read-back's; null when the append answered false and the read worked).
  */
-async function tryReserve(deps: Deps, v: RecordVersion): Promise<{ ok: true } | { ok: false; versions: RecordVersion[] | null; error: unknown }> {
+async function tryReserve(
+  deps: Deps, v: RecordVersion,
+): Promise<{ ok: true } | { ok: false; versions: RecordVersion[] | null; thrown: boolean; error: unknown }> {
   let error: unknown = null;
+  let thrown = false;
   try {
     if (await deps.store.appendRecordVersion(v)) return { ok: true };
   } catch (err) {
     error = err;
+    thrown = true;
   }
   let versions: RecordVersion[];
   try {
     versions = await deps.store.listRecordVersions(v.runId);
   } catch (err) {
-    return { ok: false, versions: null, error: error ?? err };
+    return { ok: false, versions: null, thrown, error: error ?? err };
   }
-  const same = (x: RecordVersion): boolean =>
-    x.runId === v.runId && x.version === v.version && x.digest === v.digest && x.prevDigest === v.prevDigest && x.createdAt === v.createdAt;
-  // only a failed request can have been applied: a false is another export's row, whatever it holds
-  if (error !== null && versions.some(same)) return { ok: true };
-  return { ok: false, versions, error };
+  if (thrown && versions.some(sameAs(v))) return { ok: true };
+  return { ok: false, versions, thrown, error };
 }
 
 /** What the record job writes: the run as read (its stored page id included), what the record shows, the gate's rules, and where. */

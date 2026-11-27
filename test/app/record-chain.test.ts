@@ -16,8 +16,9 @@ import { startDemoRun } from "../../src/app/usecases/startRun";
 // first (the digest over the decisions; verifyChain), then the record job under ruling P3-9 (reserve
 // first): after the claim the job reads the versions and, once, the decisions, reserves the next version
 // and only then renders and writes the record from that snapshot. The invariant every test checks
-// (copiesMatchRows): no written copy, attachment or page version, shows a version number whose stored
-// row holds another digest; a row lacks a copy only after a logged write failure.
+// (copiesMatchRows), in both directions: no written copy, attachment or page version, shows a version
+// number whose stored row holds another digest; and every stored row has a copy, or a log line
+// (record_version_unwritten or record_version_conflict) names its run and number (fix round 1, I1).
 
 const hex64 = /^[0-9a-f]{64}$/;
 
@@ -169,13 +170,31 @@ function copies(deps: TestDeps): { where: string; version: number; digest: strin
   return out;
 }
 
-/** The invariant (ruling P3-9): every copy shows a version whose stored row holds the digest and previous digest it shows. */
+/** The digest of the rows the Contested store writes for "another export", whose copies are outside these fakes. */
+const COMPETITOR = "e".repeat(64);
+
+/**
+ * The invariant (ruling P3-9), both clauses: every copy shows a version whose stored row holds the digest
+ * and previous digest it shows; and every stored row of the run has a copy, or a log line of the kinds
+ * that leave a row without one (record_version_unwritten, record_version_conflict) names the run and its
+ * number. A row of another export (the Contested store's, COMPETITOR) is that export's to copy.
+ */
 async function copiesMatchRows(deps: TestDeps, runId: string): Promise<void> {
   const rows = await deps.store.listRecordVersions(runId);
-  for (const c of copies(deps)) {
+  const shown = copies(deps);
+  for (const c of shown) {
     const row = rows.find((r) => r.version === c.version);
     expect(row, `${c.where}: the row of version ${c.version}`).toBeDefined();
     expect({ digest: c.digest, prevDigest: c.prevDigest }, c.where).toEqual({ digest: row!.digest, prevDigest: row!.prevDigest });
+  }
+  const named = new Set(
+    deps.log.entries
+      .filter((e) => (e.event === "record_version_unwritten" || e.event === "record_version_conflict") && e.fields.runId === runId)
+      .map((e) => e.fields.version),
+  );
+  for (const r of rows) {
+    if (r.digest === COMPETITOR) continue;
+    expect(shown.some((c) => c.version === r.version) || named.has(String(r.version)), `the row of version ${r.version} has a copy or a log line`).toBe(true);
   }
 }
 
@@ -190,7 +209,7 @@ class Contested extends MemoryStore {
   override async appendRecordVersion(v: RecordVersion): Promise<boolean> {
     if (this.contests > 0) {
       this.contests -= 1;
-      await super.appendRecordVersion({ ...v, digest: "e".repeat(64), createdAt: "2026-12-01T09:59:59.000Z" });
+      await super.appendRecordVersion({ ...v, digest: COMPETITOR, createdAt: "2026-12-01T09:59:59.000Z" });
     }
     const ok = await super.appendRecordVersion(v);
     if (!ok) this.falses += 1;
@@ -388,6 +407,86 @@ describe("the record job reserves a record version first (plan 3, Task 7, ruling
     expect(copies(deps).map((c) => c.version)).toEqual([1, 2]);
     expect(events(deps.log)).not.toContain("record_version_conflict");
     await copiesMatchRows(deps, runId);
+  });
+
+  test("fix round 1 (I1): an applied reservation whose read-back fails is adopted by the next read and written, not left behind", async () => {
+    class LostAndUnread extends MemoryStore {
+      plan: ("append_applied_throws" | "read_throws")[] = [];
+      appends = 0;
+      override async appendRecordVersion(v: RecordVersion): Promise<boolean> {
+        this.appends += 1;
+        if (this.plan[0] === "append_applied_throws") {
+          this.plan.shift();
+          await super.appendRecordVersion(v);
+          throw new TypeError("fetch failed");
+        }
+        return super.appendRecordVersion(v);
+      }
+      override async listRecordVersions(runId: string): Promise<RecordVersion[]> {
+        if (this.plan[0] === "read_throws") {
+          this.plan.shift();
+          throw new TypeError("fetch failed");
+        }
+        return super.listRecordVersions(runId);
+      }
+    }
+    const store = new LostAndUnread();
+    const deps = makeDeps({ store, confluence: fakeConfluence({ connected: true }), search: fakeSearch({ spaces: [QA] }) });
+    await setConfluenceSpace(deps, true, "10000", "s1", await deps.search.listSpaces());
+    const runId = await demoRun(deps);
+    // the job's first read works; the append is applied and throws; the read-back throws; the read after it works
+    store.plan = ["append_applied_throws", "read_throws"];
+    expect(await exportRecord(deps, runId, "en", "job-1")).toBe("attached");
+    expect(store.plan).toEqual([]);
+    expect(store.appends).toBe(1);
+    expect((await store.listRecordVersions(runId)).map((v) => v.version)).toEqual([1]);
+    expect(copies(deps).map((c) => [c.where.split(" ")[0], c.version])).toEqual([["attachment", 1], ["page", 1]]);
+    expect(events(deps.log)).not.toContain("record_version_conflict");
+    await copiesMatchRows(deps, runId);
+
+    // when the read after it fails too, nothing is written, and the conflict's log line names the number this export may have stored
+    store.plan = ["append_applied_throws", "read_throws", "read_throws"];
+    expect(await exportRecord(deps, runId, "en", "job-2")).toBe("failed");
+    expect((await store.listRecordVersions(runId)).map((v) => v.version)).toEqual([1, 2]);
+    expect(copies(deps).map((c) => c.version)).toEqual([1, 1]);
+    expect(deps.log.entries.find((e) => e.event === "record_version_conflict")!.fields).toMatchObject({ runId, version: "2", reason: "reservation_failed" });
+    await copiesMatchRows(deps, runId);
+    // the chain goes on after the logged gap
+    expect(await exportRecord(deps, runId, "en", "job-3")).toBe("attached");
+    expect(verifyChain(await store.listRecordVersions(runId))).toEqual({ ok: true });
+    await copiesMatchRows(deps, runId);
+  });
+
+  test("an append that answers false is never adopted, even when the read-back fails and the row equals this export's", async () => {
+    class Twin extends MemoryStore {
+      twin = false;
+      readFails = false;
+      override async appendRecordVersion(v: RecordVersion): Promise<boolean> {
+        if (this.twin) {
+          this.twin = false;
+          // another export with the same snapshot and the same millisecond stored exactly this row first
+          await super.appendRecordVersion(v);
+          this.readFails = true;
+          return false;
+        }
+        return super.appendRecordVersion(v);
+      }
+      override async listRecordVersions(runId: string): Promise<RecordVersion[]> {
+        if (this.readFails) {
+          this.readFails = false;
+          throw new TypeError("fetch failed");
+        }
+        return super.listRecordVersions(runId);
+      }
+    }
+    const store = new Twin();
+    const deps = makeDeps({ store });
+    const runId = await demoRun(deps);
+    store.twin = true;
+    expect(await exportRecord(deps, runId, "en", "job-1")).toBe("attached");
+    // the twin's row is the other export's (its copy is outside these fakes); this export took the next number
+    expect((await store.listRecordVersions(runId)).map((v) => v.version)).toEqual([1, 2]);
+    expect(copies(deps).map((c) => c.version)).toEqual([2]);
   });
 
   test("a reservation that keeps failing writes nothing and is logged without customer text", async () => {
