@@ -328,6 +328,8 @@ describe("the read-back probe against a fake Forge SQL", () => {
       listMigrations: async () => [], actor: async () => ({ accountId: "a", canEdit: true, canTransition: true }),
       gateway: () => { throw new Error("no gateway"); }, projectAdminRead: async () => { throw new Error("no read"); }, projectAdmin: async () => false,
       probe: () => probeEnv(sql), variables: () => ({ DRIFT_GATE_DEV_CHECKS: "on" }),
+      confluence: () => { throw new Error("no Confluence"); }, installation: () => undefined, enqueueContextsProbe: async () => undefined,
+      enqueueObjectCost: async () => undefined,
     };
     expect(await runDiag({ check: "readProbe", step: stepOf("euro", "run") }, dev, env)).toMatchObject({ ok: true, cls: "euro", shape: "run", complete: true });
     expect(await runDiag({ check: "readProbe", step: 99 }, dev, env)).toMatchObject({ ok: false });

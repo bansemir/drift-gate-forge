@@ -13,6 +13,7 @@ import { ACCESS_REFUSAL, ACCESS_REFUSAL_DE, AGENT_MESSAGES, AGENT_NOTE, GATE_REA
 import { RUN_ERROR_ACTIONS } from "../../src/app/domain/messages";
 import type { IssueRef, ObjectResult, Run } from "../../src/app/domain/types";
 import { actionHandlers, type ActionEnv } from "../../src/app/forge/actions";
+import { checkObjectTool, NAME_REQUIRED, rulesAnswer } from "../../src/app/usecases/objectCheck";
 import type { IssueAccess, Store } from "../../src/app/ports";
 import { fakeAccess, fakeJira, fakeLog, makeDeps, type TestDeps } from "../../src/app/testing/fakes";
 import type { MemoryStore } from "../../src/app/testing/memoryStore";
@@ -58,7 +59,7 @@ async function storedRun(deps: TestDeps, on: IssueRef, id: string, finishedAt: s
     config: { wave_name: "wave", producer: "unknown", target_release: "pce_2023", policy_profile: "default", language: "en" },
     oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip", sha256Old: "a".repeat(64), sha256New: "b".repeat(64),
     identicalInputs: false, catalogVersion: "c", engineVersion: "e", waveVerdict: worst(objects.map((o) => o.verdict)), auditHeader: null,
-    objectsTotal: objects.length, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, ...over,
+    objectsTotal: objects.length, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "", ...over,
   };
   await deps.store.createRun(run);
   await deps.store.replaceObjectResults(id, objects.map((o, seq) => objectResult(id, seq, o.objType, o.objName, o.verdict)));
@@ -66,7 +67,7 @@ async function storedRun(deps: TestDeps, on: IssueRef, id: string, finishedAt: s
 
 function objectResult(runId: string, seq: number, objType: ObjType, objName: string, verdict: "pass" | "review" | "fail", findings: Finding[] = []): ObjectResult {
   return {
-    runId, seq, objType, objName, change: "changed", verdict, fails: 0, reviews: 0, infos: 0, notAudited: false, fileHashOld: "", fileHashNew: "",
+    runId, seq, objType, objName, change: "changed", verdict, fails: 0, reviews: 0, infos: 0, notAudited: false, fileHashOld: "", fileHashNew: "", findingsHash: "",
     audit: {
       obj_type: objType, obj_name: objName, change: "changed", verdict, findings, format_drift: [], containers: [], files_old: [], files_new: [],
       not_audited_reason_en: "", not_audited_reason_de: "",
@@ -359,9 +360,19 @@ describe("object-findings", () => {
     const a = await agentObjectFindings(deps, viewing(), { objectName: "ZCL_NOPE", objectType: undefined }, "en");
     expect(a).toMatchObject({ ok: false, reason: "unknown_object", message: AGENT_MESSAGES.unknown_object.en, issue_key: "CCR-1" });
     expect((a as { objects: unknown[] }).objects).toHaveLength(11);
+    expect(a).toMatchObject({ objects_total: 11 });
     expect((a as { objects: unknown[] }).objects[0]).toEqual({ type: "CLAS", name: "ZCL_PM_AUTH", verdict: "fail" });
     // a type that does not hold the name
     expect(await agentObjectFindings(deps, viewing(), { objectName: "ZCL_PM_AUTH", objectType: "PROG" }, "en")).toMatchObject({ ok: false, reason: "unknown_object" });
+  });
+
+  test("an unknown object's list is cut to MAX_AGENT_OBJECTS and carries the run's total (plan 3, Task 6; the Task 12 minor)", async () => {
+    const deps = setup();
+    const objects = Array.from({ length: 70 }, (_, i) => ({ objType: "PROG" as const, objName: `ZP${String(i).padStart(3, "0")}`, verdict: "pass" as const }));
+    await storedRun(deps, CCR1, "e".repeat(32), "2026-12-01T09:00:00.000Z", objects);
+    const a = await agentObjectFindings(deps, viewing(), { objectName: "ZCL_NOPE", objectType: undefined }, "en");
+    expect(a).toMatchObject({ ok: false, reason: "unknown_object", objects_total: 70 });
+    expect((a as { objects: unknown[] }).objects).toHaveLength(MAX_AGENT_OBJECTS);
   });
 
   test("two objects of one name are ambiguous until the type is given", async () => {
@@ -566,7 +577,7 @@ describe("the global constraints on every answer", () => {
     "attention", "attention_total", "type", "name", "verdict", "decision", "decided_by", "decided_at", "change", "findings", "rule_id", "severity",
     "title", "file", "line_start", "line_end", "match_confidence", "findings_total", "findings_shown", "object", "note", "reviews", "reviews_total",
     "fail_object_count", "wave_acknowledgement_needed", "rule", "rationale", "references", "label", "url", "object_name", "object_type",
-    "acceptances", "known_rule_ids", "objects", "candidates", "unusual_name", "unusual_file",
+    "acceptances", "known_rule_ids", "objects", "objects_total", "candidates", "unusual_name", "unusual_file",
   ]);
 
   async function everyAnswer(deps: TestDeps, runs: { issue: IssueRef; runId: string }[]): Promise<unknown[]> {
@@ -653,8 +664,45 @@ describe("the Forge action handlers only translate arguments", () => {
     return { deps, lines, errors, h: actionHandlers(e) };
   }
 
-  test("five handlers", () => {
-    expect(Object.keys(env().h).sort()).toEqual(["actExplainRule", "actGateStatus", "actObjectFindings", "actObjectHistory", "actOpenReviews"]);
+  test("seven handlers (plan 3, Task 6: check-object and list-rules)", () => {
+    expect(Object.keys(env().h).sort()).toEqual([
+      "actCheckObject", "actExplainRule", "actGateStatus", "actListRules", "actObjectFindings", "actObjectHistory", "actOpenReviews",
+    ]);
+  });
+
+  test("check-object passes its four inputs and the language to the tool and answers what the tool answers (plan 3, Task 6)", async () => {
+    const { h, lines } = env();
+    const OLD = "REPORT zdemo.\nAUTHORITY-CHECK OBJECT 'Z' ID 'ACTVT' FIELD '03'.\nWRITE 'x'.\n";
+    const NEW = "REPORT zdemo.\nWRITE 'x'.\n";
+    const input = { objectType: "prog", objectName: "zdemo", oldSource: OLD, newSource: NEW };
+    expect(await h.actCheckObject(input)).toEqual(checkObjectTool(input));
+    expect(lines.at(-1)).toBe("drift-gate-action action=check-object issue=none lang=en ok=true reason=ok ms=5");
+    expect(await h.actCheckObject({ ...input, language: "Deutsch", context: { jira: { issueKey: "CCR-1" } } })).toEqual(checkObjectTool({ ...input, language: "de" }));
+    expect(await h.actCheckObject({ ...input, objectName: " ", language: "de-DE" })).toEqual({ ok: false, message: NAME_REQUIRED.de });
+    // a refusal of the tool has no reason code; the line says refused and carries none of the sources
+    expect(lines.at(-1)).toBe("drift-gate-action action=check-object issue=none lang=de ok=false reason=refused ms=5");
+    expect(lines.join("\n")).not.toContain("AUTHORITY");
+    for (const p of [undefined, null, "x", [input], 5]) expect(await h.actCheckObject(p)).toEqual({ ok: false, message: NAME_REQUIRED.en });
+  });
+
+  test("list-rules answers the rule list in the asked language (plan 3, Task 6)", async () => {
+    const { h, lines } = env();
+    expect(await h.actListRules({})).toEqual(rulesAnswer("en"));
+    expect(await h.actListRules({ language: "German" })).toEqual(rulesAnswer("de"));
+    expect(await h.actListRules(undefined)).toEqual(rulesAnswer("en"));
+    expect(lines.at(-1)).toBe("drift-gate-action action=list-rules issue=none lang=en ok=true reason=ok ms=5");
+  });
+
+  test("check-object and list-rules build no ports: no store, no access check, and a failing port construction does not touch them", async () => {
+    const { deps } = env();
+    const rec = recording(deps.store);
+    let built = 0;
+    const h = actionHandlers({ deps: () => { built += 1; throw new Error("no ports"); }, nowMs: () => 0, log: () => {}, errors: fakeLog() });
+    expect(await h.actCheckObject({ objectType: "PROG", objectName: "Z", oldSource: "", newSource: "", context: { jira: { issueKey: "CCR-1" } } })).toMatchObject({ ok: true });
+    expect(await h.actListRules({ context: { jira: { issueKey: "CCR-1" } } })).toMatchObject({ ok: true, rules_total: 12 });
+    expect(built).toBe(0);
+    expect(deps.access.checked).toEqual([]);
+    expect(rec.calls).toEqual([]);
   });
 
   test("the work item from the payload's context, the inputs from the payload's top level", async () => {

@@ -5,8 +5,8 @@
 // fields are protected so that a test can derive a deliberately broken store from this one.
 import type { ObjType } from "../../engine";
 import { objectKey } from "../domain/gate";
-import type { AuditHeader, Decision, ObjectResult, ObjectRow, Run, RunStatus, Settings, SettingsPatch } from "../domain/types";
-import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry, Store } from "../ports";
+import type { AuditHeader, Decision, ObjectResult, ObjectRow, RecordVersion, Run, RunStatus, Settings, SettingsPatch } from "../domain/types";
+import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry, RecordPatch, Store } from "../ports";
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const isActive = (status: RunStatus): boolean => status === "queued" || status === "running";
@@ -19,6 +19,7 @@ function rowOf(r: ObjectResult): ObjectRow {
   return {
     runId: r.runId, seq: r.seq, objType: r.objType, objName: r.objName, change: r.change, verdict: r.verdict,
     fails: r.fails, reviews: r.reviews, infos: r.infos, notAudited: r.notAudited, fileHashOld: r.fileHashOld, fileHashNew: r.fileHashNew,
+    findingsHash: r.findingsHash,
   };
 }
 
@@ -31,6 +32,8 @@ export class MemoryStore implements Store {
   protected readonly settings = new Map<string, Settings>();
   /** Per run id, the record job id it holds (the column record_job_id; not part of Run). */
   protected readonly recordJobs = new Map<string, string>();
+  /** Per run id, its record versions by number (plan 3, Task 7; the table record_versions). */
+  protected readonly recordVersions = new Map<string, Map<number, RecordVersion>>();
 
   async ready(): Promise<boolean> {
     return true;
@@ -63,6 +66,18 @@ export class MemoryStore implements Store {
       if (!latest || (byString(r.startedAt, latest.startedAt) || byString(r.id, latest.id)) > 0) latest = r;
     }
     return latest ? withoutHeader(latest) : null;
+  }
+
+  async previousDoneRun(issueId: string, beforeRunId: string): Promise<Run | null> {
+    const before = this.runs.get(beforeRunId);
+    if (!before || before.issueId !== issueId) return null;
+    const order = (a: Run, b: Run): number => byString(a.startedAt, b.startedAt) || byString(a.id, b.id);
+    let found: Run | null = null;
+    for (const r of this.runs.values()) {
+      if (r.issueId !== issueId || r.status !== "done" || order(r, before) >= 0) continue;
+      if (!found || order(r, found) > 0) found = r;
+    }
+    return found ? withoutHeader(found) : null;
   }
 
   async claimRun(id: string, nowIso: string): Promise<boolean> {
@@ -102,11 +117,13 @@ export class MemoryStore implements Store {
     return true;
   }
 
-  async setRunRecord(id: string, patch: { recordAttachmentId?: string; recordPageId?: string }): Promise<void> {
+  async setRunRecord(id: string, patch: RecordPatch): Promise<void> {
     const run = this.runs.get(id);
     if (!run) return;
     if (patch.recordAttachmentId !== undefined) run.recordAttachmentId = patch.recordAttachmentId;
     if (patch.recordPageId !== undefined) run.recordPageId = patch.recordPageId;
+    if (patch.recordPageUrl !== undefined) run.recordPageUrl = patch.recordPageUrl;
+    if (patch.recordNotice !== undefined) run.recordNotice = patch.recordNotice;
   }
 
   async claimRecordJob(id: string, jobId: string): Promise<boolean> {
@@ -164,6 +181,32 @@ export class MemoryStore implements Store {
     return entries.slice(0, Math.max(0, Math.trunc(limit)));
   }
 
+  async recordPageIds(issueId: string, limit: number): Promise<string[]> {
+    const n = Math.trunc(limit);
+    if (!Number.isSafeInteger(n) || n < 1) return [];
+    const runs = [...this.runs.values()]
+      .filter((r) => r.issueId === issueId && r.recordPageId !== null && r.recordPageId !== "")
+      .sort((a, b) => byString(b.startedAt, a.startedAt) || byString(b.id, a.id))
+      .slice(0, n);
+    return [...new Set(runs.map((r) => r.recordPageId as string))];
+  }
+
+  async appendRecordVersion(v: RecordVersion): Promise<boolean> {
+    let versions = this.recordVersions.get(v.runId);
+    if (!versions) {
+      versions = new Map();
+      this.recordVersions.set(v.runId, versions);
+    }
+    // the primary key (run_id, version)
+    if (versions.has(v.version)) return false;
+    versions.set(v.version, copy(v));
+    return true;
+  }
+
+  async listRecordVersions(runId: string): Promise<RecordVersion[]> {
+    return [...(this.recordVersions.get(runId)?.values() ?? [])].sort((a, b) => a.version - b.version).map(copy);
+  }
+
   async getSettings(projectId: string): Promise<Settings> {
     return this.settingsOf(projectId);
   }
@@ -174,11 +217,22 @@ export class MemoryStore implements Store {
     return s ? copy(s) : { projectId, independentApproval: true, allowDemoRuns: true, confluenceSpaceId: null };
   }
 
-  /** Changes only the patched settings (the Forge SQL store's one upsert, ruling P24). */
+  /** Changes only the patched settings (the Forge SQL store's one upsert, ruling P24); a space of null clears it. */
   async updateSettings(projectId: string, patch: SettingsPatch): Promise<void> {
     const s = this.settingsOf(projectId);
-    if (typeof patch.independentApproval === "boolean") s.independentApproval = patch.independentApproval;
-    if (typeof patch.allowDemoRuns === "boolean") s.allowDemoRuns = patch.allowDemoRuns;
-    if (typeof patch.independentApproval === "boolean" || typeof patch.allowDemoRuns === "boolean") this.settings.set(projectId, s);
+    let changed = false;
+    if (typeof patch.independentApproval === "boolean") {
+      s.independentApproval = patch.independentApproval;
+      changed = true;
+    }
+    if (typeof patch.allowDemoRuns === "boolean") {
+      s.allowDemoRuns = patch.allowDemoRuns;
+      changed = true;
+    }
+    if (typeof patch.confluenceSpaceId === "string" || patch.confluenceSpaceId === null) {
+      s.confluenceSpaceId = patch.confluenceSpaceId;
+      changed = true;
+    }
+    if (changed) this.settings.set(projectId, s);
   }
 }

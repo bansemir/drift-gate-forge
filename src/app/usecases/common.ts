@@ -8,6 +8,31 @@ import type { RunErrorCode } from "../domain/messages";
 import type { AuditHeader, Decision, GateState, IssueRef, ObjectRow, Run } from "../domain/types";
 import type { Clock, Deps, FailPatch, Store } from "../ports";
 
+/** A string that is a bare token (letters, digits, `_ . : -`, at most 64 characters), else "": a value of this shape quotes no text. */
+const token = (v: unknown): string => (typeof v === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(v) ? v : "");
+
+/**
+ * How an error is logged where its message may quote what the user sent (plan 3, Task 4, fix round 1:
+ * the Task 4 review's Important 1): only its kind. `errorName` is the error's name (its class, such as
+ * `Error`, `TypeError` or Forge's `NEEDS_AUTHENTICATION_ERR`; for a value that is no Error, its type),
+ * `status` its HTTP status, `errorCode` its `code` or else its `errorCode` (Forge's ProxyRequestError);
+ * each only when it is a bare token, else "". Never the message or the stack: the adapters copy up to
+ * 300 characters of a product's error answer into the message, and the answer to a refused query
+ * quotes the query, so the object's name would reach the log. The context's log lines use it; every
+ * other line keeps errorFields.
+ */
+export function safeErrorFields(err: unknown): { errorName: string; status: string; errorCode: string } {
+  const e = typeof err === "object" && err !== null ? (err as { name?: unknown; status?: unknown; code?: unknown; errorCode?: unknown }) : {};
+  const status = typeof e.status === "number" && Number.isSafeInteger(e.status)
+    ? String(e.status)
+    : typeof e.status === "string" && /^[0-9]{1,3}$/.test(e.status) ? e.status : "";
+  return {
+    errorName: err instanceof Error ? token(e.name) || "Error" : typeof err,
+    status,
+    errorCode: token(e.code) || token(e.errorCode),
+  };
+}
+
 /** How an error is logged (ruling F18): its name, message and stack, never anything else it carries. */
 export function errorFields(err: unknown): { errorName: string; errorMessage: string; errorStack: string } {
   if (err instanceof Error) return { errorName: err.name, errorMessage: err.message, errorStack: err.stack ?? "" };

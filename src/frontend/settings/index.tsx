@@ -1,26 +1,41 @@
 // The Drift Gate project settings page (plan 2, Task 13; spec 5.3 item 4, 5.9): two toggles, independent
 // approval and (final fix wave, I1) "Allow demo runs", both on by default; each saves only its own
-// setting (ruling P24). It renders what the getSettings resolver answers and decides nothing itself:
-// whether the reader may change the setting is the backend's `canChange` (ADMINISTER_PROJECTS on the
-// project or the global ADMINISTER, read as the user; ruling P22), and saveSettings checks it again. The project is the Forge context's,
-// never the page's. The texts are translation keys in locales/.
+// setting (ruling P24). Since plan 3, Task 3 (spec 5.7, 5.9; rulings F6, F21, F25) also the Confluence
+// space of the record pages, a select of the spaces the reader may view, shown only while the backend
+// says Confluence is connected (plan 3's Global Constraints: a Jira-only installation hides it). It
+// renders what the getSettings resolver answers and decides nothing itself: whether the reader may
+// change a setting is the backend's `canChange` (ADMINISTER_PROJECTS on the project or the global
+// ADMINISTER, read as the user; ruling P22), and saveSettings checks it again, the space against the
+// reader's own spaces too. The project is the Forge context's, never the page's. The texts are
+// translation keys in locales/.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import ForgeReconciler, {
-  Heading, I18nProvider, Inline, Label, SectionMessage, SectionMessageAction, Spinner, Stack, Text, Toggle, useTranslation,
+  Heading, HelperMessage, I18nProvider, Inline, Label, SectionMessage, SectionMessageAction, Select, Spinner, Stack, Text, Toggle, useTranslation,
 } from "@forge/react";
 import type { SettingKey, SettingsPageState } from "../../app/usecases/settings";
 import { makeCall, type Refused } from "../panel/api";
+import { fmt } from "../shared/i18n";
+import { NO_SPACE, spaceChoiceView, type SpaceOption } from "./view";
 
 type Load = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; state: SettingsPageState };
 type Message = { appearance: "success" | "warning" | "error"; text: string };
 type SaveAnswer = { ok: true; setting: SettingKey; on: boolean } | Refused;
+type SpaceAnswer = { ok: true; setting: "confluenceSpaceId"; spaceId: string | null } | Refused;
 
 const TOGGLE_ID = "drift-gate-independent-approval";
 const DEMO_TOGGLE_ID = "drift-gate-allow-demo-runs";
+const SPACE_ID = "drift-gate-confluence-space";
 
 /** The message after a saved toggle: which setting, and on or off. */
 const savedKey = (setting: SettingKey, on: boolean): string =>
   setting === "allowDemoRuns" ? (on ? "settings.demo_saved_on" : "settings.demo_saved_off") : on ? "settings.saved_on" : "settings.saved_off";
+
+/** The text of a refused space (plan 3, Task 3): each reason setConfluenceSpace gives, else the general one. */
+const SPACE_REFUSALS: Readonly<Record<string, string>> = {
+  not_permitted: "settings.not_admin", space_not_visible: "settings.space_not_visible", confluence_not_connected: "settings.space_not_connected",
+  spaces_unreadable: "settings.spaces_unreadable", space_not_writable: "settings.space_not_writable",
+};
+const spaceRefusalKey = (reason: string): string => (Object.hasOwn(SPACE_REFUSALS, reason) ? SPACE_REFUSALS[reason]! : "settings.save_failed");
 
 const App = () => {
   const i18n = useTranslation();
@@ -50,6 +65,20 @@ const App = () => {
         (a) => {
           if (a.ok) setMessage({ appearance: "success", text: t(savedKey(a.setting, a.on)) });
           else setMessage({ appearance: "warning", text: t(a.reason === "not_permitted" ? "settings.not_admin" : "settings.save_failed") });
+          return refresh();
+        },
+        () => setMessage({ appearance: "error", text: t("settings.save_failed") }),
+      )
+      .finally(() => setSaving(false));
+  };
+
+  const saveSpace = (spaceId: string | null, label: string) => {
+    setSaving(true);
+    call<SpaceAnswer>("saveSettings", { confluenceSpaceId: spaceId })
+      .then(
+        (a) => {
+          if (a.ok) setMessage({ appearance: "success", text: a.spaceId === null ? t("settings.space_saved_none") : fmt(t("settings.space_saved"), { space: label }) });
+          else setMessage({ appearance: "warning", text: t(spaceRefusalKey(a.reason)) });
           return refresh();
         },
         () => setMessage({ appearance: "error", text: t("settings.save_failed") }),
@@ -119,6 +148,10 @@ const App = () => {
         <Text size="small" color="color.text.subtle">{t("settings.demo_default")}</Text>
       </Stack>
 
+      {state.confluence === "connected" && (
+        <SpaceChoice state={state} t={t} disabled={!state.canChange || saving} onChoose={saveSpace} />
+      )}
+
       {!state.canChange && <Text size="small" weight="medium">{t("settings.not_admin")}</Text>}
 
       <Stack space="space.050">
@@ -128,6 +161,38 @@ const App = () => {
     </Stack>
   );
 };
+
+interface SpaceChoiceProps {
+  state: SettingsPageState; t: (key: string) => string; disabled: boolean; onChoose: (spaceId: string | null, label: string) => void;
+}
+
+/**
+ * The Confluence space of the record pages (plan 3, Task 3): "no space" and the reader's own spaces; a
+ * chosen space the reader cannot see is named by its id. Choosing saves at once, as the toggles do.
+ * While the spaces cannot be read, "no space" stays selectable, so that a saved space can be cleared
+ * (the cut B exit check; ./view.ts spaceChoiceView).
+ */
+function SpaceChoice({ state, t, disabled, onChoose }: SpaceChoiceProps) {
+  const view = spaceChoiceView(state, t("settings.space_none"), disabled);
+  return (
+    <Stack space="space.100">
+      <Stack space="space.050">
+        <Label labelFor={SPACE_ID}>{t("settings.space_label")}</Label>
+        <Select
+          id={SPACE_ID} options={view.options} value={view.chosen} isDisabled={view.isDisabled}
+          onChange={(o: SpaceOption | null) => {
+            const value = o?.value ?? NO_SPACE;
+            onChoose(value === NO_SPACE ? null : value, o?.label ?? "");
+          }}
+        />
+        <HelperMessage>{t("settings.space_help")}</HelperMessage>
+      </Stack>
+      {view.notes.map((n) => (
+        <Text key={n.key} size="small" color={n.key === "settings.spaces_unreadable" ? "color.text.warning" : "color.text.subtle"}>{fmt(t(n.key), n.vars)}</Text>
+      ))}
+    </Stack>
+  );
+}
 
 ForgeReconciler.render(
   <React.StrictMode>

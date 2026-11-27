@@ -8,7 +8,7 @@ SAP and ABAP are trademarks of SAP SE. This project is independent of SAP and is
 
 ## The engine API
 
-Everything a caller may use is exported from `src/engine/index.ts` (the thirteen names below plus types; nothing under `src/engine` imports this file). The project is CommonJS-format TypeScript for Node 22 or later; it is bundled into the Forge app, not published as a package.
+Everything a caller may use is exported from `src/engine/index.ts` (the fourteen names below plus types; nothing under `src/engine` imports this file). The project is CommonJS-format TypeScript for Node 22 or later; it is bundled into the Forge app, not published as a package.
 
 | Export | What it is |
 |---|---|
@@ -19,6 +19,7 @@ Everything a caller may use is exported from `src/engine/index.ts` (the thirteen
 | `validateArchive(data, part, limits?)` | the archive guard |
 | `DEFAULT_LIMITS`, `defaultWaveConfig()` | the default limits and configuration |
 | `DRIFT_RULES`, `RULES_BY_ID`, `DOC_REFERENCES`, `CATALOG_VERSION` | the rule catalog |
+| `REPORT_TEXTS` | the report's texts by key (`text_en`, `text_de`), the ones `renderMarkdown` uses; read-only, a re-export of the catalog |
 | `ENGINE_VERSION` | the engine version, `"0.1.0"` |
 | `EngineInputError` | the error class for malformed input |
 

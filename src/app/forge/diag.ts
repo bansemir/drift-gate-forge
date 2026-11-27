@@ -28,12 +28,38 @@
 // - since the final fix wave (phase A): `readProbe` (step `step` of the read-back probe, readProbe.ts:
 //   does the 4 MiB response limit count escaped characters?) and `varcharProbe` (how a VARCHAR(255)
 //   column takes a longer value: characters or bytes, refused or cut). Both write only rows whose run
-//   id starts with READ_PROBE_PREFIX and delete them again; `cleanup` deletes that prefix too.
+//   id starts with READ_PROBE_PREFIX and delete them again; `cleanup` deletes that prefix too;
+// - since plan 3, Task 1: `contexts` (reads only: the installation as getAppContext and as the resolver
+//   context give it, whether the Confluence gateway counts Confluence as connected, the resolver
+//   context's own keys; and it enqueues the consumer's contexts probe, which logs the same as a queue
+//   consumer sees it: brief Step 5 and ruling F24 item 2) and `confluenceProbe` (ruling F11: may the
+//   app write pages? As the app it reads the space `space` of the payload, a space id or key, or
+//   without one the first space it may see; with a space it creates one page there and updates that
+//   page once. It writes nothing else and deletes nothing, as no delete scope exists. Each step's
+//   answer or error is reported, the error's status and Forge error code included, so that the site
+//   also shows what a request answers while Confluence is not connected (F24 item 5). It writes as
+//   the app, so it needs the actor's canEdit on the work item, as `attach` does);
+// - since plan 3, Task 3: `pageRenderProbe` (renderProbe.ts: as the app, ONE record page built by
+//   buildRecordPage from a synthetic record, into the space `space` of the payload, a space id or key;
+//   `language` `abap`, `text` or `none` for the code macro, `person` `mention`, `profile` or `text`, and
+//   with `targetBytes` one full page of about that many request bytes without the budget's fallback.
+//   The same variant again updates its page. It writes as the app, so it needs the actor's canEdit);
+// - since plan 3, Task 6: `objectCost` (ruling F17: one event per shape of the single-object check's
+//   cost shapes, or only `shape`, at `chars` characters per source, MAX_SOURCE_CHARS by default, into
+//   the dev queue, whose consumer has an action's size; objectCost.ts. The figures are in the log
+//   lines `object_cost_start` and `object_cost`. It writes nothing and reads nothing), and since its
+//   phase 2a `objectCostSweep` (one chain of ascending sizes per shape that did not finish at 200,000
+//   characters on the site, SWEEP_SIZES or the payload's `sizes`; objectCost.ts says why chains);
+// - since plan 3, Task 7: `recordChain` (reads only: the record versions of the run `runId`, or else of
+//   the current work item's latest run, verifyChain over them, and whether the latest version's digest
+//   is the one the run's current decisions give, which a decision made after that record changes).
 import { randomBytes } from "node:crypto";
 import { CATALOG_VERSION, defaultWaveConfig, ENGINE_VERSION } from "../../engine";
 import { deleteByPrefix, forgeSql, objKey, SqlStore, type SqlExecutor } from "../adapters/sqlStore";
-import { ForgeJobQueue } from "../adapters/jobQueue";
+import { enqueueObjectCost, ForgeJobQueue } from "../adapters/jobQueue";
+import { describeInstallation, ForgeConfluenceGateway, readInstallation } from "../adapters/confluenceGateway";
 import { ForgeJiraGateway, readProjectAdmin, type ProjectAdminReadResult, type UploadVariant } from "../adapters/jiraGateway";
+import { decisionsDigest, recordVersionDigest, verifyChain } from "../domain/recordChain";
 import type { Actor, Run } from "../domain/types";
 import type { Deps, Store } from "../ports";
 import { runStoreContract } from "../testing/storeContract";
@@ -41,11 +67,15 @@ import { gateForIssue } from "../usecases/common";
 import { startDemoRun } from "../usecases/startRun";
 import { transitionCheck } from "../usecases/transition";
 import { actorFor, idOf, issueFromContext, projectAdminFor, projectFromContext, type ResolverContext } from "./context";
-import { COST_PREFIX, COST_SHAPE_IDS } from "./costShapes";
+import { COST_PREFIX, COST_SHAPE_IDS, OBJECT_COST_SHAPES } from "./costShapes";
 import { makeForgeDeps } from "./deps";
 import { devChecksOn } from "./devChecks";
+import { costChars, costSizes, MIN_COST_CHARS, SWEEP_SHAPES, SWEEP_SIZES } from "./objectCost";
+import { MAX_SOURCE_CHARS } from "../usecases/objectCheck";
 import { migrations } from "./migrations";
 import { forgeProbeEnv, READ_PROBE_PREFIX, readProbe, type ProbeEnv } from "./readProbe";
+import { MAX_PROBE_BYTES, MIN_PROBE_BYTES, probePage, writeProbePage } from "./renderProbe";
+import type { PageStyle } from "../domain/recordPage";
 
 export const CONTRACT_PREFIX = "contract-";
 export { COST_PREFIX, READ_PROBE_PREFIX };
@@ -55,6 +85,9 @@ export type DiagContext = ResolverContext;
 
 /** What `attach` and `mirror` need of the Jira gateway (ForgeJiraGateway, as the app). */
 export type DiagGateway = Pick<ForgeJiraGateway, "attachText" | "readMirror" | "writeMirrorValue">;
+
+/** What `contexts`, `confluenceProbe` and `pageRenderProbe` need of the Confluence gateway (ForgeConfluenceGateway, as the app; plan 3, Tasks 1 and 3). */
+export type DiagConfluence = Pick<ForgeConfluenceGateway, "connected" | "createPage" | "updatePage" | "findPageByTitle" | "spaceAsApp">;
 
 /** The fixed text `attach` uploads: small, Markdown, with characters outside ASCII to show that UTF-8 arrives (escaped here, ruling F19). */
 export const DIAG_ATTACH_TEXT =
@@ -82,6 +115,14 @@ export interface DiagEnv {
   probe: () => ProbeEnv;
   /** The function's environment variables (process.env on Forge), for DRIFT_GATE_DEV_CHECKS. */
   variables: () => Readonly<Record<string, string | undefined>>;
+  /** The Confluence gateway as the app (plan 3, Task 1). */
+  confluence: () => DiagConfluence;
+  /** The invocation's installation as the runtime hands it over (getAppContext().installation on Forge). */
+  installation: () => unknown;
+  /** Enqueues the consumer's contexts probe (ForgeJobQueue.enqueueContextsProbe on Forge). */
+  enqueueContextsProbe: () => Promise<void>;
+  /** Enqueues one shape of the single-object check's cost check into the dev queue, with the sizes after it in a sweep (plan 3, Task 6). */
+  enqueueObjectCost: (shape: string, chars: number, next: number[]) => Promise<void>;
 }
 
 const forgeDiagEnv = (): DiagEnv => ({
@@ -97,6 +138,10 @@ const forgeDiagEnv = (): DiagEnv => ({
   projectAdmin: (context) => projectAdminFor(context),
   probe: () => forgeProbeEnv(forgeSql),
   variables: () => process.env,
+  confluence: () => new ForgeConfluenceGateway(),
+  installation: readInstallation,
+  enqueueContextsProbe: () => new ForgeJobQueue().enqueueContextsProbe(),
+  enqueueObjectCost: (shape, chars, next) => enqueueObjectCost(shape, chars, next),
 });
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
@@ -146,12 +191,189 @@ export async function runDiag(payload: unknown, context: DiagContext | undefined
         return await forgeMirrorCheck(env, context);
       case "projectAdmin":
         return await projectAdminCheck(env, context);
+      case "contexts":
+        return await contextsCheck(env, context);
+      case "confluenceProbe":
+        return await confluenceProbe(env, context, p.space);
+      case "pageRenderProbe":
+        return await pageRenderProbe(env, context, p);
+      case "objectCost":
+        return await objectCostCheck(env, p.shape, p.chars);
+      case "objectCostSweep":
+        return await objectCostSweep(env, p.sizes);
+      case "recordChain":
+        return await recordChainCheck(env, context, p.runId);
       default:
         return { ok: false, error: `unknown check ${JSON.stringify(p.check ?? null)}` };
     }
   } catch (err) {
     return { ok: false, error: message(err) };
   }
+}
+
+/**
+ * The single-object check's cost check (plan 3, Task 6; ruling F17): one dev-queue event per shape
+ * (or only `shape`) at `chars` characters per source. Refused for an unknown shape or a `chars` that is
+ * not a whole number from MIN_COST_CHARS to MAX_SOURCE_CHARS.
+ */
+async function objectCostCheck(env: DiagEnv, shape: unknown, charsInput: unknown) {
+  const chars = costChars(charsInput);
+  if (chars === null) return { ok: false, error: `chars must be a whole number from ${MIN_COST_CHARS} to ${MAX_SOURCE_CHARS}` };
+  const ids = OBJECT_COST_SHAPES.map((s) => s.id);
+  if (shape !== undefined && (typeof shape !== "string" || !ids.includes(shape))) return { ok: false, error: `unknown shape ${JSON.stringify(shape)}; known: ${ids.join(", ")}` };
+  const enqueued = shape === undefined ? ids : [shape];
+  for (const id of enqueued) await env.enqueueObjectCost(id, chars, []);
+  return {
+    ok: true, enqueued, chars,
+    read: "the log lines object_cost_start and object_cost of the function dev-check (npx forge logs -e development); a start line without its end line is a shape the platform stopped",
+  };
+}
+
+/**
+ * The sweep of the two slow shapes (plan 3, Task 6, phase 2a): one chain per shape of SWEEP_SHAPES, its
+ * first event at the first size, the others as its `next`. `sizes` is SWEEP_SIZES unless the payload
+ * names 1 to 20 ascending sizes within the check's bounds.
+ */
+async function objectCostSweep(env: DiagEnv, sizesInput: unknown) {
+  const sizes = sizesInput === undefined ? [...SWEEP_SIZES] : costSizes(sizesInput);
+  if (sizes === null || sizes.length === 0) {
+    return { ok: false, error: `sizes must be 1 to 20 ascending whole numbers from ${MIN_COST_CHARS} to ${MAX_SOURCE_CHARS}` };
+  }
+  for (const shape of SWEEP_SHAPES) await env.enqueueObjectCost(shape, sizes[0]!, sizes.slice(1));
+  return {
+    ok: true, shapes: SWEEP_SHAPES, sizes,
+    read: "per shape, the object_cost lines of the function dev-check (npx forge logs -e development); a chain stops at the first size that did not finish, the size after its last object_cost line",
+  };
+}
+
+/**
+ * The installation's contexts (plan 3, Task 1, brief Step 5): as getAppContext gives them to this
+ * function, as the resolver's own context carries them, whether the Confluence gateway counts
+ * Confluence as connected, and the resolver context's keys (names only). The consumer's view comes as
+ * the log line `contexts_probe` of the job this enqueues. Reads only.
+ */
+async function contextsCheck(env: DiagEnv, context: DiagContext) {
+  let appContext: ReturnType<typeof describeInstallation> | { error: string };
+  try {
+    appContext = describeInstallation(env.installation());
+  } catch (err) {
+    appContext = { error: message(err) };
+  }
+  let consumer: string;
+  try {
+    await env.enqueueContextsProbe();
+    consumer = "enqueued: the consumer logs the line contexts_probe (npx forge logs -e development)";
+  } catch (err) {
+    consumer = `not enqueued: ${message(err)}`;
+  }
+  return {
+    ok: true, connected: env.confluence().connected(), appContext, requestContext: describeInstallation(context.installation),
+    contextKeys: Object.keys(context), consumer,
+  };
+}
+
+/** A space id (digits) or key as the probe takes it: letters, digits, `~`, `_` and `-`, at most 255 characters. */
+const SPACE_RE = /^[A-Za-z0-9~_-]{1,255}$/;
+
+/**
+ * What a failed step of the probe reports: the error's name and message, and the HTTP status, the
+ * Forge error code and the adapter's code (CONFLUENCE_NOT_CONNECTED, plan 3, Task 1) when it has them.
+ */
+function errorView(err: unknown): Record<string, unknown> {
+  const e = err as { name?: unknown; message?: unknown; status?: unknown; errorCode?: unknown; code?: unknown };
+  const view: Record<string, unknown> = {
+    name: typeof e?.name === "string" ? e.name : "Error",
+    message: (typeof e?.message === "string" ? e.message : String(err)).slice(0, 400),
+  };
+  if (typeof e?.status === "number") view.status = e.status;
+  if (typeof e?.errorCode === "string") view.errorCode = e.errorCode;
+  if (typeof e?.code === "string") view.code = e.code;
+  return view;
+}
+
+/** The body of the probe's page in Confluence's storage format: what it is and when it was written (no excerpt, nothing from an archive). */
+const probeBody = (what: string, at: string): string => `<p>Drift Gate development probe (plan 3, Task 1): ${what} as the app at ${at}.</p>`;
+
+/**
+ * Ruling F11: may the app write pages in a space? Reads the space as the app; with a space in the
+ * payload, creates one page in it ("Drift Gate probe <time>") and updates that page once. Each step
+ * runs only when the one before succeeded; each reports its answer or its error.
+ */
+async function confluenceProbe(env: DiagEnv, context: DiagContext, space: unknown) {
+  const given = space === undefined || space === null || (typeof space === "string" && space.trim() === "") ? null : space;
+  const spaceArg = typeof given === "string" ? given.trim() : given;
+  if (spaceArg !== null && (typeof spaceArg !== "string" || !SPACE_RE.test(spaceArg))) return { ok: false, error: "space must be a Confluence space id or key" };
+  // writes as the app: only for a user who may edit the work item
+  if (!(await env.actor(context)).canEdit) return NOT_PERMITTED;
+  const g = env.confluence();
+  const out: Record<string, unknown> = { ok: true, connected: g.connected(), space: spaceArg };
+  let found: { id: string } | null = null;
+  try {
+    found = await g.spaceAsApp(spaceArg);
+    out.read = { ok: true, space: found };
+  } catch (err) {
+    out.read = { ok: false, error: errorView(err) };
+  }
+  let pageId: string | null = null;
+  if (spaceArg === null) out.create = "skipped: no space given";
+  else if (!found) out.create = (out.read as { ok: boolean }).ok ? "skipped: the space was not found" : "skipped: the space could not be read";
+  else {
+    const now = env.deps().clock.now();
+    const title = `Drift Gate probe ${now}`;
+    try {
+      const page = await g.createPage(found.id, title, probeBody("created", now));
+      pageId = page.id;
+      out.create = { ok: true, id: page.id, url: page.url, title };
+    } catch (err) {
+      out.create = { ok: false, error: errorView(err) };
+    }
+    if (pageId !== null) {
+      try {
+        const page = await g.updatePage(pageId, title, probeBody("created and then updated once", now), "Drift Gate development probe: one update");
+        out.update = { ok: true, id: page.id, url: page.url };
+      } catch (err) {
+        out.update = { ok: false, error: errorView(err) };
+      }
+    }
+  }
+  if (pageId === null) out.update = "skipped: no page created";
+  return out;
+}
+
+const CODE_LANGUAGES: Readonly<Record<string, PageStyle["codeLanguage"]>> = { abap: "abap", text: "text", none: null };
+const PERSONS: Readonly<Record<string, PageStyle["person"]>> = { mention: "mention", profile: "profile", text: "text" };
+
+/**
+ * The record page on the site (plan 3, Task 3; renderProbe.ts): as the app, one page of a synthetic
+ * record in `space`, in the probe's style, or a full page of about `targetBytes` request bytes; the same
+ * variant again writes a new version of its page. Answers the space, the style, the title, the level,
+ * the request bytes and the page, or the step that failed with its error (status included).
+ */
+async function pageRenderProbe(env: DiagEnv, context: DiagContext, p: Record<string, unknown>) {
+  const space = typeof p.space === "string" ? p.space.trim() : "";
+  if (!SPACE_RE.test(space)) return { ok: false, error: "space must be a Confluence space id or key" };
+  const language = p.language === undefined ? "none" : p.language;
+  if (typeof language !== "string" || !Object.hasOwn(CODE_LANGUAGES, language)) return { ok: false, error: "language must be abap, text or none" };
+  const personKey = p.person === undefined ? "mention" : p.person;
+  if (typeof personKey !== "string" || !Object.hasOwn(PERSONS, personKey)) return { ok: false, error: "person must be mention, profile or text" };
+  const target = p.targetBytes;
+  if (target !== undefined && (typeof target !== "number" || !Number.isInteger(target) || target < MIN_PROBE_BYTES || target > MAX_PROBE_BYTES)) {
+    return { ok: false, error: `targetBytes must be a whole number from ${MIN_PROBE_BYTES} to ${MAX_PROBE_BYTES}` };
+  }
+  // writes as the app: only for a user who may edit the work item
+  const actor = await env.actor(context);
+  if (!actor.canEdit) return NOT_PERMITTED;
+  const g = env.confluence();
+  const found = await g.spaceAsApp(space);
+  if (found === null) return { ok: false, error: `the space ${space} was not found` };
+  const style: PageStyle = { codeLanguage: CODE_LANGUAGES[language]!, person: PERSONS[personKey]! };
+  const now = env.deps().clock.now();
+  const page = probePage({
+    space: found, style, targetBytes: typeof target === "number" ? target : null, issueKey: issueFromContext(context)?.key ?? "PROBE-1", accountId: actor.accountId, now,
+  });
+  const out = { space: found, style, title: page.title, level: page.level, requestBytes: page.requestBytes, ...(typeof target === "number" ? { targetBytes: target } : {}) };
+  const written = await writeProbePage(g, found.id, page.title, page.body, now);
+  return written.ok ? { ok: true, ...out, action: written.action, page: written.page } : { ok: false, ...out, action: written.action, error: errorView(written.error) };
 }
 
 /** What the settings page's admin check sees for this context (plan 2, Task 13). Reads only. */
@@ -237,6 +459,29 @@ async function attachCheck(env: DiagEnv, context: DiagContext, variant: unknown)
   return { ok: true, issueKey: issue.key, variant, filename, attachmentId, bytes: new TextEncoder().encode(DIAG_ATTACH_TEXT).length };
 }
 
+/**
+ * The record chain of a run (plan 3, Task 7): the run `runId`, or without one the current work item's
+ * latest run; its versions, verifyChain's answer over them and whether the latest version's digest is
+ * the one the run's current decisions give (null without a version). Reads only.
+ */
+async function recordChainCheck(env: DiagEnv, context: DiagContext, runIdInput: unknown) {
+  const { store } = env.deps();
+  let runId = str(runIdInput);
+  if (runId === null) {
+    const issue = issueFromContext(context);
+    if (!issue) return { ok: false, error: "the context names no work item" };
+    runId = (await store.latestRunForIssue(issue.id))?.id ?? null;
+    if (runId === null) return { ok: true, found: false };
+  }
+  if (runId.length > 64) return { ok: false, error: "runId must be a run id" };
+  const [versions, decisions] = await Promise.all([store.listRecordVersions(runId), store.listDecisions(runId)]);
+  const last = versions.at(-1);
+  return {
+    ok: true, found: true, runId, chain: verifyChain(versions), versions,
+    latestMatchesCurrentDecisions: last === undefined ? null : recordVersionDigest(runId, last.version, last.prevDigest, decisionsDigest(decisions)) === last.digest,
+  };
+}
+
 async function readRun(env: DiagEnv, runId: unknown) {
   const id = str(runId);
   if (!id || id.length > 64) return { ok: false, error: "runId must be a run id" };
@@ -265,7 +510,7 @@ async function costCheck(env: DiagEnv, context: DiagContext, shape: unknown) {
     startedBy: str(context.accountId) ?? "diag", startedAt: now, claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
     oldAttachmentId: null, newAttachmentId: null, oldName: `${id}-old.zip`, newName: `${id}-new.zip`, sha256Old: "", sha256New: "",
     identicalInputs: false, catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null, objectsTotal: null,
-    errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
+    errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "",
   };
   const created = await deps.store.createRun(run);
   if (!created.ok) return created;

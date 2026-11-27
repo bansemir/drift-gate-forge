@@ -10,7 +10,8 @@
 // case or in a trailing blank are two objects (the Forge SQL store keys objects by a hash).
 import type { Language, ObjectVerdict, ObjType } from "../engine";
 import type {
-  AttachmentInfo, AuditHeader, Decision, DecisionKind, GateState, IssueRef, ObjectResult, ObjectRow, Run, Settings, SettingsPatch,
+  AttachmentInfo, AuditHeader, Decision, DecisionKind, GateState, IssueRef, ObjectResult, ObjectRow, RecordPageNotice, RecordVersion, Run, Settings,
+  SettingsPatch,
 } from "./domain/types";
 
 /** What finishRun writes over a running run; `objectsTotal` is the engine's object count of a done run (final fix wave, M16), else null. */
@@ -32,6 +33,13 @@ export interface HistoryEntry {
   runId: string; issueId: string; issueKey: string; finishedAt: string; isDemo: boolean; demoStep: Run["demoStep"]; verdict: ObjectVerdict;
   decision: DecisionKind | null; decidedBy: string | null; decidedAt: string | null; selfApproval: boolean;
 }
+
+/**
+ * What setRunRecord writes over a run's record fields (plan 3, Task 3 adds the page's link and the
+ * notice): each field the patch names, the others kept. The notice "" is a value like any other, so
+ * that a record job can clear an earlier notice.
+ */
+export interface RecordPatch { recordAttachmentId?: string; recordPageId?: string; recordPageUrl?: string; recordNotice?: RecordPageNotice }
 
 /** createRun's answer: stored, or refused because the issue already has an active run. */
 export type CreateRunResult = { ok: true } | { ok: false; reason: "run_in_progress" };
@@ -56,6 +64,17 @@ export interface Store {
   getRun(id: string): Promise<Run | null>;
   /** The issue's run with the greatest startedAt; of two with the same, the one with the greater id. Its `auditHeader` null, as getRun's. */
   latestRunForIssue(issueId: string): Promise<Run | null>;
+  /**
+   * The issue's latest done run before the run `beforeRunId` (plan 3, Task 5: the run whose decisions
+   * carry over): of the issue's runs whose status is done and that were started before it (a smaller
+   * startedAt, or the same and a smaller id: the order of latestRunForIssue), the greatest; a failed,
+   * queued or running run is skipped, and so is every run started after it. Null when there is none, or
+   * when `beforeRunId` is no run of this issue. Its `auditHeader` null, as getRun's. `SELECT ... FROM runs
+   * r JOIN runs b ON b.run_id = ? AND b.issue_id = r.issue_id WHERE r.issue_id = ? AND r.status = 'done'
+   * AND (r.started_at < b.started_at OR (r.started_at = b.started_at AND r.run_id < b.run_id))
+   * ORDER BY r.started_at DESC, r.run_id DESC LIMIT 1`.
+   */
+  previousDoneRun(issueId: string, beforeRunId: string): Promise<Run | null>;
   /** The run's stored header, or null (no such run, or none stored): the one read of the column, for the readers that show it. */
   getRunHeader(id: string): Promise<AuditHeader | null>;
   /**
@@ -79,8 +98,12 @@ export interface Store {
    * AND COALESCE(claimed_at, started_at) < ?`.
    */
   failStaleRun(id: string, staleBeforeIso: string, patch: FailPatch): Promise<boolean>;
-  /** Sets the given record ids of the run and keeps the other one. */
-  setRunRecord(id: string, patch: { recordAttachmentId?: string; recordPageId?: string }): Promise<void>;
+  /**
+   * Sets the record fields the patch names and keeps the others (one statement: `UPDATE runs SET
+   * record_attachment_id = COALESCE(?, record_attachment_id), ... WHERE run_id = ?`). A run that does
+   * not exist is left alone.
+   */
+  setRunRecord(id: string, patch: RecordPatch): Promise<void>;
   /**
    * Records `jobId` as the run's record job (ruling F23; plan 2, Task 13); true when this call did.
    * False, and nothing changes, when the run already holds this job id (a redelivered record event,
@@ -109,12 +132,30 @@ export interface Store {
    * id), or nulls.
    */
   objectHistory(objType: ObjType, objName: string, excludeRunId: string, limit: number): Promise<HistoryEntry[]>;
+  /**
+   * The Confluence page ids of the issue's record pages (plan 3, Task 4, ruling P3-7): the runs of the
+   * issue whose recordPageId is neither null nor "", newest startedAt first (ties: the greater run id
+   * first), at most `limit` runs, each id once. A limit below 1 answers [] without a read.
+   * `SELECT record_page_id FROM runs WHERE issue_id = ? AND record_page_id IS NOT NULL AND
+   * record_page_id <> '' ORDER BY started_at DESC, run_id DESC LIMIT n`.
+   */
+  recordPageIds(issueId: string, limit: number): Promise<string[]>;
+  /**
+   * Appends a version of the run's record (plan 3, Task 7; domain/recordChain.ts): true when this call
+   * stored it; false, and nothing changes, when the run already holds a version of that number (the
+   * primary key `(run_id, version)`: `INSERT INTO record_versions ...`, a duplicate key answered false).
+   * Append-only: a stored version never changes. Never sent twice: an error is passed on.
+   */
+  appendRecordVersion(v: RecordVersion): Promise<boolean>;
+  /** The run's record versions ordered by version, the first first; [] for a run without any. */
+  listRecordVersions(runId: string): Promise<RecordVersion[]>;
   /** The project's settings; a project without saved settings has independentApproval and allowDemoRuns true and confluenceSpaceId null. */
   getSettings(projectId: string): Promise<Settings>;
   /**
    * Writes the settings `patch` names and nothing else (ruling P24: one upsert that changes only the
-   * patched columns, so that two toggles changed at once never undo each other); a project without
-   * saved settings gets the defaults for the rest.
+   * patched columns, so that two settings changed at once never undo each other; the Confluence space
+   * since plan 3, Task 3, where null clears it); a project without saved settings gets the defaults for
+   * the rest. A patch that names nothing writes nothing.
    */
   updateSettings(projectId: string, patch: SettingsPatch): Promise<void>;
 }
@@ -131,10 +172,23 @@ export interface JiraGateway {
   mirrorGate(issueId: string, gate: GateState, marks: MirrorMarks): Promise<void>;
   /** Attaches a text file to the work item and returns the new attachment's id. */
   attachText(issueId: string, filename: string, text: string): Promise<string>;
+  /**
+   * Links the work item to a web page (plan 3, Task 3: the record's Confluence page) as a remote link
+   * with `title`, created or, when the work item has a remote link of this `globalId`, updated; throws
+   * when Jira refuses (for example without the "Link issues" permission) or cannot be reached.
+   */
+  linkRecord(issueId: string, url: string, title: string, globalId: string): Promise<void>;
 }
 
-/** The job queue. A record job carries its own `jobId` (ruling F23), so that a redelivered event is recognised (Store.claimRecordJob). */
-export interface JobQueue { enqueueRun(runId: string): Promise<void>; enqueueRecord(runId: string, lang: Language, jobId: string): Promise<void> }
+/**
+ * The job queue. A record job carries its own `jobId` (ruling F23), so that a redelivered event is
+ * recognised (Store.claimRecordJob), and the work item's project as the request's context named it
+ * (plan 3, Task 3, ruling F10), whose settings the record applies.
+ */
+export interface JobQueue {
+  enqueueRun(runId: string): Promise<void>;
+  enqueueRecord(runId: string, lang: Language, jobId: string, projectId: string): Promise<void>;
+}
 /** ISO 8601, UTC, milliseconds. */
 export interface Clock { now(): string }
 /** 32 lower-case hex characters. */
@@ -161,4 +215,94 @@ export interface IssueAccess { browse(issueIdOrKey: string): Promise<IssueRef | 
  */
 export interface Logger { error(event: string, fields: Readonly<Record<string, string>>): void }
 
-export interface Deps { store: Store; jira: JiraGateway; queue: JobQueue; clock: Clock; ids: Ids; demo: DemoArchives; log: Logger; access: IssueAccess }
+/** A Confluence space as the settings page offers it (plan 3, Task 1): its id (the v2 API's), its key and its name. */
+export interface SpaceInfo { id: string; key: string; name: string }
+/** A page the app wrote: its id and its link (absolute when Confluence's answer names its base URL, else as Confluence wrote it). */
+export interface PageRef { id: string; url: string }
+/** A page a search found. */
+export interface PageHit { id: string; title: string; url: string; lastModified: string }
+/** A work item a search found (plan 3, Task 4's shape). */
+export interface IssueHit { key: string; summary: string; status: string; updated: string }
+
+/**
+ * Confluence as the app (plan 3, Task 1; ruling F5: the ports are split by principal). Used by the
+ * record job, which runs in a queue consumer without a user. The Forge adapter calls every method as
+ * the app (`api.asApp()`), never as a user; test/app/jiraBinding.test.ts pins it.
+ * - connected(): whether Confluence is connected to this installation (domain/products.ts over the
+ *   installation's contexts); false when that cannot be read, so the app then works as a Jira-only
+ *   app. Never throws. The panel's `confluence` state comes from here (ruling F25), never from the
+ *   frontend.
+ * - createPage: a new current page in the space `spaceId` (the v2 id), its body in storage format.
+ * - updatePage: the page's next version with this title, body and version message.
+ * - findPageByTitle: the current page of exactly this title in the space, or null.
+ * The writing methods throw when Confluence refuses or cannot be reached; the record job (Task 3)
+ * catches that and keeps the Markdown attachment.
+ */
+export interface ConfluenceGateway {
+  connected(): boolean;
+  createPage(spaceId: string, title: string, storageBody: string): Promise<PageRef>;
+  updatePage(pageId: string, title: string, storageBody: string, message: string): Promise<PageRef>;
+  findPageByTitle(spaceId: string, title: string): Promise<PageRef | null>;
+}
+
+/**
+ * Searches as the user of the current invocation (plan 3, Task 1; ruling F5), in the shape of
+ * IssueAccess: built per invocation by the resolvers only, so that a search never shows a space, page
+ * or work item the reader may not see. The default of every other invocation (a queue consumer, the
+ * workflow validator, and the actions, which get no search at all) may do nothing (deps.ts
+ * denyAllSearch: fail closed): since plan 3, Task 6 (the Task 1 minor) its three searches throw the
+ * NO_USER error instead of answering an empty list, which a caller could not tell from "nothing
+ * found"; a caller that may meet it refuses (isNoUser), as the plan's rule says: when the caller's
+ * access cannot be verified as the user, the tool refuses. The three
+ * searches throw when the request fails or is refused, a missing consent included (so that the platform
+ * asks the user to allow access); the caller decides what a failure shows.
+ * - listSpaces(): the current spaces the user may view, sorted by name, at most a bounded number.
+ * - searchPages(cql, limit): at most `limit` pages for a CQL query (v1 search, the only one there is).
+ * - searchIssues(jql, limit): at most `limit` work items for a JQL query.
+ * - canCreatePages(spaceId) (plan 3, Task 3, a security fix): whether the user may create pages in the
+ *   space (its v2 id). The record job writes there as the app, so a project admin may choose only a
+ *   space where that admin may create pages (no confused deputy). True only when the check says so; any
+ *   failure answers false (refused), except a missing consent, which passes on as above.
+ */
+/** The `code` of the error a search without a user throws (deps.ts denyAllSearch; plan 3, Task 6). */
+export const NO_USER = "no_user" as const;
+
+/** The error of a search made where no user can be verified: `code` NO_USER. */
+export function noUserError(what: string): Error & { code: typeof NO_USER } {
+  return Object.assign(new Error(`${what}: this invocation has no user to search as, so nothing may be searched`), { code: NO_USER });
+}
+
+/** Whether an error carries NO_USER as its `code`. */
+export function isNoUser(err: unknown): boolean {
+  return typeof err === "object" && err !== null && (err as { code?: unknown }).code === NO_USER;
+}
+
+/**
+ * The `name` of the error a request as the user throws when the user has not allowed the app access:
+ * Forge's NeedsAuthenticationError (@forge/api), which the as-user adapters pass on so that the
+ * platform asks the user to allow access. A use case, which imports nothing from Forge, recognises it
+ * by this name (isConsentMissing; plan 3, Task 4; test/app/context.test.ts checks it against the class).
+ */
+export const CONSENT_MISSING = "NEEDS_AUTHENTICATION_ERR" as const;
+
+/** Whether an error is the missing-consent error of a request as the user, which a use case passes on. */
+export function isConsentMissing(err: unknown): boolean {
+  return err instanceof Error && err.name === CONSENT_MISSING;
+}
+
+export interface UserSearch {
+  listSpaces(): Promise<SpaceInfo[]>;
+  searchPages(cql: string, limit: number): Promise<PageHit[]>;
+  searchIssues(jql: string, limit: number): Promise<IssueHit[]>;
+  canCreatePages(spaceId: string): Promise<boolean>;
+}
+
+/**
+ * The ports of a use case. `access` and `search` are the user's (deny-all by default, replaced per
+ * invocation by the resolvers and, for `access`, the Rovo actions); `jira` and `confluence` act as
+ * the app.
+ */
+export interface Deps {
+  store: Store; jira: JiraGateway; queue: JobQueue; clock: Clock; ids: Ids; demo: DemoArchives; log: Logger; access: IssueAccess;
+  confluence: ConfluenceGateway; search: UserSearch;
+}

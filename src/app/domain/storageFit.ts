@@ -46,8 +46,13 @@ export const PANEL_BUDGET_BYTES = 4_000_000;
  * READ_ESCAPE_FACTOR) would not fit READ_BUDGET_BYTES.
  */
 export const MAX_STORED_BYTES = Math.min(MAX_OBJECT_BYTES, Math.floor(READ_BUDGET_BYTES / READ_ESCAPE_FACTOR));
-/** What one object of the panel's answer adds to its row: its latest decision, the person (an account id of up to 128 characters) and the time. */
-const PANEL_DECISION_BYTES = 256;
+/**
+ * What one object of the panel's answer adds to its row: its latest decision, the person (an account id
+ * of up to 128 characters), the time, the self-approval flag and (plan 3, Task 5, ruling F14) the run a
+ * carried decision was made in (a run id of up to 32 characters). At their largest these fields take 274
+ * bytes as JSON (test/app/domain.test.ts measures them); 320 keeps a margin (the ruling's floor).
+ */
+export const PANEL_DECISION_BYTES = 320;
 /** An excerpt with more characters (code points) than this is shortened to its first EXCERPT_KEEP first. */
 export const EXCERPT_KEEP = 2_000;
 /** What follows a shortened excerpt. */
@@ -84,8 +89,8 @@ export interface HeaderFit { header: AuditHeader; truncated: boolean; fits: bool
 const isHigh = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
 const isLow = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;
 
-/** The first `n` code points of `s` when it has more than `n`, else null. A surrogate pair is never split. */
-function firstCodePoints(s: string, n: number): string | null {
+/** The first `n` code points of `s` when it has more than `n`, else null. A surrogate pair is never split (also the single-object check's cut, plan 3, Task 6). */
+export function firstCodePoints(s: string, n: number): string | null {
   if (s.length <= n) return null; // n code units hold at most n code points
   let i = 0;
   for (let count = 0; count < n && i < s.length; count += 1) {
@@ -214,6 +219,7 @@ export function rowOfResult(r: ObjectResult): ObjectRow {
   return {
     runId: r.runId, seq: r.seq, objType: r.objType, objName: r.objName, change: r.change, verdict: r.verdict,
     fails: r.fails, reviews: r.reviews, infos: r.infos, notAudited: r.notAudited, fileHashOld: r.fileHashOld, fileHashNew: r.fileHashNew,
+    findingsHash: r.findingsHash,
   };
 }
 
@@ -234,4 +240,21 @@ export function resultFitsReadBack(rows: readonly ObjectRow[], header: AuditHead
  */
 export function decisionsFitReadBack(decisions: readonly Decision[], next: Decision): boolean {
   return listingReadBytes([...decisions, next]) <= READ_BUDGET_BYTES;
+}
+
+/**
+ * How many of `next`, in order, can follow `decisions` (plan 3, Task 5, ruling F12: carried decisions
+ * stop at the first that no longer fits): the greatest n for which decisionsFitReadBack holds for each
+ * of the first n in turn. Counted incrementally, as a JSON array's text is its brackets, its entries and
+ * a comma between two, so that a long list is not encoded once per entry.
+ */
+export function decisionsThatFit(decisions: readonly Decision[], next: readonly Decision[]): number {
+  let bytes = jsonBytes(decisions);
+  let count = decisions.length;
+  for (const [i, d] of next.entries()) {
+    bytes += jsonBytes(d) + (count > 0 ? 1 : 0);
+    count += 1;
+    if (bytes * READ_ESCAPE_FACTOR > READ_BUDGET_BYTES) return i;
+  }
+  return next.length;
 }

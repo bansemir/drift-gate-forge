@@ -96,11 +96,11 @@ const ALL_EDITS: WaveEdits = { dropConjunct: true, removeAuth: true, changeAssig
  * the FORMs j % 15 == 2 and renames its last FORM: the README's "a WHERE conjunct dropped, an
  * AUTHORITY-CHECK removed, assignments changed, a FORM renamed". The mixed shapes apply single edits.
  */
-function waveProgram(name: string, i: number, edits: WaveEdits): string {
+function waveProgram(name: string, i: number, edits: WaveEdits, forms: number = WAVE_FORMS): string {
   const parts: string[] = [`REPORT ${name}.\nSTART-OF-SELECTION.\n`];
-  const formName = (j: number) => (edits.renameLast && j === WAVE_FORMS - 1 ? `g${pad(j, 2)}` : `f${pad(j, 2)}`);
-  for (let j = 0; j < WAVE_FORMS; j += 1) parts.push(`  PERFORM ${formName(j)} USING '1000'.\n`);
-  for (let j = 0; j < WAVE_FORMS; j += 1) {
+  const formName = (j: number) => (edits.renameLast && j === forms - 1 ? `g${pad(j, 2)}` : `f${pad(j, 2)}`);
+  for (let j = 0; j < forms; j += 1) parts.push(`  PERFORM ${formName(j)} USING '1000'.\n`);
+  for (let j = 0; j < forms; j += 1) {
     const drop = edits.dropConjunct && j % 15 === 0;
     const noAuth = edits.removeAuth && j % 15 === 1;
     const assign = edits.changeAssign && j % 15 === 2;
@@ -350,4 +350,98 @@ export function sourceBytes(zip: Uint8Array): number {
 /** The shape of `id`; "demo" is the bundled demo's step 1, which the caller supplies. */
 export function costShape(id: string): CostShape | null {
   return COST_SHAPES.find((s) => s.id === id) ?? null;
+}
+
+// ---- the single-object check's shapes (plan 3, Task 6; ruling F17) ---------------------------------
+
+/** The two sources of one shape of the single-object check. */
+export interface ObjectSources { old: string; new: string }
+/** A shape of the single-object check: both sources, each at most `chars` characters (all ASCII, so characters are code points). */
+export interface ObjectCostShape { id: string; describe: string; build(chars: number): ObjectSources }
+
+type Side = "old" | "new";
+
+/**
+ * `head`, then `unit(i, side)` for i = 0, 1, ... as long as both sides stay within `chars` with their
+ * `tail`, then the tail: the units of the README's shapes, as many as fit.
+ */
+function filled(chars: number, head: string, unit: (i: number, side: Side) => string, tail: (side: Side) => string = () => ""): ObjectSources {
+  const parts = { old: [head], new: [head] };
+  const length = { old: head.length + tail("old").length, new: head.length + tail("new").length };
+  for (let i = 0; ; i += 1) {
+    const o = unit(i, "old");
+    const n = unit(i, "new");
+    if (length.old + o.length > chars || length.new + n.length > chars) break;
+    parts.old.push(o);
+    parts.new.push(n);
+    length.old += o.length;
+    length.new += n.length;
+  }
+  return { old: parts.old.join("") + tail("old"), new: parts.new.join("") + tail("new") };
+}
+
+/**
+ * The README's worst shapes for one source ("What the caller must do" and "Measured costs"), each
+ * scaled to `chars` characters per source, and one ordinary program for comparison. The dev-only cost
+ * check (objectCost.ts) runs each through checkObjectTool as PROG `Z` in a function of an action's
+ * size, so that the site shows which bound finishes in about 30 seconds (ruling F17).
+ */
+export const OBJECT_COST_SHAPES: readonly ObjectCostShape[] = [
+  {
+    id: "execsql",
+    describe: "many identical statements: one line of EXEC SQL.ENDEXEC. blocks; the new side adds 'lv = 1.'",
+    build: (chars) => {
+      const block = "EXEC SQL.ENDEXEC.";
+      const head = "REPORT z.\n";
+      const add = "lv = 1.\n";
+      const blocks = block.repeat(Math.max(0, Math.floor((chars - head.length - 1 - add.length) / block.length)));
+      return { old: `${head}${blocks}\n`, new: `${head}${blocks}\n${add}` };
+    },
+  },
+  {
+    id: "renamed",
+    describe: "small FORMs, all renamed on the new side",
+    build: (chars) => filled(chars, "REPORT z.\nDATA lv TYPE i.\n", (j, side) => `FORM ${side === "old" ? "f" : "g"}${pad(j, 5)}.\n  lv = ${j}.\n  WRITE lv.\nENDFORM.\n`),
+  },
+  {
+    id: "longkeys",
+    describe: "statements of 16,400 characters with a common prefix of 16,390, all changed on the new side",
+    build: (chars) => {
+      const head = "a".repeat(16_384);
+      return filled(chars, "REPORT z.\n", (k, side) => `lv = '${head}${side === "old" ? "o" : "n"}${pad(k, 7)}'.\n`);
+    },
+  },
+  {
+    id: "suppress",
+    describe: "distinct statements; the new side adds a suppression to each (two thirds allowed by the default policy)",
+    build: (chars) => filled(chars, "REPORT z.\nDATA lv TYPE i.\n", (k, side) =>
+      side === "old" ? `lv = ${k}.\n` : k % 3 === 0 ? `lv = ${k} ##NO_TEXT.\n` : k % 3 === 1 ? `lv = ${k} ##NEEDED.\n` : `lv = ${k}. "#EC CI_NOORDER\n`),
+  },
+  {
+    id: "statement",
+    describe: "one statement filling the source ('lv = ' and 'a's); the new side adds 'lv = 1.'",
+    build: (chars) => {
+      const add = "lv = 1.\n";
+      const fill = "a".repeat(Math.max(1, chars - "REPORT z.\nlv = .\n".length - add.length));
+      return { old: `REPORT z.\nlv = ${fill}.\n`, new: `REPORT z.\nlv = ${fill}.\n${add}` };
+    },
+  },
+  {
+    id: "forms",
+    describe: "an ordinary program of the wave shapes' FORMs (AUTHORITY-CHECK, SELECT, assignments), every edit on the new side (FAIL)",
+    build: (chars) => {
+      // about 440 characters per FORM; fewer until both sides fit
+      for (let forms = Math.max(1, Math.floor(chars / 400)); forms >= 1; forms -= 1) {
+        const old = waveProgram("z", 1, NO_EDITS, forms);
+        const neu = waveProgram("z", 1, ALL_EDITS, forms);
+        if (old.length <= chars && neu.length <= chars) return { old, new: neu };
+      }
+      return { old: "REPORT z.\n", new: "REPORT z.\nlv = 1.\n" };
+    },
+  },
+];
+
+/** The shape of the single-object check of `id`, or null. */
+export function objectCostShape(id: string): ObjectCostShape | null {
+  return OBJECT_COST_SHAPES.find((s) => s.id === id) ?? null;
 }

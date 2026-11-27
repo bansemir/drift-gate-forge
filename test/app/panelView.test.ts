@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { DEMO_NEW, DEMO_OLD } from "../../src/app/demo/demoWave";
-import type { GateState } from "../../src/app/domain/types";
+import type { GateState, RecordPageNotice } from "../../src/app/domain/types";
 import { fakeJira, makeDeps } from "../../src/app/testing/fakes";
 import { decide } from "../../src/app/usecases/decide";
 import { executeRun } from "../../src/app/usecases/executeRun";
@@ -12,10 +12,13 @@ import { startDemoRun, startRun } from "../../src/app/usecases/startRun";
 import { defaultWaveConfig } from "../../src/engine";
 import type { Finding } from "../../src/engine";
 import {
-  attachmentLabel, attachmentPath, browsePath, decideArea, inputValue, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive,
+  attachmentLabel, attachmentPath, browsePath, decideArea, inputValue, sizeList, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive,
   independentApprovalLine, locationText, notCompared, objectSubline, phaseOf, RECORD_MAX_POLLS, recordRefusalKey, recordWaitStep, refusalKey, runErrorText,
-  readOnPress, runLines, shownNotices, startOnPress, startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally, waveAckArea,
+  readOnPress, recordConfluenceKey, runLines, shownNotices, startOnPress, startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally, waveAckArea,
+  RECORD_NOTICES, recordNoticeKey, recordPageLink, contextView, CONTEXT_TEXTS, siteLink, carriedText, recordFileName, shortRunId, selfApprovalText,
 } from "../../src/frontend/panel/view";
+import { fakeConfluence, fakeSearch } from "../../src/app/testing/fakes";
+import { getObjectContext, type ObjectContext } from "../../src/app/usecases/objectContext";
 import { listFiles } from "../helpers/files";
 import { STALE_RUN_MS } from "../../src/app/domain/inputs";
 
@@ -285,6 +288,76 @@ describe("the object detail", () => {
   });
 });
 
+describe("the Context tab (plan 3, Task 4; ruling F15)", () => {
+  const ctx = (over: Partial<ObjectContext>): ObjectContext => ({ term: "ZCL_PM_UTIL", issues: [], pages: [], confluence: "connected", jira: "ok", ...over });
+  const hit = { key: "SAP-2", summary: "s", status: "Done", updated: "T" };
+  const page = { id: "1", title: "t", url: "https://x.atlassian.net/wiki/spaces/QA/pages/1", lastModified: "T" };
+
+  test("searched: hits, or the text for none, a failed search or Confluence not connected, per part", () => {
+    expect(contextView(ctx({ issues: [hit], pages: [page] }))).toEqual({ searched: true, issues: { kind: "hits" }, pages: { kind: "hits" } });
+    expect(contextView(ctx({}))).toEqual({
+      searched: true, issues: { kind: "text", key: "context.issues_none" }, pages: { kind: "text", key: "context.pages_none" },
+    });
+    expect(contextView(ctx({ jira: "failed", confluence: "failed" }))).toEqual({
+      searched: true, issues: { kind: "text", key: "context.jira_failed" }, pages: { kind: "text", key: "context.pages_failed" },
+    });
+    // not connected: the work items are still shown, and the pages part says why there are none
+    expect(contextView(ctx({ issues: [hit], confluence: "not_connected" }))).toEqual({
+      searched: true, issues: { kind: "hits" }, pages: { kind: "text", key: "context.confluence_not_connected" },
+    });
+  });
+
+  test("nothing searched: the one line, and the not-connected line only when Confluence is not connected", () => {
+    expect(contextView(ctx({ term: null }))).toEqual({ searched: false, issues: { kind: "text", key: "context.not_searched" }, pages: null });
+    expect(contextView(ctx({ term: null, confluence: "not_connected" }))).toEqual({
+      searched: false, issues: { kind: "text", key: "context.not_searched" }, pages: { kind: "text", key: "context.confluence_not_connected" },
+    });
+  });
+
+  test("over the use case: a Jira-only installation shows the work items and the not-connected line, never a failure", async () => {
+    const deps = makeDeps({ search: fakeSearch({ issues: [hit], pages: [page] }) });
+    const a = await getObjectContext(deps, issue, "CLAS", "ZCL_PM_UTIL");
+    if (!a.ok) throw new Error("refused");
+    expect(contextView(a.context)).toEqual({ searched: true, issues: { kind: "hits" }, pages: { kind: "text", key: "context.confluence_not_connected" } });
+    const on = makeDeps({ search: fakeSearch({ issues: [hit], pages: [page] }), confluence: fakeConfluence({ connected: true }) });
+    const b = await getObjectContext(on, issue, "CLAS", "ZCL_PM_UTIL");
+    if (!b.ok) throw new Error("refused");
+    expect(contextView(b.context)).toEqual({ searched: true, issues: { kind: "hits" }, pages: { kind: "hits" } });
+  });
+
+  test("every key the view names has a text, the headings name the term, and a page link is opened only when it is safe", () => {
+    for (const k of CONTEXT_TEXTS) {
+      expect((en[k] ?? "").trim(), k).not.toBe("");
+      expect((de[k] ?? "").trim(), k).not.toBe("");
+    }
+    expect(en["context.issues_heading"]).toBe("Work items that mention {term}");
+    expect(en["context.pages_heading"]).toBe("Confluence pages that mention {term}");
+    expect(t("tab.context")).toBe("Context");
+    expect(tde("tab.context")).toBe("Kontext");
+    expect(siteLink(page.url)).toBe(page.url);
+    expect(siteLink("/wiki/spaces/QA/pages/1")).toBe("/wiki/spaces/QA/pages/1");
+    for (const bad of [null, undefined, 5, "", "javascript:alert(1)", "//evil.example/x", "http://x.atlassian.net/wiki", "data:text/html,x", " https://x", "u"]) {
+      expect(siteLink(bad), String(bad)).toBeNull();
+    }
+    expect(refusalKey("no_user")).toBe("refuse.no_user");
+  });
+
+  test("the modal: a third tab Context that asks getContext with the object's type and name only, once it is chosen", () => {
+    const src = readFileSync(join("src", "frontend", "panel", "ObjectModal.tsx"), "utf8");
+    const tabs = [...src.matchAll(/<Tab>\{t\("(tab\.[a-z]+)"\)\}<\/Tab>/g)].map((m) => m[1]);
+    expect(tabs).toEqual(["tab.findings", "tab.history", "tab.context"]);
+    expect(src).toMatch(/const CONTEXT_TAB = 2;/);
+    expect(src).toMatch(/if \(index === CONTEXT_TAB\) setContextChosen\(true\);/);
+    expect(src).toMatch(/\{contextChosen && <Context /);
+    expect(src).toMatch(/call<ContextAnswer>\("getContext", \{ objType: object\.objType, objName: object\.objName \}\)/);
+    // the Context tab shows no history: the History tab keeps it (ruling F15)
+    const context = src.slice(src.indexOf("function Context("));
+    expect(context).not.toMatch(/history/i);
+    expect(context).toMatch(/contextView\(/);
+    expect(context).toMatch(/siteLink\(/);
+  });
+});
+
 describe("text fields (SITE step 4 of plan 2, Task 10: a controlled field lost keystrokes)", () => {
   const sources = listFiles(join("src", "frontend")).filter((f) => f.endsWith(".tsx")).map((f) => [f, readFileSync(f, "utf8")] as const);
   /** Every opening tag of `name` in the source, up to its first `>` that is not inside braces. */
@@ -316,14 +389,21 @@ describe("text fields (SITE step 4 of plan 2, Task 10: a controlled field lost k
         }
       }
     }
-    // the wave name, the decision comment and the acknowledgement comment
-    expect(found).toBe(3);
+    // the wave name, the decision comment, the acknowledgement comment, (plan 3, Task 1) the dev-only Confluence probe's space,
+    // (plan 3, Task 3) the dev-only size probe's request bytes and (plan 3, Task 6) the dev-only object cost check's characters
+    expect(found).toBe(6);
   });
 
   test("the start form's state is updated functionally, so quick events never undo each other", () => {
     const src = readFileSync(join("src", "frontend", "panel", "StartControls.tsx"), "utf8");
     expect(src).not.toMatch(/setSel\(\{/);
     expect((src.match(/setSel\(\(s\) =>/g) ?? []).length).toBe(4);
+  });
+
+  test("sizeList reads a developer field's sizes, separated by commas, semicolons or blanks (plan 3, Task 6)", () => {
+    expect(sizeList("25000, 50000;100000  150000")).toEqual([25_000, 50_000, 100_000, 150_000]);
+    expect(sizeList(" 30000 ")).toEqual([30_000]);
+    expect(sizeList("x")).toEqual([Number.NaN]);
   });
 
   test("inputValue reads the event's text and nothing else", () => {
@@ -351,14 +431,22 @@ describe("text fields (SITE step 4 of plan 2, Task 10: a controlled field lost k
 });
 
 describe("the acceptance record (plan 2, Task 13)", () => {
-  test("the wait for a record ends when the run holds another attachment id, or after RECORD_MAX_POLLS polls", () => {
+  test("the wait for a record ends when the run holds another attachment id and no page is being written, or after RECORD_MAX_POLLS polls", () => {
+    const at = (recordAttachmentId: string | null, recordNotice: RecordPageNotice = "") => ({ recordAttachmentId, recordNotice });
     expect(recordWaitStep({ before: null, polls: 0 }, null)).toBe("poll");
-    expect(recordWaitStep({ before: null, polls: 0 }, "30001")).toBe("arrived");
+    expect(recordWaitStep({ before: null, polls: 0 }, at(null))).toBe("poll");
+    expect(recordWaitStep({ before: null, polls: 0 }, at("30001"))).toBe("arrived");
     // a new record replaces the link of the earlier one
-    expect(recordWaitStep({ before: "30001", polls: 3 }, "30001")).toBe("poll");
-    expect(recordWaitStep({ before: "30001", polls: 3 }, "30002")).toBe("arrived");
-    expect(recordWaitStep({ before: "30001", polls: RECORD_MAX_POLLS }, "30001")).toBe("gave_up");
-    expect(recordWaitStep({ before: null, polls: RECORD_MAX_POLLS }, "30002")).toBe("arrived");
+    expect(recordWaitStep({ before: "30001", polls: 3 }, at("30001"))).toBe("poll");
+    expect(recordWaitStep({ before: "30001", polls: 3 }, at("30002"))).toBe("arrived");
+    expect(recordWaitStep({ before: "30001", polls: RECORD_MAX_POLLS }, at("30001"))).toBe("gave_up");
+    expect(recordWaitStep({ before: null, polls: RECORD_MAX_POLLS }, at("30002"))).toBe("arrived");
+    // plan 3, Task 3 (ruling F9): the file is there, the page is being written: wait for the page too
+    expect(recordWaitStep({ before: "30001", polls: 3 }, at("30002", "page_pending"))).toBe("poll");
+    expect(recordWaitStep({ before: "30001", polls: RECORD_MAX_POLLS }, at("30002", "page_pending"))).toBe("gave_up");
+    for (const notice of ["confluence_failed", "link_failed", "page_too_large", "page_without_excerpts"] as const) {
+      expect(recordWaitStep({ before: "30001", polls: 3 }, at("30002", notice)), notice).toBe("arrived");
+    }
   });
 
   test("the attachment link is Jira's content path on the site, its id encoded; a refusal names its text", () => {
@@ -377,6 +465,88 @@ describe("the acceptance record (plan 2, Task 13)", () => {
     const editor: PanelState = await getPanelState(deps, { accountId: "b", canEdit: true, canTransition: false }, issue);
     expect(editor.can).toEqual({ start: false, decide: false, record: true });
     expect(editor.run?.recordAttachmentId).toBeNull();
+  });
+});
+
+// plan 3, Task 1 (rulings F21 and F25): the not-connected line sits with the record, not among the
+// notices at the top; the record's hint names the page; "instead" is gone, as the Markdown file is
+// always attached.
+describe("Confluence and the acceptance record (plan 3, Task 1)", () => {
+  test("the record section names the missing Confluence while it is not connected, and the missing space once it is (Task 3, F21); an unknown value counts as not connected", () => {
+    expect(recordConfluenceKey({ confluence: "not_connected", confluenceSpace: true })).toBe("notice.confluence_not_connected");
+    expect(recordConfluenceKey({ confluence: "connected", confluenceSpace: true })).toBeNull();
+    expect(recordConfluenceKey({ confluence: "connected", confluenceSpace: false })).toBe("notice.confluence_no_space");
+    expect(recordConfluenceKey({ confluence: "later" as PanelState["confluence"], confluenceSpace: true })).toBe("notice.confluence_not_connected");
+  });
+
+  test("the not-connected line is no top notice: the notices and their list stay as they were", async () => {
+    const { state } = await demoState();
+    expect(state.confluence).toBe("not_connected");
+    expect(shownNotices(state)).toEqual(["demo_data"]);
+  });
+
+  test("the texts: not connected without \"instead\", and the hint names the Markdown file and the page", () => {
+    expect(en["notice.confluence_not_connected"]).toBe("Confluence is not connected to this app. The record is attached to the work item as a Markdown file.");
+    expect(de["notice.confluence_not_connected"]).toBe("Confluence ist nicht mit dieser App verbunden. Das Protokoll wird als Markdown-Datei an den Vorgang geh\u00e4ngt.");
+    for (const text of [en["notice.confluence_not_connected"]!, de["notice.confluence_not_connected"]!]) expect(text).not.toMatch(/instead|stattdessen/i);
+    expect(en["record.hint"]).toMatch(/Markdown file attached to this work item/);
+    expect(en["record.hint"]).toMatch(/Confluence page/);
+    expect(de["record.hint"]).toMatch(/Markdown-Datei an diesem Vorgang/);
+    expect(de["record.hint"]).toMatch(/Confluence-Seite/);
+  });
+
+  test("the record page (Task 3): the run's notice has a text in both languages, \"\" none; an unknown notice shows none", () => {
+    expect(recordNoticeKey({ recordNotice: "" })).toBeNull();
+    expect(recordNoticeKey({ recordNotice: "confluence_failed" })).toBe("notice.confluence_failed");
+    expect(recordNoticeKey({ recordNotice: "page_pending" })).toBe("record.page_pending");
+    expect(recordNoticeKey({ recordNotice: "later" as never })).toBeNull();
+    for (const [code, key] of Object.entries(RECORD_NOTICES)) {
+      if (key === null) {
+        expect(code).toBe("");
+        continue;
+      }
+      expect((en[key] ?? "").trim(), key).not.toBe("");
+      expect((de[key] ?? "").trim(), key).not.toBe("");
+    }
+    expect(Object.keys(RECORD_NOTICES).sort()).toEqual(["", "confluence_failed", "link_failed", "page_findings_only", "page_pending", "page_too_large", "page_without_excerpts", "record_conflict"]);
+    // the brief's text, with the panel's word for the record in German (Task 1, deviation 2)
+    expect(en["notice.confluence_failed"]).toBe(
+      "The Confluence page could not be written. Check that the space exists and that the app may create pages there. The Markdown record is attached.",
+    );
+    expect(de["notice.confluence_failed"]).toBe(
+      "Die Confluence-Seite konnte nicht geschrieben werden. Pr\u00fcfe, ob der Bereich existiert und die App dort Seiten anlegen darf. Das Markdown-Protokoll ist angeh\u00e4ngt.",
+    );
+  });
+
+  test("the record page's link: Confluence's own https link or a site path, nothing else", () => {
+    const link = "https://one-atlas-ctzy.atlassian.net/wiki/spaces/DGR/pages/4325377/Drift+Gate+record+%E2%80%94+GEC-1";
+    expect(recordPageLink({ recordPageUrl: link })).toBe(link);
+    expect(recordPageLink({ recordPageUrl: "/wiki/spaces/DGR/pages/4325377" })).toBe("/wiki/spaces/DGR/pages/4325377");
+    for (const bad of [null, "", "javascript:alert(1)", "//evil.example/x", "http://x.atlassian.net/wiki", "data:text/html,x", " https://x", "wiki/x"]) {
+      expect(recordPageLink({ recordPageUrl: bad }), String(bad)).toBeNull();
+    }
+  });
+
+  test("the panel state says whether the work item's project has a space (Task 3); the run carries the page's link and the notice", async () => {
+    const { state } = await demoState();
+    expect(state.confluenceSpace).toBe(false);
+    expect(state.run).toMatchObject({ recordPageId: null, recordPageUrl: null, recordNotice: "" });
+    const deps = makeDeps();
+    await deps.store.updateSettings("10000", { confluenceSpaceId: "4259844" });
+    expect((await getPanelState(deps, alice, { id: "10001", key: "CCR-1", projectId: "10000" })).confluenceSpace).toBe(true);
+    // the setting-up state reads no settings
+    deps.store.ready = async () => false;
+    expect((await getPanelState(deps, alice, { id: "10001", key: "CCR-1", projectId: "10000" })).confluenceSpace).toBe(false);
+  });
+
+  test("the panel shows the line in the record section, keyed by the view's function", () => {
+    const src = readFileSync(join("src", "frontend", "panel", "index.tsx"), "utf8");
+    const section = src.slice(src.indexOf("function RecordSection"), src.indexOf("interface WaveAckProps"));
+    expect(section).toMatch(/recordConfluenceKey\(/);
+    // plan 3, Task 3: the page's link and the run's notice, through the view's functions
+    expect(section).toMatch(/recordPageLink\(/);
+    expect(section).toMatch(/recordNoticeKey\(/);
+    expect(src.slice(0, src.indexOf("function RecordSection"))).not.toMatch(/confluence_not_connected/);
   });
 });
 
@@ -442,5 +612,49 @@ describe("the acknowledgement of a run that audited nothing (final fix wave, M2)
   test("the acknowledged notice names no time and no person: the decision's line shows both", () => {
     expect(t("notice.acknowledged")).not.toMatch(/\{|by$/);
     expect(tde("notice.acknowledged")).not.toMatch(/\{|von$/);
+  });
+});
+
+// ---- plan 3, Task 5 ------------------------------------------------------------------------------
+
+describe("a decision carried over from an earlier run (plan 3, Task 5, ruling F14)", () => {
+  const runId = "3f9a1c2b0123456789abcdef01234567";
+  test("the row's second line says so, with the run's short id, in both languages; a decision made here adds nothing", () => {
+    expect(shortRunId(runId)).toBe("3f9a1c2b");
+    expect(objectSubline({ objType: "CLAS", change: "changed", carriedFrom: runId }, t)).toBe("CLAS \u00b7 changed \u00b7 carried over from run 3f9a1c2b");
+    expect(objectSubline({ objType: "CLAS", change: "changed", carriedFrom: runId }, tde)).toBe("CLAS \u00b7 ge\u00e4ndert \u00b7 \u00fcbernommen aus Lauf 3f9a1c2b");
+    expect(objectSubline({ objType: "CLAS", change: "changed", carriedFrom: null }, t)).toBe("CLAS \u00b7 changed");
+    expect(objectSubline({ objType: "CLAS", change: "changed", carriedFrom: "" }, t)).toBe("CLAS \u00b7 changed");
+  });
+  test("the decision line's mark is the same text; none without an origin", () => {
+    expect(carriedText(runId, t)).toBe("carried over from run 3f9a1c2b");
+    expect(carriedText(runId, tde)).toBe("\u00fcbernommen aus Lauf 3f9a1c2b");
+    expect(carriedText(null, t)).toBeNull();
+    expect(carriedText(undefined, t)).toBeNull();
+  });
+  test("the short id is the one the record's file name carries", () => {
+    expect(recordFileName(runId)).toBe(`drift-gate-record-${shortRunId(runId)}.md`);
+  });
+  test("the object modal's decision line and the row both show the mark (source check)", () => {
+    const modal = readFileSync(join("src", "frontend", "panel", "ObjectModal.tsx"), "utf8");
+    expect(modal).toMatch(/const carried = carriedText\(d\.carriedFrom, t\);/);
+    expect(modal).toMatch(/\{carried !== null && <Text size="small" color="color\.text\.subtle">\{carried\}<\/Text>\}/);
+    const panel = readFileSync(join("src", "frontend", "panel", "index.tsx"), "utf8");
+    expect(panel).toMatch(/\{objectSubline\(o, t\)\}/);
+    // the wave-level acknowledgement is never carried
+    expect(panel).toMatch(/selfApproval: ack\.selfApproval, carriedFrom: null \}/);
+  });
+  // cut B exit check (the Task 5 review's minor): a carried decision's self-approval flag describes the run
+  // it was made in, so the modal names that run, never "Decided by the person who started the run."
+  test("the self-approval line: this run's text for a decision made here, the run of origin for a carried one, none otherwise", () => {
+    expect(selfApprovalText({ selfApproval: true, carriedFrom: null }, t)).toBe("Decided by the person who started the run.");
+    expect(selfApprovalText({ selfApproval: true, carriedFrom: "" }, t)).toBe("Decided by the person who started the run.");
+    expect(selfApprovalText({ selfApproval: true, carriedFrom: runId }, t)).toBe("Self-approval in run 3f9a1c2b.");
+    expect(selfApprovalText({ selfApproval: true, carriedFrom: runId }, tde)).toBe("Selbstfreigabe in Lauf 3f9a1c2b.");
+    expect(selfApprovalText({ selfApproval: false, carriedFrom: runId }, t)).toBeNull();
+    expect(selfApprovalText({ selfApproval: false, carriedFrom: null }, t)).toBeNull();
+    const modal = readFileSync(join("src", "frontend", "panel", "ObjectModal.tsx"), "utf8");
+    expect(modal).toMatch(/const self = selfApprovalText\(d, t\);/);
+    expect(modal).not.toMatch(/t\("notice\.self_approval"\)/);
   });
 });

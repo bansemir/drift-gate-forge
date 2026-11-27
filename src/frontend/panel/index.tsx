@@ -21,7 +21,9 @@ import { DecisionLine, ObjectModal } from "./ObjectModal";
 import { StartControls } from "./StartControls";
 import {
   attachmentPath, COMMENT_MAX, decisionState, DECISION_STATES, demoSteps, findingCounts, gateLine, independentApprovalLine, isActive, MAX_POLLS,
-  noticeKey, objectSubline, phaseOf, POLL_MS, inputValue, readOnPress, recordFileName, recordRefusalKey, type RecordWait, recordWaitStep, refusalKey, rowKey,
+  noticeKey, objectSubline, phaseOf, POLL_MS, inputValue, readOnPress, recordConfluenceKey, recordFileName, recordNoticeIsWarning, recordNoticeKey, recordPageLink,
+  recordRefusalKey, type RecordWait, recordWaitStep,
+  refusalKey, rowKey,
   runErrorText, runLines, shownNotices, summaryLines, type T, verdictAppearance, verdictKey, errorKey, waveAckArea, waveAckPayload,
 } from "./view";
 
@@ -84,7 +86,7 @@ const App = () => {
   // after a record was asked for: read the state every POLL_MS until the run holds a new record, at most RECORD_MAX_POLLS times
   useEffect(() => {
     if (recordWait === null || load.kind !== "ready") return;
-    const step = recordWaitStep(recordWait, load.panel.run?.recordAttachmentId ?? null);
+    const step = recordWaitStep(recordWait, load.panel.run);
     if (step !== "poll") {
       setRecordWait(null);
       setMessage(step === "arrived" ? { appearance: "success", text: t("record.done") } : { appearance: "warning", text: t("record.not_arrived") });
@@ -257,7 +259,7 @@ const App = () => {
           </Stack>
           <ObjectsTable objects={panel.objects} t={t} onOpen={setOpened} />
           {independentApprovalLine(panel) && <Text size="small" color="color.text.subtle">{t("notice.independent_approval")}</Text>}
-          <RecordSection run={run} canRecord={panel.can.record} t={t} busy={recordBusy || recordWait !== null} onRecord={askRecord} />
+          <RecordSection run={run} panel={panel} t={t} busy={recordBusy || recordWait !== null} onRecord={askRecord} />
           {demoSteps(panel).includes(2) && !newRun && startControls(false)}
           <Inline>
             <Button appearance="subtle" iconBefore={newRun ? "chevron-down" : "chevron-right"} onClick={() => setNewRun(!newRun)}>
@@ -325,11 +327,22 @@ function Notices({ panel, t, lang }: { panel: Panel; t: T; lang: Lang }) {
   );
 }
 
-interface RecordSectionProps { run: PanelRun; canRecord: boolean; t: T; busy: boolean; onRecord: (run: PanelRun) => void }
+interface RecordSectionProps { run: PanelRun; panel: Panel; t: T; busy: boolean; onRecord: (run: PanelRun) => void }
 
-/** The acceptance record of the done run (plan 2, Task 13): the link to the attached file, and the button that attaches a new one. */
-function RecordSection({ run, canRecord, t, busy, onRecord }: RecordSectionProps) {
-  if (!canRecord && run.recordAttachmentId === null) return null;
+/**
+ * The acceptance record of the done run (plan 2, Task 13): the link to the attached file, and the
+ * button that attaches a new one; since plan 3, Task 1, the line that Confluence is not connected,
+ * here and not among the notices at the top (ruling F21); since plan 3, Task 3, the link to the
+ * record's Confluence page (as Confluence answered it; view.ts recordPageLink), what the last record job
+ * says about the page (view.ts recordNoticeKey: being written, failed, not linked, too large, shortened)
+ * and the line that the project has no space.
+ */
+function RecordSection({ run, panel, t, busy, onRecord }: RecordSectionProps) {
+  const canRecord = panel.can.record;
+  const page = recordPageLink(run);
+  if (!canRecord && run.recordAttachmentId === null && page === null) return null;
+  const confluence = recordConfluenceKey(panel);
+  const notice = recordNoticeKey(run);
   return (
     <Stack space="space.075">
       <Text weight="medium">{t("record.heading")}</Text>
@@ -339,7 +352,17 @@ function RecordSection({ run, canRecord, t, busy, onRecord }: RecordSectionProps
           <Link href={attachmentPath(run.recordAttachmentId)} openNewTab>{recordFileName(run.id)}</Link>
         </Inline>
       )}
+      {page !== null && (
+        <Inline space="space.075" alignBlock="center" shouldWrap>
+          <Text size="small">{t("record.page")}</Text>
+          <Link href={page} openNewTab>{t("record.page_open")}</Link>
+        </Inline>
+      )}
+      {notice !== null && (
+        <Text size="small" color={recordNoticeIsWarning(run) ? "color.text.warning" : "color.text.subtle"}>{t(notice)}</Text>
+      )}
       <Text size="small" color="color.text.subtle">{t("record.hint")}</Text>
+      {confluence !== null && <Text size="small" color="color.text.subtle">{t(confluence)}</Text>}
       {canRecord && (
         <Inline>
           <LoadingButton isLoading={busy} isDisabled={busy} onClick={() => onRecord(run)}>
@@ -374,7 +397,7 @@ function WaveAck({ panel, run, t, locale, lang, busy, onAcknowledge }: WaveAckPr
         </Stack>
       </SectionMessage>
       {area.decisionLine && ack.decision !== null && ack.decidedBy !== null && ack.decidedAt !== null && (
-        <DecisionLine d={{ decision: ack.decision, accountId: ack.decidedBy, decidedAt: ack.decidedAt, comment: "", selfApproval: ack.selfApproval }} t={t} locale={locale} />
+        <DecisionLine d={{ decision: ack.decision, accountId: ack.decidedBy, decidedAt: ack.decidedAt, comment: "", selfApproval: ack.selfApproval, carriedFrom: null }} t={t} locale={locale} />
       )}
       {area.controls && (
         <Stack space="space.100">

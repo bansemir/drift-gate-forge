@@ -4,7 +4,7 @@ import { DEMO_FIXED, DEMO_NEW, DEMO_OLD } from "../../src/app/demo/demoWave";
 import { RUN_ERROR_ACTIONS } from "../../src/app/domain/messages";
 import type { Actor, DecisionKind, IssueRef, ObjectResult } from "../../src/app/domain/types";
 import type { HistoryEntry } from "../../src/app/ports";
-import { fakeJira, makeDeps } from "../../src/app/testing/fakes";
+import { fakeConfluence, fakeJira, makeDeps } from "../../src/app/testing/fakes";
 import type { TestDeps } from "../../src/app/testing/fakes";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
 import { decide, gateForIssue } from "../../src/app/usecases/decide";
@@ -216,6 +216,7 @@ describe("panel state", () => {
       ready: false, gate: { status: "none", reason: "no_run", runId: null, waveVerdict: null, fails: 0, rejected: 0, openReviews: 0 },
       run: null, stats: null, objects: [], attachments: [], waveAck: null, serializerWarnings: { en: [], de: [] },
       can: { start: false, decide: false, record: false }, independentApproval: true, demoRunsAllowed: true, notices: ["setting_up"],
+      confluence: "not_connected", confluenceSpace: false,
     });
   });
 
@@ -258,7 +259,7 @@ describe("panel state", () => {
     expect(p.stats).toEqual((await deps.store.getRunHeader(runId))!.stats);
     expect(Object.keys(p.run!).sort()).toEqual([
       "catalogVersion", "demoStep", "engineVersion", "errorCode", "errorDe", "errorEn", "finishedAt", "id", "isDemo", "newName", "oldName",
-      "producer", "recordAttachmentId", "recordPageId", "startedAt", "startedBy", "status", "waveName", "waveVerdict",
+      "producer", "recordAttachmentId", "recordNotice", "recordPageId", "recordPageUrl", "startedAt", "startedBy", "status", "waveName", "waveVerdict",
     ]);
     expect(p.run).toMatchObject({ id: runId, status: "done", isDemo: true, demoStep: 1, startedBy: "alice", waveVerdict: "fail", finishedAt: stored.finishedAt });
     // the configuration's two typed values (plan 2, Task 10): the demo's are defaultWaveConfig()'s
@@ -290,7 +291,7 @@ describe("panel state", () => {
     const audit = runAudit(DEMO_OLD, DEMO_NEW, defaultWaveConfig()).objects.find((o) => o.verdict === "review")!;
     const left: ObjectResult = {
       runId, seq: 0, objType: audit.obj_type, objName: audit.obj_name, change: audit.change, verdict: audit.verdict,
-      fails: 0, reviews: audit.findings.length, infos: 0, notAudited: false, fileHashOld: "", fileHashNew: "", audit, truncated: false,
+      fails: 0, reviews: audit.findings.length, infos: 0, notAudited: false, fileHashOld: "", fileHashNew: "", findingsHash: "", audit, truncated: false,
     };
     await deps.store.replaceObjectResults(runId, [left]);
     expect(await deps.store.finishRun(runId, {
@@ -405,6 +406,38 @@ describe("panel state", () => {
   });
 });
 
+// plan 3, Task 1 (ruling F25): whether Confluence is connected is the backend's connected(), never the
+// frontend's; a Jira-only installation (the default of makeDeps) shows everything as before.
+describe("Confluence in the panel state (plan 3, Task 1)", () => {
+  test("the state says connected or not_connected as the Confluence gateway answers, in every phase", async () => {
+    for (const connected of [false, true]) {
+      const deps = makeDeps({ confluence: fakeConfluence({ connected }) });
+      const want = connected ? "connected" : "not_connected";
+      expect((await getPanelState(deps, alice, issue)).confluence, "no run").toBe(want);
+      const r = (await startDemoRun(deps, alice, issue)) as { runId: string };
+      expect((await getPanelState(deps, alice, issue)).confluence, "queued").toBe(want);
+      await executeRun(deps, r.runId);
+      expect((await getPanelState(deps, alice, issue)).confluence, "done").toBe(want);
+      const notReady = new MemoryStore();
+      notReady.ready = async () => false;
+      expect((await getPanelState({ ...deps, store: notReady }, alice, issue)).confluence, "setting up").toBe(want);
+    }
+  });
+
+  test("a Jira-only installation reads and writes nothing in Confluence and keeps the panel as it was", async () => {
+    const jiraOnly = await demoDone();
+    const connected = await demoDone(makeDeps({ confluence: fakeConfluence({ connected: true }) }));
+    const a = await getPanelState(jiraOnly.deps, alice, issue);
+    const b = await getPanelState(connected.deps, alice, issue);
+    // the same run on both installations: everything but the Confluence state and the run's own id and times is equal
+    const strip = (p: typeof a) => ({ ...p, confluence: null, run: null, gate: { ...p.gate, runId: null } });
+    expect(strip(a)).toEqual(strip(b));
+    expect(jiraOnly.deps.confluence.created).toEqual([]);
+    expect(jiraOnly.deps.confluence.updated).toEqual([]);
+    expect(jiraOnly.deps.search.searched).toEqual([]);
+  });
+});
+
 describe("attachments that cannot be read (plan 2, Task 10; the Task 9 review's carry)", () => {
   test("the panel still shows the gate and the run, offers no attachment, carries a notice and logs the failure", async () => {
     const { deps, runId } = await demoDone();
@@ -451,7 +484,7 @@ describe("object detail", () => {
     const d = (await getObjectDetail(deps, bob, issue, runId, review!.objType, review!.objName))!;
     expect(d.decisions).toEqual([{
       id: expect.stringMatching(/^[0-9a-f]{32}$/), runId, objType: review!.objType, objName: review!.objName, decision: "approved",
-      accountId: "bob", decidedAt: deps.clock.now(), comment: "looks right", selfApproval: false,
+      accountId: "bob", decidedAt: deps.clock.now(), comment: "looks right", selfApproval: false, carriedFrom: null,
     }]);
   });
 
@@ -669,8 +702,8 @@ describe("decide", () => {
     deps.clock.advance(1000);
     expect((await decide(deps, alice, issue, { runId, objType: second!.objType, objName: second!.objName, decision: "rejected", comment: "" })).ok).toBe(true);
     expect(await deps.store.listDecisions(runId)).toEqual([
-      { id: expect.any(String), runId, objType: first!.objType, objName: first!.objName, decision: "approved", accountId: "bob", decidedAt: "2026-12-01T10:00:00.000Z", comment: "fine", selfApproval: false },
-      { id: expect.any(String), runId, objType: second!.objType, objName: second!.objName, decision: "rejected", accountId: "alice", decidedAt: "2026-12-01T10:00:01.000Z", comment: "", selfApproval: true },
+      { id: expect.any(String), runId, objType: first!.objType, objName: first!.objName, decision: "approved", accountId: "bob", decidedAt: "2026-12-01T10:00:00.000Z", comment: "fine", selfApproval: false, carriedFrom: null },
+      { id: expect.any(String), runId, objType: second!.objType, objName: second!.objName, decision: "rejected", accountId: "alice", decidedAt: "2026-12-01T10:00:01.000Z", comment: "", selfApproval: true, carriedFrom: null },
     ]);
   });
 
@@ -794,7 +827,7 @@ describe("decisions per run are bounded by the read budget (final fix wave, M15)
     const review = (await getPanelState(deps, bob, issue)).objects.find((o) => o.verdict === "review")!;
     const long = "c".repeat(2_000);
     const one: Decision = {
-      id: "seed-0", runId, objType: review.objType, objName: review.objName, decision: "rejected", accountId: "bob", decidedAt: "2026-12-01T09:00:00.000Z", comment: long, selfApproval: false,
+      id: "seed-0", runId, objType: review.objType, objName: review.objName, decision: "rejected", accountId: "bob", decidedAt: "2026-12-01T09:00:00.000Z", comment: long, selfApproval: false, carriedFrom: null,
     };
     // fill the run with decisions up to the budget
     const count = Math.floor(READ_BUDGET_BYTES / READ_ESCAPE_FACTOR / jsonBytes([one]));

@@ -3,6 +3,7 @@
 // resolvers take the work item from the Forge context, never from a payload.
 import { invoke } from "@forge/bridge";
 import type { GateState } from "../../app/domain/types";
+import type { ObjectContext } from "../../app/usecases/objectContext";
 import type { ObjectDetail } from "../../app/usecases/objectDetail";
 import type { PanelState } from "../../app/usecases/panel";
 
@@ -13,6 +14,8 @@ export type Refused = { ok: false; reason: string };
 export type StartAnswer = { ok: true; runId: string } | Refused;
 export type DecideAnswer = { ok: true; gate: GateState } | Refused;
 export type ObjectAnswer = { ok: true; detail: ObjectDetail } | Refused;
+/** getContext's answer (plan 3, Task 4): the object's context, searched as the reader, or refused (no_user). */
+export type ContextAnswer = { ok: true; context: ObjectContext } | Refused;
 /** exportRecord's answer (plan 2, Task 13): the record job is queued, or refused. */
 export type RecordAnswer = { ok: true } | Refused;
 

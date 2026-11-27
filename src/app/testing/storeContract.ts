@@ -14,10 +14,11 @@
 // name without the prefix is the wave-level acknowledgement's empty name, a decision key and no object.
 import type { ObjectAudit, ObjectVerdict, ObjType, WaveConfig } from "../../engine";
 import { MAX_OBJECT_BYTES, requestBytes } from "../domain/storageFit";
-import type { AuditHeader, Decision, ObjectResult, ObjectRow, Run, Settings } from "../domain/types";
+import { verifyChain } from "../domain/recordChain";
+import type { AuditHeader, Decision, ObjectResult, ObjectRow, RecordVersion, Run, Settings } from "../domain/types";
 import type { Deps, FailPatch, FinishPatch, HistoryEntry, Store } from "../ports";
 import { exportRecord } from "../usecases/record";
-import { counterIds, fakeAccess, fakeJira, fakeLog, fakeQueue, fixedClock, type FakeJira } from "./fakes";
+import { counterIds, fakeAccess, fakeConfluence, fakeJira, fakeLog, fakeQueue, fakeSearch, fixedClock, type FakeConfluence, type FakeJira } from "./fakes";
 
 export interface ContractResult { name: string; ok: boolean; error?: string }
 
@@ -86,7 +87,7 @@ function queued(c: Ctx, issueId: string, over: Partial<Run> = {}): Run {
     oldAttachmentId: "10100", newAttachmentId: "10101", oldName: "before.zip", newName: "after.zip",
     sha256Old: "", sha256New: "", identicalInputs: false, catalogVersion: "2026-08-17.1", engineVersion: "0.1.0",
     waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
-    ...over,
+    recordPageUrl: null, recordNotice: "", ...over,
   };
 }
 
@@ -136,7 +137,7 @@ function result(runId: string, seq: number, objType: ObjType, objName: string, o
   return {
     runId, seq, objType, objName, change: "changed", verdict,
     fails: verdict === "fail" ? 1 : 0, reviews: verdict === "review" ? 1 : 0, infos: 1, notAudited: false,
-    fileHashOld: sha("0"), fileHashNew: sha("1"), audit: audit(objType, objName, verdict), truncated: false, ...over,
+    fileHashOld: sha("0"), fileHashNew: sha("1"), findingsHash: sha("f"), audit: audit(objType, objName, verdict), truncated: false, ...over,
   };
 }
 
@@ -145,6 +146,7 @@ function rowOf(r: ObjectResult): ObjectRow {
   return {
     runId: r.runId, seq: r.seq, objType: r.objType, objName: r.objName, change: r.change, verdict: r.verdict,
     fails: r.fails, reviews: r.reviews, infos: r.infos, notAudited: r.notAudited, fileHashOld: r.fileHashOld, fileHashNew: r.fileHashNew,
+    findingsHash: r.findingsHash,
   };
 }
 const ROW_KEYS = Object.keys(rowOf(result("r", 0, "CLAS", "Z"))).sort();
@@ -152,7 +154,7 @@ const ROW_KEYS = Object.keys(rowOf(result("r", 0, "CLAS", "Z"))).sort();
 function decision(c: Ctx, runId: string, objType: ObjType, objName: string, over: Partial<Decision> = {}): Decision {
   return {
     id: c.id(), runId, objType, objName, decision: "approved", accountId: "acct-bob", decidedAt: at(1), comment: "", selfApproval: false,
-    ...over,
+    carriedFrom: null, ...over,
   };
 }
 
@@ -198,13 +200,15 @@ const defaults = (projectId: string): Settings => ({ projectId, independentAppro
 
 /**
  * The ports of the record job over the store under test, with a Jira that keeps what is attached (the
- * record check of ruling F23: the job runs against the real store on the site, its upload does not).
+ * record check of ruling F23: the job runs against the real store on the site, its upload does not),
+ * a Confluence that is not connected unless `connected` (then a fake that keeps its pages, plan 3,
+ * Task 3) and a user search that finds nothing (plan 3, Task 1).
  */
-function recordDeps(s: Store): Deps & { jira: FakeJira } {
+function recordDeps(s: Store, connected = false): Deps & { jira: FakeJira; confluence: FakeConfluence } {
   const none = new Uint8Array(0);
   return {
     store: s, jira: fakeJira(), queue: fakeQueue(), clock: fixedClock(at(5)), ids: counterIds(), demo: { old: none, new: none, fixed: none },
-    log: fakeLog(), access: fakeAccess(),
+    log: fakeLog(), access: fakeAccess(), confluence: fakeConfluence({ connected }), search: fakeSearch(),
   };
 }
 
@@ -276,6 +280,35 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     await create(c, done(c, issue, at(10), { id: hi, startedAt: at(4) }), done(c, issue, at(10), { id: lo, startedAt: at(4) }));
     eq((await c.s.latestRunForIssue(issue))?.id, hi, "the latest of two runs started at the same time");
     eq(await c.s.latestRunForIssue(c.id()), null, "the latest run of an issue without runs");
+  }],
+
+  ["previous done run skips failed and later runs", async (c) => {
+    const issueId = c.id();
+    const older = done(c, issueId, at(2), { startedAt: at(1) });
+    const prev = done(c, issueId, at(3), { startedAt: at(2) });
+    const failed = queued(c, issueId, { status: "failed", startedAt: at(3), claimedAt: at(3, 1), finishedAt: at(4), errorCode: "internal_error" });
+    const tieLow = c.id();
+    const current = queued(c, issueId, { startedAt: at(5) });
+    const tieHigh = c.id();
+    const later = done(c, issueId, at(7), { startedAt: at(6) });
+    const elsewhere = done(c, c.id(), at(5), { startedAt: at(4) });
+    await create(c, older, prev, failed, current, later, elsewhere);
+    eq(await c.s.previousDoneRun(issueId, current.id), read(prev), "the previous done run, the failed and the later run skipped");
+    eq(await c.s.previousDoneRun(issueId, prev.id), read(older), "the run before the previous one");
+    eq(await c.s.previousDoneRun(issueId, older.id), null, "before the first run");
+    eq(await c.s.previousDoneRun(issueId, later.id), read(prev), "before the later run: the current run is not done, the failed one is skipped");
+    eq(await c.s.previousDoneRun(issueId, c.id()), null, "before a run that does not exist");
+    eq(await c.s.previousDoneRun(elsewhere.issueId, current.id), null, "a run of another issue");
+    // the same start time: the smaller id is before, the greater after (latestRunForIssue's order)
+    const sameLow = done(c, issueId, at(8), { id: tieLow, startedAt: at(5) });
+    const sameHigh = done(c, issueId, at(8), { id: tieHigh, startedAt: at(5) });
+    await create(c, sameLow, sameHigh);
+    eq(await c.s.previousDoneRun(issueId, current.id), read(sameLow), "a done run of the same start time and a smaller id");
+    eq(await c.s.previousDoneRun(issueId, sameHigh.id), read(sameLow), "before the greater id of the same start time");
+    // a header is never read here, as getRun's
+    const withHeader = done(c, issueId, at(9), { startedAt: at(5, 1), auditHeader: header(), objectsTotal: 3 });
+    await create(c, withHeader);
+    eq(await c.s.previousDoneRun(issueId, later.id), read(withHeader), "the previous run, without its header");
   }],
 
   ["claim succeeds only for a queued run", async (c) => {
@@ -422,6 +455,66 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     eq(await c.s.getRun(run.id), { ...run, recordAttachmentId: "10301", recordPageId: "65538" }, "the run after both record ids were set");
   }],
 
+  ["the record page's link and the notice are stored, and the notice can be cleared (plan 3, Task 3)", async (c) => {
+    const run = done(c, c.id(), at(2));
+    await create(c, run);
+    eq(await c.s.getRun(run.id), run, "a new run has no page link and the notice \"\"");
+    await c.s.setRunRecord(run.id, { recordAttachmentId: "10300", recordNotice: "page_pending" });
+    eq(await c.s.getRun(run.id), { ...run, recordAttachmentId: "10300", recordNotice: "page_pending" }, "the run while its page is written");
+    // a long link, as Confluence writes a title with umlauts, quotes and a colon into it: a VARCHAR would cut it
+    const url = `https://example.atlassian.net/wiki/spaces/QA/pages/65538/${"Drift+Gate+record+%E2%80%94+".repeat(60)}${encodeURIComponent(INTL)}`;
+    await c.s.setRunRecord(run.id, { recordPageId: "65538", recordPageUrl: url, recordNotice: "link_failed" });
+    eq(await c.s.getRun(run.id), { ...run, recordAttachmentId: "10300", recordPageId: "65538", recordPageUrl: url, recordNotice: "link_failed" }, "the run after its page was written");
+    await c.s.setRunRecord(run.id, { recordNotice: "" });
+    eq(await c.s.getRun(run.id), { ...run, recordAttachmentId: "10300", recordPageId: "65538", recordPageUrl: url, recordNotice: "" }, "the run after the notice was cleared");
+    const latest = await c.s.latestRunForIssue(run.issueId);
+    eq(latest?.recordPageUrl, url, "the latest run's page link");
+  }],
+
+  ["the record page ids of an issue's runs, newest run first, each once, to the limit (plan 3, Task 4, ruling P3-7)", async (c) => {
+    const issue = c.id();
+    const other = c.id();
+    eq(await c.s.recordPageIds(issue, 50), [], "an issue without runs");
+    const first = done(c, issue, at(3), { startedAt: at(1) });
+    const second = done(c, issue, at(4), { startedAt: at(2) });
+    const third = done(c, issue, at(5), { startedAt: at(3) });
+    const blank = done(c, issue, at(6), { startedAt: at(4) });
+    const elsewhere = done(c, other, at(7), { startedAt: at(5) });
+    await create(c, first, second, third, blank, elsewhere);
+    eq(await c.s.recordPageIds(issue, 50), [], "runs without a record page");
+    await c.s.setRunRecord(first.id, { recordPageId: "65538" });
+    await c.s.setRunRecord(third.id, { recordPageId: "4456450" });
+    await c.s.setRunRecord(blank.id, { recordPageId: "" });
+    await c.s.setRunRecord(elsewhere.id, { recordPageId: "77777" });
+    eq(await c.s.recordPageIds(issue, 50), ["4456450", "65538"], "the issue's page ids, newest run first, without the run that has none or \"\"");
+    eq(await c.s.recordPageIds(issue, 1), ["4456450"], "to the limit");
+    eq(await c.s.recordPageIds(issue, 0), [], "a limit of 0");
+    eq(await c.s.recordPageIds(other, 50), ["77777"], "another issue's page id");
+    // a second run of the same page (a record written again after a lost id) is listed once
+    await c.s.setRunRecord(second.id, { recordPageId: "65538" });
+    eq(await c.s.recordPageIds(issue, 50), ["4456450", "65538"], "a page id held by two runs, once");
+  }],
+
+  ["a record job writes its page and stores the page's id, link and notice (plan 3, Task 3)", async (c) => {
+    const run = done(c, c.id(), at(2), { auditHeader: header() });
+    await create(c, run);
+    const name = c.obj("ZCL_PAGE");
+    await c.s.replaceObjectResults(run.id, [result(run.id, 0, "CLAS", name)]);
+    await c.s.updateSettings(c.project, { confluenceSpaceId: "4259844" });
+    const deps = recordDeps(c.s, true);
+    eq(await exportRecord(deps, run.id, "en", c.id(), c.project), "attached", "the record job with a space");
+    const page = deps.confluence.created[0];
+    ok(page !== undefined && page.spaceId === "4259844", "the record page was not created in the project's space");
+    const stored = await c.s.getRun(run.id);
+    eq(
+      { pageId: stored?.recordPageId, url: stored?.recordPageUrl, notice: stored?.recordNotice, attachment: stored?.recordAttachmentId },
+      { pageId: page!.id, url: page!.url, notice: "", attachment: deps.jira.attached[0]!.id },
+      "the run's record after the page",
+    );
+    eq(await exportRecord(deps, run.id, "en", c.id(), c.project), "attached", "the second record job");
+    eq([deps.confluence.created.length, deps.confluence.updated.length], [1, 1], "pages created and updated after the second record job");
+  }],
+
   ["a record job is claimed once per job id (ruling F23)", async (c) => {
     const run = done(c, c.id(), at(2));
     await create(c, run);
@@ -454,6 +547,45 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     eq((await c.s.getRun(run.id))?.recordAttachmentId, deps.jira.attached[1]!.id, "the run's record attachment after the new job");
   }],
 
+  ["record versions: one per version number of a run, listed by number (plan 3, Task 7)", async (c) => {
+    const run = done(c, c.id(), at(2));
+    const other = done(c, c.id(), at(2));
+    await create(c, run, other);
+    const v = (version: number, digest: string, prevDigest: string, runId = run.id): RecordVersion => ({ runId, version, digest, prevDigest, createdAt: at(10 + version) });
+    const v1 = v(1, sha("1"), "");
+    const v2 = v(2, sha("2"), sha("1"));
+    const v3 = v(3, sha("3"), sha("2"));
+    eq(await c.s.listRecordVersions(run.id), [], "the versions of a run without any");
+    // appended out of order, they are listed by number (an INT, so 10 comes after 9, not after 1)
+    for (const x of [v2, v3, v1]) ok(await c.s.appendRecordVersion(x), `the version ${x.version} was not appended`);
+    const v10 = v(10, sha("a"), sha("9"));
+    ok(await c.s.appendRecordVersion(v10), "the version 10 was not appended");
+    ok(!(await c.s.appendRecordVersion({ ...v2, digest: sha("e"), prevDigest: sha("e"), createdAt: at(30) })), "a second version 2 was appended");
+    ok(!(await c.s.appendRecordVersion(v1)), "the same version 1 was appended twice");
+    eq(await c.s.listRecordVersions(run.id), [v1, v2, v3, v10], "the versions, by number, the first version 2 kept");
+    ok(await c.s.appendRecordVersion(v(1, sha("b"), "", other.id)), "the other run's version 1 was not appended");
+    eq((await c.s.listRecordVersions(other.id)).map((x) => x.digest), [sha("b")], "the other run's versions");
+    eq(await c.s.listRecordVersions(c.id()), [], "the versions of an unknown run");
+  }],
+
+  ["a record job appends one version per export, chained, and the record shows it (plan 3, Task 7)", async (c) => {
+    const run = done(c, c.id(), at(2), { auditHeader: header() });
+    await create(c, run);
+    const name = c.obj("ZCL_CHAIN");
+    await c.s.replaceObjectResults(run.id, [result(run.id, 0, "CLAS", name)]);
+    const deps = recordDeps(c.s);
+    eq(await exportRecord(deps, run.id, "en", c.id()), "attached", "the first record job");
+    await c.s.appendDecision(decision(c, run.id, "CLAS", name, { comment: TRICKY, decidedAt: at(3) }));
+    eq(await exportRecord(deps, run.id, "en", c.id()), "attached", "the second record job");
+    const versions = await c.s.listRecordVersions(run.id);
+    eq(versions.map((x) => x.version), [1, 2], "the record versions after two record jobs");
+    eq(verifyChain(versions), { ok: true }, "the chain of the record versions");
+    ok(versions[0]!.digest !== versions[1]!.digest, "a decision between two records did not change the digest");
+    const [first, second] = deps.jira.attached;
+    ok(first !== undefined && first.text.includes(`Record digest (SHA-256): ${versions[0]!.digest}`), "the first record does not show its digest");
+    ok(second !== undefined && second.text.includes(`Previous record digest: ${versions[0]!.digest}`), "the second record does not show the previous digest");
+  }],
+
   ["replaceObjectResults twice leaves one set", async (c) => {
     const run = done(c, c.id(), at(2));
     const other = done(c, c.id(), at(2));
@@ -479,7 +611,7 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     const run = done(c, c.id(), at(2));
     await create(c, run);
     const results = [
-      result(run.id, 2, "INTF", c.obj("ZIF_C"), { change: "new", fileHashOld: "" }),
+      result(run.id, 2, "INTF", c.obj("ZIF_C"), { change: "new", fileHashOld: "", findingsHash: "" }),
       result(run.id, 0, "UNKNOWN", c.obj("src/readme.txt"), { verdict: "pass", change: "unchanged", notAudited: true, fails: 0, reviews: 0, infos: 0 }),
       result(run.id, 1, "FUGR", c.obj("ZFG_D"), { verdict: "fail", change: "deleted", fileHashNew: "", fails: 3, reviews: 2, infos: 1, truncated: true }),
     ];
@@ -587,7 +719,8 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     const hi = c.id();
     const late = decision(c, run.id, "CLAS", a, { decision: "rejected", decidedAt: at(5), comment: TRICKY });
     const tieHigh = decision(c, run.id, "CLAS", a, { id: hi, decidedAt: at(3), accountId: "acct-alice", selfApproval: true });
-    const tieLow = decision(c, run.id, "INTF", b, { id: lo, decidedAt: at(3) });
+    // a decision carried over from another run keeps that run's id (plan 3, Task 5)
+    const tieLow = decision(c, run.id, "INTF", b, { id: lo, decidedAt: at(3), carriedFrom: other.id });
     // the wave-level acknowledgement of a run that audited nothing (ruling F1): type UNKNOWN, empty name
     const ack = decision(c, run.id, "UNKNOWN", "", { decidedAt: at(4) });
     for (const d of [late, tieHigh, ack, tieLow]) await c.s.appendDecision(d);
@@ -679,6 +812,21 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     eq(await c.s.getSettings(other), { ...defaults(other), allowDemoRuns: false }, "a new project's row from one toggle");
     const third = c.id();
     eq(await c.s.getSettings(third), defaults(third), "the settings of a project without a saved row");
+  }],
+
+  ["the Confluence space round-trips and leaves both toggles (plan 3, Task 3; ruling F6)", async (c) => {
+    const project = c.id();
+    await c.s.updateSettings(project, { confluenceSpaceId: "4259844" });
+    eq(await c.s.getSettings(project), { ...defaults(project), confluenceSpaceId: "4259844" }, "a new project's row from the space");
+    await c.s.updateSettings(project, { independentApproval: false });
+    await c.s.updateSettings(project, { allowDemoRuns: false });
+    eq(await c.s.getSettings(project), { projectId: project, independentApproval: false, allowDemoRuns: false, confluenceSpaceId: "4259844" }, "after both toggles");
+    await c.s.updateSettings(project, { confluenceSpaceId: "98765" });
+    eq(await c.s.getSettings(project), { projectId: project, independentApproval: false, allowDemoRuns: false, confluenceSpaceId: "98765" }, "after another space");
+    await c.s.updateSettings(project, { confluenceSpaceId: null });
+    eq(await c.s.getSettings(project), { projectId: project, independentApproval: false, allowDemoRuns: false, confluenceSpaceId: null }, "after the space was cleared");
+    await c.s.updateSettings(project, { independentApproval: true, confluenceSpaceId: "4259844" });
+    eq(await c.s.getSettings(project), { projectId: project, independentApproval: true, allowDemoRuns: false, confluenceSpaceId: "4259844" }, "a toggle and the space at once");
   }],
 ];
 

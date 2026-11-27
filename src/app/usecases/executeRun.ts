@@ -3,10 +3,13 @@
 // (the engine call is synchronous and may never return: README "What the caller must do", handoff 8.2
 // rule 2); obtains both archives; runs the engine; stores one result per entry of the audit; finishes
 // the run; and mirrors the gate. A redelivered event never runs the engine again (ruling F2): a run
-// that is already running is left to its worker, or failed when it is stale. No Forge import
-// (test/app/layering.test.ts).
+// that is already running is left to its worker, or failed when it is stale. Since plan 3, Task 5 a run
+// that ends done first takes over the decisions of the work item's previous done run on the REVIEW
+// objects that did not change (domain/carryOver.ts), before it is finished, so that its first gate counts
+// them. No Forge import (test/app/layering.test.ts).
 import { EngineInputError, objectFileHashes, runAudit } from "../../engine";
 import type { FindingSeverity, ObjectAudit, WaveAudit } from "../../engine";
+import { carryOver, findingsHash } from "../domain/carryOver";
 import { objectKey } from "../domain/gate";
 import { fitsObjName, MAX_OBJ_NAME, runIsStale } from "../domain/inputs";
 import { RUN_ERROR_ACTIONS } from "../domain/messages";
@@ -15,7 +18,7 @@ import { fitForStorage, fitHeaderForStorage, resultFitsReadBack, rowOfResult } f
 import type { ObjectFit } from "../domain/storageFit";
 import type { AuditHeader, ObjectResult, Run } from "../domain/types";
 import type { Deps, FinishPatch } from "../ports";
-import { errorFields, failIfStale, failPatch, mirrorIssueGate } from "./common";
+import { errorFields, failIfStale, failPatch, mirrorIssueGate, safeErrorFields } from "./common";
 
 /**
  * `done`: this call finished the run as done. `failed`: the run ended failed, by this call or, when
@@ -62,6 +65,8 @@ export async function executeRun(deps: Deps, runId: string): Promise<ExecuteResu
     const outcome = await auditClaimed(deps, run);
     // the results first: a done run must never be seen without them, as the gate reads them
     if (outcome.results.length > 0) await deps.store.replaceObjectResults(run.id, outcome.results);
+    // then the carried decisions, before the finish, so that the run's first gate counts them (ruling F12)
+    if (outcome.patch.status === "done") await carryDecisions(deps, run, outcome.results);
     status = outcome.patch.status;
     finished = await deps.store.finishRun(run.id, outcome.patch);
   } catch (err) {
@@ -82,6 +87,29 @@ export async function executeRun(deps: Deps, runId: string): Promise<ExecuteResu
   }
   await mirrorIssueGate(deps, { id: run.issueId, key: run.issueKey }, run.id);
   return status;
+}
+
+/**
+ * Appends to the run, which is still running, the decisions that carry over from the work item's
+ * previous done run (domain/carryOver.ts; plan 3, Task 5, ruling F12): that run's rows, its decisions
+ * and the project's settings are read, and each carried decision is appended. Anything that fails here
+ * is logged as `carry_over_failed`, with the run, the work item and the error's kind only (no object
+ * name, no comment, no product text: safeErrorFields), and the run is finished without the decisions
+ * that were not appended yet. The store is append-only, so a decision appended before the failure
+ * stays; each one met every rule on its own.
+ */
+async function carryDecisions(deps: Deps, run: Run, results: readonly ObjectResult[]): Promise<void> {
+  try {
+    const prev = await deps.store.previousDoneRun(run.issueId, run.id);
+    if (!prev || prev.isDemo !== run.isDemo) return;
+    const [prevObjects, prevDecisions, settings] = await Promise.all([
+      deps.store.listObjectRows(prev.id), deps.store.listDecisions(prev.id), deps.store.getSettings(run.projectId),
+    ]);
+    const carried = carryOver({ prevRun: prev, prevObjects, prevDecisions, newRun: run, newObjects: results.map(rowOfResult), settings, ids: deps.ids });
+    for (const d of carried) await deps.store.appendDecision(d);
+  } catch (err) {
+    deps.log.error("carry_over_failed", { runId: run.id, issueKey: run.issueKey, ...safeErrorFields(err) });
+  }
 }
 
 /** A finish patch that fails the run with `code`; `en` and `de` default to the code's texts. */
@@ -140,6 +168,8 @@ function objectResult(runId: string, seq: number, o: ObjectAudit, fitted: Object
     runId, seq, objType: o.obj_type, objName: o.obj_name, change: o.change, verdict: o.verdict,
     fails: counts.fail, reviews: counts.review, infos: counts.info, notAudited: o.not_audited_reason_en !== "",
     fileHashOld: hashesOld.get(key) ?? "", fileHashNew: hashesNew.get(key) ?? "",
+    // over the engine's findings, before fitting: a shortened excerpt must not make equal findings differ (ruling F12)
+    findingsHash: findingsHash(o.findings),
     audit: fitted.audit, truncated: fitted.truncated,
   };
 }

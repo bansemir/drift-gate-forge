@@ -8,9 +8,11 @@ import { describe, expect, test } from "vitest";
 import type { PermissionReadResult } from "../../src/app/adapters/jiraGateway";
 import { actorFor, contextOf, issueFromContext, languageOf, projectAdminFor, projectFromContext, type ResolverContext } from "../../src/app/forge/context";
 import { handler, INVALID_INPUT, MAX_COMMENT_INPUT, MAX_OBJ_NAME, resolverHandlers, type ResolverEnv } from "../../src/app/forge/resolvers";
+import { denyAllSearch } from "../../src/app/forge/deps";
+import { cqlForObject, jqlForObject, MAX_TERM } from "../../src/app/domain/search";
 import { buildWaveConfig } from "../../src/app/domain/inputs";
 import type { AttachmentInfo } from "../../src/app/domain/types";
-import { fakeJira, fakeLog, makeDeps, type FakeLog, type TestDeps } from "../../src/app/testing/fakes";
+import { fakeConfluence, fakeJira, fakeLog, fakeSearch, makeDeps, type FakeLog, type TestDeps } from "../../src/app/testing/fakes";
 import { executeRun } from "../../src/app/usecases/executeRun";
 import { defaultWaveConfig } from "../../src/engine";
 import { DEV_CHECKS_VARIABLE, devChecksOn } from "../../src/app/forge/devChecks";
@@ -93,6 +95,10 @@ function setup(
   return { deps, reads, log, notes, diagCalls, h: resolverHandlers(env) };
 }
 
+/** Two Confluence spaces with v2 ids, as the user may view them (plan 3, Task 3). */
+const QA = { id: "4259844", key: "QA", name: "QA" };
+const OPS = { id: "98306", key: "OPS", name: "Ops" };
+
 const ZIPS: AttachmentInfo[] = [
   { id: "20001", filename: "before.zip", size: 9500, created: "2026-11-23T01:00:00.000Z" },
   { id: "20002", filename: "after.zip", size: 9600, created: "2026-11-23T01:01:00.000Z" },
@@ -104,9 +110,14 @@ type Panel = {
 };
 type Ok = { ok: true; runId: string };
 
+/** The settings page of a project without saved settings on an installation without Confluence (plan 3, Task 3 adds the last three fields). */
+const TOGGLES_ON = { ready: true, independentApproval: true, allowDemoRuns: true, confluence: "not_connected", space: null, spaces: null } as const;
+
 describe("the resolver keys", () => {
   test("exactly the panel's and the settings page's resolvers and diag (exportRecord since Task 13, ruling F10)", () => {
-    expect(Object.keys(setup().h).sort()).toEqual(["decide", "diag", "exportRecord", "getObject", "getPanel", "getSettings", "saveSettings", "startDemo", "startRun"]);
+    expect(Object.keys(setup().h).sort()).toEqual([
+      "decide", "diag", "exportRecord", "getContext", "getObject", "getPanel", "getSettings", "saveSettings", "startDemo", "startRun",
+    ]);
     expect(typeof handler).toBe("function");
   });
 });
@@ -304,6 +315,89 @@ describe("payload validation", () => {
     expect(await h.getObject!({ payload: { runId: started.runId, objType: "UNKNOWN", objName: long }, context: ctx() })).toEqual({ ok: false, reason: "unknown_object" });
   });
 
+  test("getContext validates the object type and the name exactly as getObject does, before any search (plan 3, Task 4; ruling F15)", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ issues: [{ key: "CCR-7", summary: "s", status: "Done", updated: "T" }] }) });
+    const { h, reads } = setup(deps);
+    for (const payload of [
+      { objType: "clas", objName: "ZCL_PM_UTIL" }, { objType: "TABL", objName: "ZCL_PM_UTIL" }, { objType: "CLAS" }, { objName: "ZCL_PM_UTIL" },
+      { objType: "CLAS", objName: "x".repeat(MAX_OBJ_NAME + 1) }, { objType: "CLAS", objName: 5 }, { objType: "toString", objName: "ZCL_PM_UTIL" }, {},
+    ]) {
+      expect(await h.getContext!({ payload, context: ctx() }), JSON.stringify(payload).slice(0, 80)).toEqual(INVALID_INPUT);
+    }
+    expect(deps.search.searched).toEqual([]);
+    // a name of exactly MAX_OBJ_NAME code points outside the BMP passes the validation, as for getObject; it
+    // is longer than MAX_TERM, so it is answered as not searched (cut B exit check), and nothing is searched
+    const long = "\u{1D400}".repeat(MAX_OBJ_NAME);
+    expect(await h.getContext!({ payload: { objType: "CLAS", objName: long }, context: ctx() })).toMatchObject({ ok: true, context: { term: null } });
+    expect(deps.search.searched).toEqual([]);
+    // a name within MAX_TERM is searched
+    const searched = "\u{1D400}".repeat(MAX_TERM);
+    expect(await h.getContext!({ payload: { objType: "CLAS", objName: searched }, context: ctx() })).toMatchObject({ ok: true, context: { term: searched } });
+    // no permission read: the searches show only what the user may view
+    expect(reads).toEqual([]);
+  });
+
+  test("getContext searches for the context's work item, never the payload's, and answers the use case's context (plan 3, Task 4)", async () => {
+    const hit = { key: "CCR-7", summary: "Mentions ZCL_PM_UTIL", status: "Done", updated: "2026-11-24T01:00:00.000Z" };
+    const page = { id: "4", title: "Notes", url: "https://x.atlassian.net/wiki/spaces/DGR/pages/4", lastModified: "2026-11-24T01:00:00.000Z" };
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ issues: [hit], pages: [page] }) });
+    const { h, log } = setup(deps);
+    const payload = { objType: "CLAS", objName: "ZCL_PM_UTIL", issueKey: "CCR-9", issueId: "10009", locale: "de-DE" };
+    expect(await h.getContext!({ payload, context: ctx() })).toEqual({
+      ok: true, context: { term: "ZCL_PM_UTIL", issues: [hit], pages: [page], confluence: "connected", jira: "ok" },
+    });
+    expect(deps.search.searched).toEqual([
+      { kind: "issues", query: jqlForObject("ZCL_PM_UTIL", "CCR-1"), limit: 5 },
+      { kind: "pages", query: cqlForObject("ZCL_PM_UTIL"), limit: 5 },
+    ]);
+    expect(log.entries).toEqual([]);
+    // a context without a work item is an error of the invocation
+    await expect(h.getContext!({ payload, context: ctx(ALICE, { extension: {} }) })).rejects.toThrow(/names no work item/);
+  });
+
+  test("getContext's resolver_failed line names the error by its kind only, never its message (fix round 1, the Task 4 review's Important 1)", async () => {
+    // a consent error of another @forge/api copy: the use case passes it on by its name, but it is no instance of this copy's class
+    const foreign = Object.assign(new Error('Authentication Required for text ~ "ZCL_SECRET_NAME"'), { name: "NEEDS_AUTHENTICATION_ERR", status: 401 });
+    const deps = makeDeps({ search: fakeSearch() });
+    deps.search.searchIssues = async () => {
+      throw foreign;
+    };
+    const { h, log } = setup(deps);
+    await expect(h.getContext!({ payload: { objType: "CLAS", objName: "ZCL_SECRET_NAME" }, context: ctx() })).rejects.toBe(foreign);
+    expect(log.entries).toEqual([{
+      event: "resolver_failed",
+      fields: { resolver: "getContext", issueKey: "CCR-1", projectId: "10000", errorName: "NEEDS_AUTHENTICATION_ERR", status: "401", errorCode: "" },
+    }]);
+    expect(JSON.stringify(log.entries)).not.toMatch(/secret/i);
+    // the other resolvers keep the full error fields
+    const failing = makeDeps();
+    failing.store.ready = async () => {
+      throw new Error("Forge SQL is not reachable");
+    };
+    const other = setup(failing);
+    await expect(other.h.getPanel!({ payload: {}, context: ctx() })).rejects.toThrow(/not reachable/);
+    expect(other.log.entries[0]!.fields).toMatchObject({ resolver: "getPanel", errorMessage: "Forge SQL is not reachable" });
+  });
+
+  test("getContext without a user to search as refuses (no_user); a missing consent passes on unlogged (the Task 1 minor)", async () => {
+    const deps = { ...makeDeps({ confluence: fakeConfluence({ connected: true }) }), search: denyAllSearch };
+    const { h, log } = setup(deps as unknown as TestDeps);
+    expect(await h.getContext!({ payload: { objType: "CLAS", objName: "ZCL_PM_UTIL" }, context: ctx() })).toEqual({ ok: false, reason: "no_user" });
+    // Confluence not connected: the Jira search alone refuses too
+    const off = { ...makeDeps(), search: denyAllSearch };
+    expect(await setup(off as unknown as TestDeps).h.getContext!({ payload: { objType: "CLAS", objName: "ZCL_PM_UTIL" }, context: ctx() }))
+      .toEqual({ ok: false, reason: "no_user" });
+    expect(log.entries).toEqual([]);
+    const consent = new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key");
+    const asking = makeDeps({ search: fakeSearch() });
+    asking.search.searchIssues = async () => {
+      throw consent;
+    };
+    const s = setup(asking);
+    await expect(s.h.getContext!({ payload: { objType: "CLAS", objName: "ZCL_PM_UTIL" }, context: ctx() })).rejects.toBe(consent);
+    expect(s.log.entries).toEqual([]);
+  });
+
   test("decide validates the decision kind and the comment before decide is called; a valid decision is appended", async () => {
     const { h, deps } = setup();
     const started = (await h.startDemo!({ payload: { step: 1 }, context: ctx() })) as Ok;
@@ -339,7 +433,8 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
     expect(await h.exportRecord!({ payload: { runId: started.runId, locale: "de-DE" }, context: ctx(BOB) })).toEqual({ ok: false, reason: "run_not_done" });
     await executeRun(deps, started.runId);
     expect(await h.exportRecord!({ payload: { runId: started.runId, locale: "de-DE", issueId: "99999" }, context: ctx(BOB) })).toEqual({ ok: true });
-    expect(deps.queue.records).toEqual([{ runId: started.runId, lang: "de", jobId: expect.stringMatching(/^[0-9a-f]{32}$/) }]);
+    // the work item's project from the context, never the payload's, travels with the job (plan 3, Task 3, ruling F10)
+    expect(deps.queue.records).toEqual([{ runId: started.runId, lang: "de", jobId: expect.stringMatching(/^[0-9a-f]{32}$/), projectId: "10000" }]);
     // a viewer, a run of another work item, and a payload that does not validate
     expect(await h.exportRecord!({ payload: { runId: started.runId }, context: ctx(VIEWER) })).toEqual({ ok: false, reason: "not_permitted" });
     const elsewhere = ctx(BOB, { extension: { issue: { id: "10002", key: "CCR-2" }, project: { id: "10000" } } });
@@ -357,8 +452,8 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
     const deps = makeDeps();
     await deps.store.updateSettings("99999", { independentApproval: false, allowDemoRuns: false });
     const { h, reads } = setup(deps);
-    expect(await h.getSettings!({ payload: { projectId: "99999" }, context: settingsCtx(ALICE) })).toEqual({ ready: true, independentApproval: true, allowDemoRuns: true, canChange: true });
-    expect(await h.getSettings!({ payload: {}, context: settingsCtx(BOB) })).toEqual({ ready: true, independentApproval: true, allowDemoRuns: true, canChange: false });
+    expect(await h.getSettings!({ payload: { projectId: "99999" }, context: settingsCtx(ALICE) })).toEqual({ ...TOGGLES_ON, canChange: true });
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(BOB) })).toEqual({ ...TOGGLES_ON, canChange: false });
     expect(reads).toEqual(["admin:acct-alice@10000", "admin:acct-bob@10000"]);
   });
 
@@ -403,14 +498,14 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
     await expect(h.saveSettings!({ payload: { independentApproval: true }, context: undefined })).rejects.toThrow(/names no project/);
     expect(log.entries.map((e) => [e.event, e.fields.resolver])).toEqual([["resolver_failed", "getSettings"], ["resolver_failed", "saveSettings"]]);
     deps.store.ready = async () => false;
-    expect(await h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toEqual({ ready: false, independentApproval: true, allowDemoRuns: true, canChange: false });
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toEqual({ ...TOGGLES_ON, ready: false, canChange: false });
   });
 
   test("the settings page's context as the site sends it: a project admin and a Jira administrator may change the setting, nobody else (ruling P22, SITE step 5)", async () => {
     const deps = makeDeps();
     const { h, reads, log, notes } = setup(deps);
     // the site's admin: global ADMINISTER, no ADMINISTER_PROJECTS on the project (the 5.11.0 log line)
-    expect(await h.getSettings!({ payload: { locale: "en-US" }, context: settingsCtx(CAROL) })).toEqual({ ready: true, independentApproval: true, allowDemoRuns: true, canChange: true });
+    expect(await h.getSettings!({ payload: { locale: "en-US" }, context: settingsCtx(CAROL) })).toEqual({ ...TOGGLES_ON, canChange: true });
     expect(await h.saveSettings!({ payload: { locale: "en-US", independentApproval: false }, context: settingsCtx(CAROL) })).toEqual({ ok: true, setting: "independentApproval", on: false });
     expect((await deps.store.getSettings("10000")).independentApproval).toBe(false);
     // a project admin who is no Jira administrator
@@ -428,6 +523,69 @@ describe("the record and the settings (plan 2, Task 13; ruling F10)", () => {
     expect(log.entries).toEqual([
       { event: "project_admin_denied", fields: { ...fields, reason: "not_granted", answer: "ADMINISTER_PROJECTS=false ADMINISTER=false" } },
     ]);
+  });
+
+  test("getSettings with Confluence connected lists the user's spaces as the user, and names the chosen one (plan 3, Task 3; ruling F25)", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ spaces: [QA, OPS] }) });
+    await deps.store.updateSettings("10000", { confluenceSpaceId: OPS.id });
+    const { h } = setup(deps);
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toEqual({
+      ready: true, independentApproval: true, allowDemoRuns: true, canChange: true, confluence: "connected", space: { ...OPS, visible: true }, spaces: [QA, OPS],
+    });
+    expect(deps.search.searched).toEqual([{ kind: "spaces", query: "", limit: 0 }]);
+    // without Confluence nothing is listed
+    const off = makeDeps();
+    expect(await setup(off).h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toMatchObject({ confluence: "not_connected", spaces: null });
+    expect(off.search.searched).toEqual([]);
+  });
+
+  test("getSettings: spaces that cannot be read leave the toggles usable and are logged; a missing consent passes on", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ failSpaces: true }) });
+    const { h, log } = setup(deps);
+    expect(await h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).toMatchObject({ ready: true, canChange: true, confluence: "connected", spaces: null });
+    expect(log.entries.map((e) => e.event)).toEqual(["spaces_unreadable"]);
+    deps.search.listSpaces = async () => {
+      throw new NeedsAuthenticationError("Authentication Required", "atlassian-token-service-key");
+    };
+    await expect(h.getSettings!({ payload: {}, context: settingsCtx(ALICE) })).rejects.toBeInstanceOf(NeedsAuthenticationError);
+  });
+
+  test("saveSettings: the Confluence space, alone, by a project admin, among the spaces the admin may view; null clears it (ruling F6)", async () => {
+    const deps = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ spaces: [QA, OPS] }) });
+    const { h, reads } = setup(deps);
+    for (const payload of [
+      { confluenceSpaceId: 7 }, { confluenceSpaceId: "" }, { confluenceSpaceId: "x".repeat(65) }, { confluenceSpaceId: "a b" }, { confluenceSpaceId: undefined },
+      { confluenceSpaceId: "4259844", independentApproval: true }, { confluenceSpaceId: null, allowDemoRuns: false },
+    ]) {
+      expect(await h.saveSettings!({ payload, context: settingsCtx(ALICE) }), JSON.stringify(payload)).toEqual(INVALID_INPUT);
+    }
+    expect(reads).toEqual([]);
+    expect(deps.search.searched).toEqual([]);
+    // not an admin: refused before the spaces are listed
+    expect(await h.saveSettings!({ payload: { confluenceSpaceId: OPS.id }, context: settingsCtx(BOB) })).toEqual({ ok: false, reason: "not_permitted" });
+    expect(deps.search.searched).toEqual([]);
+    expect(await h.saveSettings!({ payload: { confluenceSpaceId: "9999999" }, context: settingsCtx(ALICE) })).toEqual({ ok: false, reason: "space_not_visible" });
+    expect(await h.saveSettings!({ payload: { confluenceSpaceId: OPS.id, projectId: "99999" }, context: settingsCtx(ALICE) })).toEqual({ ok: true, setting: "confluenceSpaceId", spaceId: OPS.id });
+    expect(await deps.store.getSettings("10000")).toEqual({ projectId: "10000", independentApproval: true, allowDemoRuns: true, confluenceSpaceId: OPS.id });
+    expect((await deps.store.getSettings("99999")).confluenceSpaceId).toBeNull();
+    // the second save also asked, as the user, whether the admin may create pages there (the security fix)
+    expect(deps.search.searched.map((x) => `${x.kind}:${x.query}`)).toEqual(["spaces:", "spaces:", `operations:${OPS.id}`]);
+    expect(await h.saveSettings!({ payload: { confluenceSpaceId: null }, context: settingsCtx(CAROL) })).toEqual({ ok: true, setting: "confluenceSpaceId", spaceId: null });
+    expect((await deps.store.getSettings("10000")).confluenceSpaceId).toBeNull();
+    // the spaces cannot be read: refused as such, and logged
+    deps.search.listSpaces = async () => {
+      throw new Error("Confluence spaces: HTTP 500");
+    };
+    expect(await h.saveSettings!({ payload: { confluenceSpaceId: OPS.id }, context: settingsCtx(ALICE) })).toEqual({ ok: false, reason: "spaces_unreadable" });
+    // security fix: a space the admin may see but not create pages in, checked as the user
+    const readOnly = makeDeps({ confluence: fakeConfluence({ connected: true }), search: fakeSearch({ spaces: [QA, OPS], writable: [QA.id] }) });
+    expect(await setup(readOnly).h.saveSettings!({ payload: { confluenceSpaceId: OPS.id }, context: settingsCtx(ALICE) })).toEqual({ ok: false, reason: "space_not_writable" });
+    expect((await readOnly.store.getSettings("10000")).confluenceSpaceId).toBeNull();
+    expect(readOnly.search.searched.map((x) => `${x.kind}:${x.query}`)).toEqual(["spaces:", `operations:${OPS.id}`]);
+    // Confluence not connected
+    const off = makeDeps({ search: fakeSearch({ spaces: [QA] }) });
+    expect(await setup(off).h.saveSettings!({ payload: { confluenceSpaceId: QA.id }, context: settingsCtx(ALICE) })).toEqual({ ok: false, reason: "confluence_not_connected" });
+    expect(off.search.searched).toEqual([]);
   });
 
   test("a context without an account type is read anyway: the documentation marks the field optional", async () => {

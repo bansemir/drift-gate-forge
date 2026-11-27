@@ -10,7 +10,8 @@
 import type { DecideRefusal } from "../../app/domain/decisions";
 import type { DemoStartRefusal, StartRefusal } from "../../app/domain/inputs";
 import type { RunErrorCode } from "../../app/domain/messages";
-import type { AttachmentInfo, DecisionKind, GateReason, GateState, GateStatus, RunStatus } from "../../app/domain/types";
+import type { AttachmentInfo, DecisionKind, GateReason, GateState, GateStatus, RecordPageNotice, RunStatus } from "../../app/domain/types";
+import type { ContextRefusal, ObjectContext } from "../../app/usecases/objectContext";
 import type { DocLink, ObjectDetail } from "../../app/usecases/objectDetail";
 import type { Notice, ObjectView, PanelRun, PanelState } from "../../app/usecases/panel";
 import type { Finding, FindingSeverity, ObjectChange, ObjectVerdict, Producer } from "../../engine";
@@ -38,13 +39,17 @@ export const GATE_STATUSES: Readonly<Record<GateStatus, "neutral" | "danger" | "
 export const NOTICES: Readonly<Record<Notice, true>> = {
   demo_data: true, identical_inputs: true, setting_up: true, nothing_audited: true, serializer_warnings: true, attachments_unavailable: true,
 };
-/** What a resolver can refuse with: the start rules (the demo's own since the final fix wave), the decide rules, the decide use case's own three, and the payload check. */
-export type Refusal = StartRefusal | DemoStartRefusal | DecideRefusal | "unknown_run" | "unknown_object" | "too_many_decisions" | "invalid_input";
+/**
+ * What a resolver can refuse with: the start rules (the demo's own since the final fix wave), the decide
+ * rules, the decide use case's own three, the payload check, and the context's (plan 3, Task 4).
+ */
+export type Refusal =
+  | StartRefusal | DemoStartRefusal | DecideRefusal | "unknown_run" | "unknown_object" | "too_many_decisions" | "invalid_input" | ContextRefusal;
 /** Every refusal; the text is `refuse.<reason>`. An unknown reason shows `refuse.other`. */
 export const REFUSALS: Readonly<Record<Refusal, true>> = {
   not_permitted: true, run_in_progress: true, attachment_not_on_issue: true, not_a_zip: true, attachment_name_too_long: true, too_large: true, demo_disabled: true,
   run_superseded: true, run_not_done: true, not_a_review_object: true, independent_approval_required: true,
-  unknown_run: true, unknown_object: true, too_many_decisions: true, invalid_input: true,
+  unknown_run: true, unknown_object: true, too_many_decisions: true, invalid_input: true, no_user: true,
 };
 /** Every code a failed run can carry; the title is `error.<code>`, an unknown code shows `error.unknown`. */
 export const RUN_ERRORS: Readonly<Record<RunErrorCode, true>> = {
@@ -203,9 +208,39 @@ export function findingCounts(o: Pick<ObjectView, "fails" | "reviews" | "infos" 
   return parts.length > 0 ? parts.join(" \u00b7 ") : t("table.none");
 }
 
-/** The second line of an object cell: its type and its change, or "not compared" for a file the engine does not compare (M5). */
-export const objectSubline = (o: Pick<ObjectView, "objType" | "change">, t: T): string =>
-  `${o.objType} \u00b7 ${t(notCompared(o) ? "change.not_compared" : changeKey(o.change))}`;
+/** A run's id as the panel names it: its first eight characters, as the record's file name does (recordFileName). */
+export const shortRunId = (runId: string): string => runId.slice(0, 8);
+
+/**
+ * The mark of a decision carried over from an earlier run (plan 3, Task 5, ruling F14): "carried over
+ * from run" and that run's short id; null for a decision made in this run (or none).
+ */
+export const carriedText = (carriedFrom: string | null | undefined, t: T): string | null =>
+  carriedFrom === null || carriedFrom === undefined || carriedFrom === "" ? null : fmt(t("decision.carried"), { id: shortRunId(carriedFrom) });
+
+/**
+ * The self-approval line of a decision (cut B exit check, the Task 5 review's minor): none when it was
+ * no self-approval; for a decision made in this run, that the person who started the run decided; for a
+ * carried one, "Self-approval in run" and the short id of the run it was made in, since its flag says
+ * that the decider started that run, not this one.
+ */
+export const selfApprovalText = (d: { selfApproval: boolean; carriedFrom: string | null | undefined }, t: T): string | null => {
+  if (!d.selfApproval) return null;
+  return d.carriedFrom === null || d.carriedFrom === undefined || d.carriedFrom === ""
+    ? t("notice.self_approval")
+    : fmt(t("decision.self_carried"), { id: shortRunId(d.carriedFrom) });
+};
+
+/**
+ * The second line of an object cell: its type and its change, or "not compared" for a file the engine
+ * does not compare (M5), and, when its latest decision was carried over from an earlier run (plan 3,
+ * Task 5, ruling F14), that mark, so that the row never shows a carried decision as one made in this run.
+ */
+export const objectSubline = (o: Pick<ObjectView, "objType" | "change"> & Partial<Pick<ObjectView, "carriedFrom">>, t: T): string => {
+  const line = `${o.objType} \u00b7 ${t(notCompared(o) ? "change.not_compared" : changeKey(o.change))}`;
+  const carried = carriedText(o.carriedFrom, t);
+  return carried === null ? line : `${line} \u00b7 ${carried}`;
+};
 
 /**
  * Whether the panel shows, under the objects, that independent approval keeps a person from deciding
@@ -336,6 +371,9 @@ export function decideArea(detail: Pick<ObjectDetail, "object" | "decide">): { k
   return { kind: "refusal", key: refusalKey(detail.decide.reason) };
 }
 
+/** A list of sizes typed into a developer field, separated by commas, semicolons or blanks (the sweep of plan 3, Task 6; `diag` checks each). */
+export const sizeList = (text: string): number[] => text.split(/[\s,;]+/).filter((x) => x !== "").map(Number);
+
 /**
  * The text of an input event of a Textfield or TextArea: `event.target.value` when it is a string,
  * else "". The panel's text fields are uncontrolled (`defaultValue`, never `value`): UI Kit renders
@@ -354,8 +392,13 @@ export const browsePath = (issueKey: string): string => `/browse/${encodeURIComp
 
 // ---- The acceptance record (plan 2, Task 13) ----
 
-/** The most polls after a record was asked for: 45 of POLL_MS, 90 seconds; a demo record is attached within seconds. */
-export const RECORD_MAX_POLLS = 45;
+/**
+ * The most polls after a record was asked for: 90 of POLL_MS, three minutes (plan 3, Task 3, ruling F9:
+ * the wait includes the Confluence page; on the site a 1,000-object record, a 2.7 MB page, took 39 s in
+ * the job and 66 s to the panel's link, and a page at the 4.5 MB budget is larger). A demo record is
+ * attached within seconds.
+ */
+export const RECORD_MAX_POLLS = 90;
 
 /** The record's file name as the backend writes it (domain/record.ts recordFilename; the test asserts that they agree). */
 export const recordFileName = (runId: string): string => `drift-gate-record-${runId.slice(0, 8)}.md`;
@@ -366,16 +409,104 @@ export const attachmentPath = (attachmentId: string): string => `/rest/api/3/att
 /** The text of a refused record request: editing is all it needs, so `not_permitted` has its own text; the rest are the refusals' texts. */
 export const recordRefusalKey = (reason: unknown): string => (reason === "not_permitted" ? "record.not_permitted" : refusalKey(reason));
 
+/**
+ * The line the record section shows about Confluence (plan 3, Task 1; ruling F21): the not-connected
+ * text while the backend says Confluence is not connected (ruling F25), next to the record and not
+ * among the notices at the top; once it is connected, the no-space text while the work item's project
+ * has no space (plan 3, Task 3), else none. A value outside the type counts as not connected, as the
+ * record is then the Markdown file alone.
+ */
+export const recordConfluenceKey = (state: Pick<PanelState, "confluence" | "confluenceSpace">): string | null =>
+  state.confluence !== "connected" ? "notice.confluence_not_connected" : state.confluenceSpace === true ? null : "notice.confluence_no_space";
+
+/**
+ * Every notice a record job leaves on the run (domain/types.ts RecordPageNotice; plan 3, Task 3) with
+ * the key of its line in the record section: "" (the page was written in full, or none was to be) has
+ * none. A Record over the union, so that the compiler reports a missing one.
+ */
+export const RECORD_NOTICES: Readonly<Record<RecordPageNotice, string | null>> = {
+  "": null,
+  page_pending: "record.page_pending",
+  confluence_failed: "notice.confluence_failed",
+  link_failed: "notice.confluence_link_failed",
+  page_too_large: "notice.page_too_large",
+  page_without_excerpts: "notice.page_without_excerpts",
+  page_findings_only: "notice.page_findings_only",
+  record_conflict: "notice.record_conflict",
+};
+
+/** The key of the run's record notice, or null for none and for a notice outside the type (it is informational). */
+export const recordNoticeKey = (run: Pick<PanelRun, "recordNotice">): string | null =>
+  has(RECORD_NOTICES, run.recordNotice) ? RECORD_NOTICES[run.recordNotice] : null;
+
+/** Whether a record notice says that something failed (shown as a warning) rather than how the page was written. */
+export const recordNoticeIsWarning = (run: Pick<PanelRun, "recordNotice">): boolean =>
+  run.recordNotice === "confluence_failed" || run.recordNotice === "link_failed" || run.recordNotice === "page_too_large" || run.recordNotice === "record_conflict";
+
+/**
+ * The record page's link as the panel may open it: the link Confluence answered (stored, never built
+ * from the title, plan 3, Task 1's site check) when it is an `https://` link or a path on the site;
+ * null for none and for anything else, so that a stored value can never be a script or another
+ * scheme's link.
+ */
+export function recordPageLink(run: Pick<PanelRun, "recordPageUrl">): string | null {
+  return siteLink(run.recordPageUrl);
+}
+
+/** `url` when it is an `https://` link or a path on the site, null for anything else (another scheme, a protocol-relative link, not a string). */
+export function siteLink(url: unknown): string | null {
+  if (typeof url !== "string") return null;
+  return url.startsWith("https://") || (url.startsWith("/") && !url.startsWith("//")) ? url : null;
+}
+
+// ---- The Context tab (plan 3, Task 4) ----
+
+/** One part of the Context tab: its hits, or the key of the text that stands in their place. */
+export type ContextPart = { kind: "hits" } | { kind: "text"; key: string };
+
+/**
+ * What the Context tab shows (ruling F15: other work items and Confluence pages only; the object's own
+ * history is the History tab). Nothing searched (no term): the line `context.not_searched` for the work
+ * items, and for the pages the not-connected line or nothing. Searched: for the work items the hits,
+ * `context.jira_failed` or `context.issues_none`; for the pages the hits, `context.confluence_not_connected`
+ * (the tab still shows the work items, and never fails, when Confluence is not connected),
+ * `context.pages_failed` or `context.pages_none`.
+ */
+export interface ContextView { searched: boolean; issues: ContextPart; pages: ContextPart | null }
+
+export function contextView(c: Pick<ObjectContext, "term" | "issues" | "pages" | "confluence" | "jira">): ContextView {
+  const notConnected: ContextPart = { kind: "text", key: "context.confluence_not_connected" };
+  if (c.term === null) {
+    return { searched: false, issues: { kind: "text", key: "context.not_searched" }, pages: c.confluence === "not_connected" ? notConnected : null };
+  }
+  const issues: ContextPart = c.jira === "failed"
+    ? { kind: "text", key: "context.jira_failed" }
+    : c.issues.length === 0 ? { kind: "text", key: "context.issues_none" } : { kind: "hits" };
+  const pages: ContextPart = c.confluence === "not_connected"
+    ? notConnected
+    : c.confluence === "failed"
+      ? { kind: "text", key: "context.pages_failed" }
+      : c.pages.length === 0 ? { kind: "text", key: "context.pages_none" } : { kind: "hits" };
+  return { searched: true, issues, pages };
+}
+
+/** Every key contextView can name (test/app/i18n.test.ts checks that each has a text in both languages). */
+export const CONTEXT_TEXTS = [
+  "context.not_searched", "context.jira_failed", "context.issues_none", "context.confluence_not_connected", "context.pages_failed", "context.pages_none",
+] as const;
+
 /** While a record is awaited: the attachment id the run held when it was asked for, and the polls made since. */
 export interface RecordWait { before: string | null; polls: number }
 
 /**
- * What the panel does next while a record is awaited, given the run's attachment id now: `arrived`
- * once the run holds an id other than the one before (a new file), `gave_up` after RECORD_MAX_POLLS
- * polls, `poll` otherwise.
+ * What the panel does next while a record is awaited, given the run now: `arrived` once the run holds
+ * an attachment id other than the one before (a new file) and no record page is being written (plan 3,
+ * Task 3, ruling F9: the notice `page_pending`), `gave_up` after RECORD_MAX_POLLS polls, `poll`
+ * otherwise.
  */
-export function recordWaitStep(wait: RecordWait, current: string | null): "arrived" | "gave_up" | "poll" {
-  if (current !== null && current !== wait.before) return "arrived";
+export function recordWaitStep(wait: RecordWait, run: Pick<PanelRun, "recordAttachmentId" | "recordNotice"> | null): "arrived" | "gave_up" | "poll" {
+  const current = run?.recordAttachmentId ?? null;
+  if (current !== null && current !== wait.before && run?.recordNotice !== "page_pending") return "arrived";
   if (wait.polls >= RECORD_MAX_POLLS) return "gave_up";
   return "poll";
 }

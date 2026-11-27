@@ -12,8 +12,15 @@ import type { Actor, AttachmentInfo, Decision, DecisionKind, GateState, IssueRef
 import type { Deps } from "../ports";
 import { errorFields, readCurrentRun } from "./common";
 
-/** One object of the current run with its latest decision in that run; the nulls and false when it has none. */
-export interface ObjectView extends ObjectRow { decision: DecisionKind | null; decidedBy: string | null; decidedAt: string | null; selfApproval: boolean }
+/**
+ * One object of the current run with its latest decision in that run; the nulls and false when it has
+ * none. `carriedFrom` (plan 3, Task 5, ruling F14): the run the latest decision was made in when it was
+ * carried over into this run, else null, so that the panel never shows a carried decision as one made
+ * in this run.
+ */
+export interface ObjectView extends ObjectRow {
+  decision: DecisionKind | null; decidedBy: string | null; decidedAt: string | null; selfApproval: boolean; carriedFrom: string | null;
+}
 
 /**
  * What the panel tells the reader besides the gate. `nothing_audited`: the done run audited no object
@@ -38,12 +45,13 @@ export interface WaveAckView { decision: DecisionKind | null; decidedBy: string 
 /**
  * The run fields the panel shows. `demoStep` beyond the brief: the panel offers demo step 2 after step 1 (ruling F4a).
  * `waveName` and `producer` (plan 2, Task 10): the configuration's two typed values, which the panel shows with
- * the run; the producer as declared, never verified.
+ * the run; the producer as declared, never verified. `recordPageUrl` and `recordNotice` (plan 3, Task 3): the
+ * record page's link and what the last record job says about the page.
  */
 export type PanelRun = Pick<
   Run,
   | "id" | "status" | "isDemo" | "demoStep" | "startedBy" | "startedAt" | "finishedAt" | "oldName" | "newName" | "waveVerdict" | "errorCode"
-  | "errorEn" | "errorDe" | "recordAttachmentId" | "recordPageId" | "catalogVersion" | "engineVersion"
+  | "errorEn" | "errorDe" | "recordAttachmentId" | "recordPageId" | "recordPageUrl" | "recordNotice" | "catalogVersion" | "engineVersion"
 > & { waveName: string; producer: Producer };
 
 export interface PanelState {
@@ -76,7 +84,23 @@ export interface PanelState {
    */
   demoRunsAllowed: boolean;
   notices: Notice[];
+  /**
+   * Whether Confluence is connected to this installation (plan 3, Task 1): the backend's
+   * ConfluenceGateway.connected(), never the frontend's product context (ruling F25), in every phase.
+   * While it is not connected the panel says so next to the acceptance record (ruling F21), and the
+   * record is the Markdown attachment alone.
+   */
+  confluence: ConfluenceState;
+  /**
+   * Whether the work item's project has a Confluence space for the record page (plan 3, Task 3; ruling
+   * F21: while Confluence is connected and no space is chosen, the panel says that the record is the
+   * Markdown file alone). False in the setting-up state, which reads no settings.
+   */
+  confluenceSpace: boolean;
 }
+
+/** Whether Confluence is connected to the app's installation. */
+export type ConfluenceState = "connected" | "not_connected";
 
 /** FAIL first, then REVIEW, then PASS; a verdict outside the type sorts with FAIL, as the gate counts it (fail closed). */
 const VERDICT_RANK: Readonly<Record<string, number>> = { fail: 0, review: 1, pass: 2 };
@@ -91,10 +115,12 @@ const NO_GATE: GateState = computeGate(null, [], [], { demoRunsAllowed: true });
  * the work item's attachments; the done run's header (statistics, warnings) is read with it. Attachments that cannot be read (Jira refuses the app, or cannot be
  * reached) do not fail the panel: the failure is logged (`attachments_unreadable`, ruling F18), the
  * panel offers no attachment and carries the notice `attachments_unavailable`. A store that cannot be
- * read still fails the call: without it there is no gate to show.
+ * read still fails the call: without it there is no gate to show. Whether Confluence is connected is
+ * read first, from the installation's contexts (no request), so the setting-up state carries it too.
  */
 export async function getPanelState(deps: Deps, actor: Actor, issue: IssueRef): Promise<PanelState> {
-  if (!(await deps.store.ready())) return settingUp();
+  const confluence: ConfluenceState = deps.confluence.connected() ? "connected" : "not_connected";
+  if (!(await deps.store.ready())) return settingUp(confluence);
   const now = deps.clock.now();
   const [current, settings, attachments] = await Promise.all([
     readCurrentRun(deps, issue, now, { header: true }), deps.store.getSettings(issue.projectId), readAttachments(deps, issue),
@@ -132,14 +158,18 @@ export async function getPanelState(deps: Deps, actor: Actor, issue: IssueRef): 
     independentApproval: settings.independentApproval,
     demoRunsAllowed: settings.allowDemoRuns,
     notices,
+    confluence,
+    confluenceSpace: settings.confluenceSpaceId !== null && settings.confluenceSpaceId !== "",
   };
 }
 
-function settingUp(): PanelState {
+function settingUp(confluence: ConfluenceState): PanelState {
   return {
     ready: false, gate: { ...NO_GATE }, run: null, stats: null, objects: [], attachments: [], waveAck: null, serializerWarnings: { en: [], de: [] },
     // nothing was read: independent approval shows its default (on), and nobody may act until the store is there
     can: { start: false, decide: false, record: false }, independentApproval: true, demoRunsAllowed: true, notices: ["setting_up"],
+    // not read from the store or Jira: the installation's contexts
+    confluence, confluenceSpace: false,
   };
 }
 
@@ -158,12 +188,16 @@ function panelRun(run: Run): PanelRun {
     id: run.id, status: run.status, isDemo: run.isDemo, demoStep: run.demoStep, startedBy: run.startedBy, startedAt: run.startedAt,
     finishedAt: run.finishedAt, oldName: run.oldName, newName: run.newName, waveVerdict: run.waveVerdict, errorCode: run.errorCode,
     errorEn: run.errorEn, errorDe: run.errorDe, recordAttachmentId: run.recordAttachmentId, recordPageId: run.recordPageId,
+    recordPageUrl: run.recordPageUrl, recordNotice: run.recordNotice,
     catalogVersion: run.catalogVersion, engineVersion: run.engineVersion, waveName: run.config.wave_name, producer: run.config.producer,
   };
 }
 
 function objectView(row: ObjectRow, d: Decision | undefined): ObjectView {
-  return { ...row, decision: d?.decision ?? null, decidedBy: d?.accountId ?? null, decidedAt: d?.decidedAt ?? null, selfApproval: d?.selfApproval ?? false };
+  return {
+    ...row, decision: d?.decision ?? null, decidedBy: d?.accountId ?? null, decidedAt: d?.decidedAt ?? null, selfApproval: d?.selfApproval ?? false,
+    carriedFrom: d?.carriedFrom ?? null,
+  };
 }
 
 function waveAckView(d: Decision | undefined, decide: DecideCheck): WaveAckView {

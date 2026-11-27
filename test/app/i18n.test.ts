@@ -114,7 +114,7 @@ describe("translation keys (ruling F26)", () => {
   test("the domain's refusals and notices reach the panel's lists (the panel answers each by its key)", () => {
     // the start, decide and payload refusals of the resolvers and use cases
     for (const r of ["not_permitted", "run_in_progress", "attachment_not_on_issue", "not_a_zip", "too_large", "run_superseded", "run_not_done",
-      "not_a_review_object", "independent_approval_required", "unknown_run", "unknown_object", "invalid_input"]) {
+      "not_a_review_object", "independent_approval_required", "unknown_run", "unknown_object", "invalid_input", "no_user"]) {
       expect(Object.hasOwn(REFUSALS, r), r).toBe(true);
     }
     expect(Object.keys(NOTICES).sort()).toEqual(
@@ -154,10 +154,24 @@ describe("the record and the settings page (plan 2, Task 13; ruling F26)", () =>
   // the keys the two places name, the ones chosen by a condition included (the scan above sees only t("literal"))
   const KEYS = [
     "action.record", "action.record_again", "record.heading", "record.hint", "record.attached", "record.requested", "record.done", "record.not_arrived",
-    "record.not_permitted",
+    "record.not_permitted", "notice.confluence_not_connected",
     "settings.title", "settings.heading", "settings.intro", "settings.independent_label", "settings.independent_default", "settings.independent_on",
     "settings.independent_off", "settings.independent_demo", "settings.effect", "settings.saved_on", "settings.saved_off", "settings.not_admin",
     "settings.loading", "settings.unavailable", "settings.save_failed", "notice.setting_up", "action.reload", "panel.honesty", "panel.trademark",
+    // plan 3, Task 3: the record page and the space
+    "notice.confluence_no_space", "notice.confluence_failed", "notice.confluence_link_failed", "notice.page_too_large", "notice.page_without_excerpts",
+    "notice.page_findings_only", "record.page", "record.page_open", "record.page_pending", "settings.space_label", "settings.space_none", "settings.space_help",
+    "settings.space_hidden", "settings.spaces_unreadable", "settings.space_not_visible", "settings.space_not_connected", "settings.space_saved",
+    "settings.space_saved_none", "settings.space_not_writable",
+    // the cut B exit check: the space choice's notes, named in src/frontend/settings/view.ts
+    "settings.space_chosen_unreadable",
+    // the developer controls' render and size probes, named in DevControls.tsx's RENDER_PROBES
+    "panel.dev.renderAbap", "panel.dev.renderText", "panel.dev.renderNone", "panel.dev.renderProfile", "panel.dev.renderPlain", "panel.dev.sizeBytes",
+    "panel.dev.sizeProbe",
+    // plan 3, Task 4: the Context tab, the keys contextView chooses included
+    "tab.context", "context.loading", "context.not_searched", "context.issues_heading", "context.issues_none", "context.jira_failed",
+    "context.pages_heading", "context.pages_none", "context.pages_failed", "context.confluence_not_connected", "context.updated", "context.hint",
+    "refuse.no_user",
   ];
 
   test.each(KEYS)("%s has a text in both languages", (k) => {
@@ -205,8 +219,31 @@ describe("the record and the settings page (plan 2, Task 13; ruling F26)", () =>
     expect(de["settings.demo_off"]).toMatch(/gibt das Gate nie frei/);
   });
 
+  test("the space's texts say what the page holds and who can change it, that the app needs page permission, and that the file is always attached (ruling F21)", () => {
+    expect(en["settings.space_help"]).toMatch(/code excerpts/);
+    expect(en["settings.space_help"]).toMatch(/editors can change the page, whose history is the record's trail/);
+    expect(en["settings.space_help"]).toMatch(/restricted access the app needs permission to add pages/);
+    expect(en["settings.space_help"]).toMatch(/The Markdown file is always attached\./);
+    expect(de["settings.space_help"]).toMatch(/Code-Ausz\u00fcge/);
+    expect(en["notice.confluence_no_space"]).toMatch(/Markdown file alone/);
+    expect(en["settings.space_saved"]).toContain("{space}");
+    expect(de["settings.space_saved"]).toContain("{space}");
+    expect(en["settings.space_hidden"]).toContain("{id}");
+    // the cut B exit check: a saved space can be cleared while the spaces cannot be read
+    expect(en["settings.space_chosen_unreadable"]).toBe("A space is chosen (id {id}). To clear it, choose \"No space\".");
+    expect(de["settings.space_chosen_unreadable"]).toBe("Ein Bereich ist gew\u00e4hlt (ID {id}). Um ihn zu entfernen, w\u00e4hle \u201eKein Bereich\u201c.");
+    expect(en["settings.space_none"]!.startsWith("No space")).toBe(true);
+    expect(de["settings.space_none"]!.startsWith("Kein Bereich")).toBe(true);
+    // the security fix's refusal (the commit hook's finding)
+    expect(en["settings.space_not_writable"]).toBe("You may not create pages in this space.");
+    expect(de["settings.space_not_writable"]).toBe("Du darfst in diesem Bereich keine Seiten anlegen.");
+  });
+
   test("the record's polls outlast a slow record job", () => {
     expect(RECORD_MAX_POLLS * POLL_MS).toBeGreaterThanOrEqual(60_000);
+    // plan 3, Task 3 (ruling F9): the site's 1,000-object record (a 2.7 MB page) took 39 s in the job and 66 s to the panel's link;
+    // a page at the 4.5 MB budget gets three minutes of polls
+    expect(RECORD_MAX_POLLS * POLL_MS).toBeGreaterThanOrEqual(180_000);
   });
 });
 
@@ -259,6 +296,33 @@ describe("the brief's texts (plan 2, Task 10)", () => {
   test.each(BRIEF)("%s", (key, wantEn, wantDe) => {
     expect(en[key]).toBe(wantEn);
     expect(de[key]).toBe(wantDe);
+  });
+
+  test("the Context tab says why a name is not searched, and that the work item's own record pages are left out (cut B exit check)", () => {
+    // searchTerm's bounds: MIN_TERM 4 and MAX_TERM 120 code points
+    expect(en["context.not_searched"]).toBe(
+      "This name is not searched for: it is shorter than four or longer than 120 characters, has no letter or digit, or the entry is no ABAP object.",
+    );
+    expect(de["context.not_searched"]).toBe(
+      "Nach diesem Namen wird nicht gesucht: Er ist k\u00fcrzer als vier oder l\u00e4nger als 120 Zeichen, enth\u00e4lt weder Buchstaben noch Ziffern, oder der Eintrag ist kein ABAP-Objekt.",
+    );
+    // ruling P3-7 leaves the work item's own record pages out of the hits
+    expect(en["context.pages_none"]).toBe("No Confluence page you may view mentions this object, apart from this work item's own record pages.");
+    expect(de["context.pages_none"]).toBe("Keine Confluence-Seite, die du sehen darfst, erw\u00e4hnt dieses Objekt, au\u00dfer den Protokollseiten dieses Vorgangs.");
+  });
+
+  test("a carried self-approval names the run it was made in, not this run's starter (cut B exit check, the Task 5 review's minor)", () => {
+    expect(en["decision.self_carried"]).toBe("Self-approval in run {id}.");
+    expect(de["decision.self_carried"]).toBe("Selbstfreigabe in Lauf {id}.");
+  });
+
+  test("the mark of a carried decision is the dispatch's text, the same in the panel and in the records (plan 3, Task 5, ruling F14)", () => {
+    expect(en["decision.carried"]).toBe("carried over from run {id}");
+    expect(de["decision.carried"]).toBe("\u00fcbernommen aus Lauf {id}");
+    // the records' copy of the text (domain/record.ts TEXTS) is pinned to these in test/app/record.test.ts
+    // the demo's step-2 hint no longer says that both REVIEW objects wait: step-1 decisions carry over (ruling F13 (a))
+    expect(en["start.demo_step2_hint"]).toMatch(/carries over/);
+    expect(de["start.demo_step2_hint"]).toMatch(/\u00fcbernommen/);
   });
 
   test("verdicts are the words PASS, REVIEW and FAIL in both languages", () => {

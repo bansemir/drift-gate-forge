@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { objectKey } from "../../src/app/domain/gate";
-import type { Decision, GateState, ObjectResult, ObjectRow, Run, Settings, SettingsPatch } from "../../src/app/domain/types";
+import type { Decision, GateState, ObjectResult, ObjectRow, RecordVersion, Run, Settings, SettingsPatch } from "../../src/app/domain/types";
 import type { CreateRunResult, FailPatch, FinishPatch, HistoryEntry } from "../../src/app/ports";
 import { counterIds, fakeJira, fakeQueue, fixedClock, makeDeps } from "../../src/app/testing/fakes";
 import { MemoryStore } from "../../src/app/testing/memoryStore";
@@ -140,6 +140,100 @@ class SelfApprovalLost extends MemoryStore {
   }
 }
 
+// plan 3, Task 4 (ruling P3-7): the record page ids of an issue's runs
+class PageIdsOfEveryIssue extends MemoryStore {
+  // the issue is not compared: every run's page is listed
+  override async recordPageIds(_issueId: string, limit: number): Promise<string[]> {
+    const ids = [...this.runs.values()].map((r) => r.recordPageId ?? "").filter((id) => id !== "");
+    return [...new Set(ids)].slice(0, Math.max(0, limit));
+  }
+}
+class PageIdsOldestFirst extends MemoryStore {
+  override async recordPageIds(issueId: string, limit: number): Promise<string[]> {
+    return (await super.recordPageIds(issueId, 1000)).reverse().slice(0, Math.max(0, limit));
+  }
+}
+class PageIdsWithBlank extends MemoryStore {
+  // "" is kept as an id
+  override async recordPageIds(issueId: string, limit: number): Promise<string[]> {
+    const ids = [...this.runs.values()].filter((r) => r.issueId === issueId && r.recordPageId !== null)
+      .sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0)).map((r) => r.recordPageId as string);
+    return [...new Set(ids)].slice(0, Math.max(0, limit));
+  }
+}
+const PAGE_IDS = "the record page ids of an issue's runs, newest run first, each once, to the limit (plan 3, Task 4, ruling P3-7)";
+
+// plan 3, Task 5: the previous done run, and the two new fields
+const PREVIOUS = "previous done run skips failed and later runs";
+const startOrder = (a: Run, b: Run): number => (a.startedAt < b.startedAt ? -1 : a.startedAt > b.startedAt ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+class PreviousOfAnyStatus extends MemoryStore {
+  // a failed run counts as a previous run
+  override async previousDoneRun(issueId: string, beforeRunId: string): Promise<Run | null> {
+    const before = this.runs.get(beforeRunId);
+    if (!before) return null;
+    const found = [...this.runs.values()].filter((r) => r.issueId === issueId && startOrder(r, before) < 0).sort(startOrder).at(-1);
+    return found ? { ...structuredClone(found), auditHeader: null } : null;
+  }
+}
+class PreviousIsLatestDone extends MemoryStore {
+  // the latest done run of the issue, a later one included
+  override async previousDoneRun(issueId: string, beforeRunId: string): Promise<Run | null> {
+    const found = [...this.runs.values()].filter((r) => r.issueId === issueId && r.status === "done" && r.id !== beforeRunId).sort(startOrder).at(-1);
+    return found ? { ...structuredClone(found), auditHeader: null } : null;
+  }
+}
+class PreviousByTimeOnly extends MemoryStore {
+  // `started_at < ?` alone: a run of the same start time and a smaller id is missed
+  override async previousDoneRun(issueId: string, beforeRunId: string): Promise<Run | null> {
+    const before = this.runs.get(beforeRunId);
+    if (!before) return null;
+    const found = [...this.runs.values()].filter((r) => r.issueId === issueId && r.status === "done" && r.startedAt < before.startedAt).sort(startOrder).at(-1);
+    return found ? { ...structuredClone(found), auditHeader: null } : null;
+  }
+}
+class PreviousWithHeader extends MemoryStore {
+  override async previousDoneRun(issueId: string, beforeRunId: string): Promise<Run | null> {
+    const found = await super.previousDoneRun(issueId, beforeRunId);
+    return found ? structuredClone(this.runs.get(found.id)!) : null;
+  }
+}
+class CarriedFromLost extends MemoryStore {
+  // the column carried_from not written
+  override async appendDecision(d: Decision): Promise<void> {
+    return super.appendDecision({ ...d, carriedFrom: null });
+  }
+}
+class FindingsHashLost extends MemoryStore {
+  // the column findings_hash not written (its default '')
+  override async replaceObjectResults(runId: string, results: ObjectResult[]): Promise<void> {
+    return super.replaceObjectResults(runId, results.map((r) => ({ ...r, findingsHash: "" })));
+  }
+}
+
+class VersionOverwritten extends MemoryStore {
+  // an upsert instead of an INSERT: a second version of a number replaces the first
+  override async appendRecordVersion(v: RecordVersion): Promise<boolean> {
+    let versions = this.recordVersions.get(v.runId);
+    if (!versions) this.recordVersions.set(v.runId, (versions = new Map()));
+    versions.set(v.version, structuredClone(v));
+    return true;
+  }
+}
+class VersionsAsText extends MemoryStore {
+  // the list ordered by the version as text (a VARCHAR column): 10 before 2
+  override async listRecordVersions(runId: string): Promise<RecordVersion[]> {
+    return (await super.listRecordVersions(runId)).sort((a, b) => (String(a.version) < String(b.version) ? -1 : 1));
+  }
+}
+class VersionsNotKept extends MemoryStore {
+  // an append that answers true and stores nothing
+  override async appendRecordVersion(): Promise<boolean> {
+    return true;
+  }
+}
+const VERSIONS = "record versions: one per version number of a run, listed by number (plan 3, Task 7)";
+const VERSION_JOB = "a record job appends one version per export, chained, and the record shows it (plan 3, Task 7)";
+
 const MUTANTS: [defect: string, make: () => MemoryStore, failing: string][] = [
   ["a second active run per issue", () => new SecondActiveRun(), "of two simultaneous creates for one issue exactly one succeeds"],
   ["a stale running run taken over by a claim", () => new StaleTakeover(), "claim succeeds only for a queued run"],
@@ -161,6 +255,19 @@ const MUTANTS: [defect: string, make: () => MemoryStore, failing: string][] = [
   ["a history without the self-approval flag", () => new SelfApprovalLost(), "history lists done runs of other runs, any issue, newest first, with the latest decision"],
   ["a record job claim that forgets the job id", () => new RecordJobNotKept(), "a record job is claimed once per job id (ruling F23)"],
   ["a record job claim that forgets the job id, through the record job", () => new RecordJobNotKept(), "a redelivered record job attaches once (ruling F23)"],
+  ["record page ids of every issue", () => new PageIdsOfEveryIssue(), PAGE_IDS],
+  ["record page ids oldest first", () => new PageIdsOldestFirst(), PAGE_IDS],
+  ["a blank record page id listed", () => new PageIdsWithBlank(), PAGE_IDS],
+  ["a previous run of any status", () => new PreviousOfAnyStatus(), PREVIOUS],
+  ["the latest done run as the previous one", () => new PreviousIsLatestDone(), PREVIOUS],
+  ["a previous run by start time alone", () => new PreviousByTimeOnly(), PREVIOUS],
+  ["a previous run read with its header", () => new PreviousWithHeader(), PREVIOUS],
+  ["a decision's origin lost", () => new CarriedFromLost(), "decisions are append-only and ordered"],
+  ["an object's findings hash lost", () => new FindingsHashLost(), "replaceObjectResults twice leaves one set"],
+  ["a record version overwritten by number", () => new VersionOverwritten(), VERSIONS],
+  ["record versions ordered as text", () => new VersionsAsText(), VERSIONS],
+  ["record versions not kept", () => new VersionsNotKept(), VERSIONS],
+  ["record versions not kept, through the record job", () => new VersionsNotKept(), VERSION_JOB],
 ];
 
 test.each(MUTANTS)("the contract catches %s", async (_defect, make, failing) => {
@@ -237,9 +344,9 @@ describe("fakes", () => {
     deps.clock.advance(16 * 60 * 1000);
     expect(deps.clock.now()).toBe("2026-12-01T10:16:00.000Z");
     await deps.queue.enqueueRun("r1");
-    await deps.queue.enqueueRecord("r1", "de", "job-1");
+    await deps.queue.enqueueRecord("r1", "de", "job-1", "10000");
     expect(deps.queue.runs).toEqual(["r1"]);
-    expect(deps.queue.records).toEqual([{ runId: "r1", lang: "de", jobId: "job-1" }]);
+    expect(deps.queue.records).toEqual([{ runId: "r1", lang: "de", jobId: "job-1", projectId: "10000" }]);
     await deps.jira.mirrorGate("10001", gate, { isDemo: true, identicalInputs: false });
     expect(deps.jira.mirrored).toEqual([{ issueId: "10001", gate, marks: { isDemo: true, identicalInputs: false } }]);
   });

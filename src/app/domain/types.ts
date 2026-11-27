@@ -51,21 +51,66 @@ export interface Run {
   objectsTotal: number | null;
   /** A RunErrorCode (domain/messages.ts) when the run failed; the two texts are what the panel shows. */
   errorCode: string | null; errorEn: string; errorDe: string;
-  recordAttachmentId: string | null; recordPageId: string | null;
+  /**
+   * The run's acceptance record: the attachment id of the last Markdown file, and (plan 3, Task 3) the
+   * id and the link of its Confluence page, the link as Confluence wrote it (never built from the title,
+   * whose characters Confluence rewrites in the link), and what the last record job says about the page.
+   */
+  recordAttachmentId: string | null; recordPageId: string | null; recordPageUrl: string | null; recordNotice: RecordPageNotice;
 }
 
-/** One entry of the audit's `objects`, UNKNOWN inventory entries included; `fails`/`reviews`/`infos` count findings. */
+/**
+ * What the run's last record job says about the Confluence page (plan 3, Task 3; rulings F4 and F9),
+ * which the panel shows with the record. "": the page was written in full, or no page was to be written
+ * (Confluence not connected, or no space chosen for the work item's project). `page_pending`: a record
+ * job is writing the page now (the panel waits for it). `confluence_failed`: Confluence refused the page
+ * or could not be reached. `link_failed`: the page was written, the work item's link to it was not.
+ * `page_too_large`: even the shortest page is over the request budget, so none was written.
+ * `page_without_excerpts` and `page_findings_only`: the page was written shortened (recordPage.ts levels).
+ * `record_conflict` (plan 3, Task 7, ruling P3-9): the record's version could not be reserved in the
+ * run's record chain (another record of the run took the number, or the store did not answer), so
+ * nothing was written; the person asks for the record again.
+ */
+export type RecordPageNotice =
+  | ""
+  | "page_pending"
+  | "confluence_failed"
+  | "link_failed"
+  | "page_too_large"
+  | "page_without_excerpts"
+  | "page_findings_only"
+  | "record_conflict";
+
+/**
+ * One entry of the audit's `objects`, UNKNOWN inventory entries included; `fails`/`reviews`/`infos` count findings.
+ * `findingsHash` (plan 3, Task 5, preflight ruling F12): the SHA-256 of the canonical JSON of the object's full
+ * findings, taken before the audit was fitted for storage (domain/carryOver.ts findingsHash); "" for a row stored
+ * before the column existed, which never carries a decision.
+ */
 export interface ObjectRow {
   runId: string; seq: number; objType: ObjType; objName: string; change: ObjectChange; verdict: ObjectVerdict;
-  fails: number; reviews: number; infos: number; notAudited: boolean; fileHashOld: string; fileHashNew: string;
+  fails: number; reviews: number; infos: number; notAudited: boolean; fileHashOld: string; fileHashNew: string; findingsHash: string;
 }
 export interface ObjectResult extends ObjectRow { audit: ObjectAudit; truncated: boolean }
 
-/** Append-only. The wave-level acknowledgement of a run that audited nothing has objType "UNKNOWN" and objName "" (domain/gate.ts). */
+/**
+ * Append-only. The wave-level acknowledgement of a run that audited nothing has objType "UNKNOWN" and objName "" (domain/gate.ts).
+ * `carriedFrom` (plan 3, Task 5): null for a decision a person made in this run; for a decision carried over from an
+ * earlier run onto an unchanged REVIEW object (domain/carryOver.ts), the id of the run the person made it in. A carried
+ * decision keeps the person, the time, the comment and the self-approval flag of the one it copies.
+ */
 export interface Decision {
   id: string; runId: string; objType: ObjType; objName: string; decision: DecisionKind;
-  accountId: string; decidedAt: string; comment: string; selfApproval: boolean;
+  accountId: string; decidedAt: string; comment: string; selfApproval: boolean; carriedFrom: string | null;
 }
+
+/**
+ * One version of a run's record (plan 3, Task 7; domain/recordChain.ts): the n-th record export of the run
+ * (`version`, from 1), its digest (SHA-256 hex over the run, the version, `prevDigest` and the decisions
+ * the record showed) and the previous version's digest ("" for version 1), and when the record was
+ * written. Append-only, one per version number of a run (Store.appendRecordVersion).
+ */
+export interface RecordVersion { runId: string; version: number; digest: string; prevDigest: string; createdAt: string }
 
 /** `fails` counts FAIL objects, `rejected` and `openReviews` REVIEW objects (not findings). */
 export interface GateState {
@@ -74,12 +119,12 @@ export interface GateState {
 }
 /**
  * A project's settings. `independentApproval` (plan 2, Task 13) and `allowDemoRuns` (final fix wave,
- * I1: the user's decision, on by default) are the settings page's two toggles; the Confluence space is
- * plan 3's.
+ * I1: the user's decision, on by default) are the settings page's two toggles; `confluenceSpaceId`
+ * (plan 3, Task 3) is the Confluence space (its v2 id) the record pages go to, or null for none.
  */
 export interface Settings { projectId: string; independentApproval: boolean; allowDemoRuns: boolean; confluenceSpaceId: string | null }
-/** What the settings page's toggles change: each setter writes only its own column (ruling P24). */
-export type SettingsPatch = Partial<Pick<Settings, "independentApproval" | "allowDemoRuns">>;
+/** What the settings page changes: each setter writes only its own column (ruling P24; the space since plan 3, Task 3, ruling F6). */
+export type SettingsPatch = Partial<Pick<Settings, "independentApproval" | "allowDemoRuns" | "confluenceSpaceId">>;
 export interface Actor { accountId: string; canEdit: boolean; canTransition: boolean }
 export interface IssueRef { id: string; key: string; projectId: string }
 export interface AttachmentInfo { id: string; filename: string; size: number; created: string }

@@ -3,8 +3,11 @@
 //
 // - ForgeJiraGateway: every call `api.asApp()` (the brief; the consumer has no user, and the panel's
 //   reads of the viewed work item's attachments need none). Attachments of a work item, the bytes of
-//   one, the mirror (the issue property `aiGate`, ruling F3; the store stays the truth), and a text file
-//   attached to the work item (multipart/form-data, field `file`, header `X-Atlassian-Token: no-check`).
+//   one, the mirror (the issue property `aiGate`, ruling F3; the store stays the truth), a text file
+//   attached to the work item (multipart/form-data, field `file`, header `X-Atlassian-Token: no-check`),
+//   and since plan 3, Task 3 the remote link to the record's Confluence page (`POST
+//   /rest/api/3/issue/{id}/remotelink`, scope write:jira-work; created or, by its `globalId`, updated;
+//   it needs the "Browse projects" and "Link issues" permissions and issue linking switched on).
 // - UserIssueAccess: may the user of the current invocation (a resolver or a Rovo action) browse a work
 //   item? Read as the user (`api.asUser()`, never as the app), a ref only on an explicit 200 that names
 //   an id; null on any other status and on any exception, each logged (plan 2, Task 7's security fix;
@@ -212,7 +215,25 @@ export class ForgeJiraGateway implements JiraGateway {
     if (!first) throw new Error(`Jira upload to ${issueId}: the answer names no attachment`);
     return first.id;
   }
+
+  /**
+   * `POST /rest/api/3/issue/{id}/remotelink` with `globalId`, the relationship RECORD_RELATIONSHIP and
+   * the object's `url` and `title` (live REST reference, Create or update remote issue link: "If a
+   * globalId is provided and a remote issue link with that global ID is found it is updated"; any field
+   * not sent is set to null). 201 (created) and 200 (updated) succeed; any other status throws with
+   * Jira's own error text.
+   */
+  async linkRecord(issueId: string, url: string, title: string, globalId: string): Promise<void> {
+    const res = await this.request(route`/rest/api/3/issue/${issueId}/remotelink`, {
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ globalId, relationship: RECORD_RELATIONSHIP, object: { url, title } }),
+    });
+    if (res.status !== 200 && res.status !== 201) throw await failure(`remote link of ${issueId}`, res);
+  }
 }
+
+/** The relationship of the record page's remote link, which Jira shows as the link's group: the product's name, like the page title, in every language. */
+export const RECORD_RELATIONSHIP = "Drift Gate record";
 
 /**
  * The IssueAccess of the user of the current invocation (a resolver or a Rovo action): `GET

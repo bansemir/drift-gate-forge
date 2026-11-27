@@ -1,7 +1,12 @@
 // The object modal (plan 2, Task 10; spec 5.6 item 1, 5.9): the decision area of a REVIEW object,
-// then the tabs Findings and History. It shows what getObject answers and decides nothing itself:
-// whether the reader may decide is the backend's `decide` check, and the decide resolver checks it
-// again.
+// then the tabs Findings, History and (plan 3, Task 4; spec 5.6 items 2 and 3) Context. It shows what
+// getObject and getContext answer and decides nothing itself: whether the reader may decide is the
+// backend's `decide` check, and the decide resolver checks it again.
+//
+// The Context tab asks getContext once, when it is first chosen (Tabs' onChange), so that opening an
+// object makes no search: the other work items and the Confluence pages that mention the object's name,
+// searched by the backend as the reader (only what the reader may view appears), with keys, summaries,
+// titles, links and times, never a page's body. Its own history stays the History tab (ruling F15).
 import React, { useEffect, useRef, useState } from "react";
 import {
   Box, Button, Code, CodeBlock, DynamicTable, Heading, Inline, Label, Link, LoadingButton, Lozenge, Modal, ModalBody, ModalFooter,
@@ -12,10 +17,12 @@ import type { DocLink, ObjectDetail } from "../../app/usecases/objectDetail";
 import type { ObjectView, PanelRun } from "../../app/usecases/panel";
 import type { Finding } from "../../engine";
 import { fmt, formatTime, type Lang, pick } from "../shared/i18n";
-import type { Call, DecideAnswer, ObjectAnswer } from "./api";
+import type { IssueHit, PageHit } from "../../app/ports";
+import type { ObjectContext } from "../../app/usecases/objectContext";
+import type { Call, ContextAnswer, DecideAnswer, ObjectAnswer } from "./api";
 import {
-  browsePath, COMMENT_MAX, decideArea, inputValue, DECISION_STATES, findingDocs, locationText, matchKey, objectSubline, refusalKey, severityAppearance,
-  severityKey, type T, verdictAppearance, verdictKey,
+  browsePath, carriedText, COMMENT_MAX, contextView, decideArea, inputValue, DECISION_STATES, findingDocs, locationText, matchKey, objectSubline, refusalKey,
+  selfApprovalText, severityAppearance, severityKey, siteLink, type T, verdictAppearance, verdictKey,
 } from "./view";
 
 const card = xcss({
@@ -37,6 +44,9 @@ interface Props {
 
 type Load = { kind: "loading" } | { kind: "refused"; key: string } | { kind: "failed" } | { kind: "ready"; detail: ObjectDetail };
 
+/** The index of the Context tab among the modal's tabs (Findings, History, Context). */
+const CONTEXT_TAB = 2;
+
 export function ObjectModal({ run, object, call, t, locale, lang, onClose, onDecided }: Props) {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   // The comment is read when Approve or Reject is pressed, as view.ts readOnPress does: a press can
@@ -47,6 +57,8 @@ export function ObjectModal({ run, object, call, t, locale, lang, onClose, onDec
   };
   const [busy, setBusy] = useState<DecisionKind | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // whether the Context tab was chosen: only then is the context searched
+  const [contextChosen, setContextChosen] = useState(false);
 
   useEffect(() => {
     let gone = false;
@@ -108,10 +120,16 @@ export function ObjectModal({ run, object, call, t, locale, lang, onClose, onDec
                 <DecisionBox
                   detail={load.detail} t={t} locale={locale} setComment={setComment} busy={busy} problem={problem} decide={decide}
                 />
-                <Tabs id="drift-gate-object-tabs">
+                <Tabs
+                  id="drift-gate-object-tabs"
+                  onChange={(index) => {
+                    if (index === CONTEXT_TAB) setContextChosen(true);
+                  }}
+                >
                   <TabList>
                     <Tab>{t("tab.findings")}</Tab>
                     <Tab>{t("tab.history")}</Tab>
+                    <Tab>{t("tab.context")}</Tab>
                   </TabList>
                   <TabPanel>
                     <Box xcss={panelSpace}>
@@ -121,6 +139,11 @@ export function ObjectModal({ run, object, call, t, locale, lang, onClose, onDec
                   <TabPanel>
                     <Box xcss={panelSpace}>
                       <History detail={load.detail} t={t} locale={locale} />
+                    </Box>
+                  </TabPanel>
+                  <TabPanel>
+                    <Box xcss={panelSpace}>
+                      {contextChosen && <Context object={object} call={call} t={t} locale={locale} />}
                     </Box>
                   </TabPanel>
                 </Tabs>
@@ -136,15 +159,22 @@ export function ObjectModal({ run, object, call, t, locale, lang, onClose, onDec
   );
 }
 
-/** A decision, its person and time, its comment, and the self-approval mark. */
-export function DecisionLine({ d, t, locale }: { d: Pick<Decision, "decision" | "accountId" | "decidedAt" | "comment" | "selfApproval">; t: T; locale: string }) {
+/**
+ * A decision, its person and time, its comment, the self-approval mark (for a carried decision the run
+ * it was made in: selfApprovalText), and (plan 3, Task 5, ruling F14) the mark of a decision carried
+ * over from an earlier run.
+ */
+export function DecisionLine({ d, t, locale }: { d: Pick<Decision, "decision" | "accountId" | "decidedAt" | "comment" | "selfApproval" | "carriedFrom">; t: T; locale: string }) {
+  const carried = carriedText(d.carriedFrom, t);
+  const self = selfApprovalText(d, t);
   return (
     <Stack space="space.050">
       <Inline space="space.100" alignBlock="center" shouldWrap>
         <Lozenge appearance={DECISION_STATES[d.decision] ?? "neutral"}>{t(`decision.${d.decision}`)}</Lozenge>
         <Text size="small">{fmt(t("detail.decided_at"), { time: formatTime(d.decidedAt, locale) })}</Text>
         {d.accountId !== "" && <User accountId={d.accountId} />}
-        {d.selfApproval && <Text size="small" color="color.text.subtle">{t("notice.self_approval")}</Text>}
+        {self !== null && <Text size="small" color="color.text.subtle">{self}</Text>}
+        {carried !== null && <Text size="small" color="color.text.subtle">{carried}</Text>}
       </Inline>
       {d.comment !== "" && <Text size="small">{d.comment}</Text>}
     </Stack>
@@ -316,5 +346,101 @@ function History({ detail, t, locale }: { detail: ObjectDetail; t: T; locale: st
       )}
       {detail.history.length === 0 ? <Text color="color.text.subtle">{t("history.empty")}</Text> : <DynamicTable label={t("history.label")} head={head} rows={rows} />}
     </Stack>
+  );
+}
+
+type ContextLoad = { kind: "loading" } | { kind: "refused"; key: string } | { kind: "failed" } | { kind: "ready"; context: ObjectContext };
+
+/** The Context tab: getContext once per object, then the work items and the pages that mention it (view.ts contextView). */
+function Context({ object, call, t, locale }: { object: ObjectView; call: Call; t: T; locale: string }) {
+  const [load, setLoad] = useState<ContextLoad>({ kind: "loading" });
+
+  useEffect(() => {
+    let gone = false;
+    call<ContextAnswer>("getContext", { objType: object.objType, objName: object.objName }).then(
+      (a) => {
+        if (gone) return;
+        setLoad(a.ok ? { kind: "ready", context: a.context } : { kind: "refused", key: refusalKey(a.reason) });
+      },
+      () => {
+        if (!gone) setLoad({ kind: "failed" });
+      },
+    );
+    return () => {
+      gone = true;
+    };
+  }, [call, object.objType, object.objName]);
+
+  if (load.kind === "loading") return <Spinner size="medium" label={t("context.loading")} />;
+  if (load.kind === "failed") {
+    return (
+      <SectionMessage appearance="error">
+        <Text>{t("panel.action_failed")}</Text>
+      </SectionMessage>
+    );
+  }
+  if (load.kind === "refused") {
+    return (
+      <SectionMessage appearance="warning">
+        <Text>{t(load.key)}</Text>
+      </SectionMessage>
+    );
+  }
+  const c = load.context;
+  const view = contextView(c);
+  const term = c.term ?? "";
+  return (
+    <Stack space="space.200">
+      {!view.searched && <Text>{t(view.issues.kind === "text" ? view.issues.key : "context.not_searched")}</Text>}
+      {view.searched && (
+        <Stack space="space.100">
+          <Heading size="xxsmall">{fmt(t("context.issues_heading"), { term })}</Heading>
+          {view.issues.kind === "text"
+            ? <Text color="color.text.subtle">{t(view.issues.key)}</Text>
+            : c.issues.map((h) => <IssueLine key={h.key} h={h} t={t} locale={locale} />)}
+        </Stack>
+      )}
+      {view.pages !== null && (
+        <Stack space="space.100">
+          {view.searched && <Heading size="xxsmall">{fmt(t("context.pages_heading"), { term })}</Heading>}
+          {view.pages.kind === "text"
+            ? <Text color="color.text.subtle">{t(view.pages.key)}</Text>
+            : c.pages.map((p) => <PageLine key={p.id} p={p} t={t} locale={locale} />)}
+        </Stack>
+      )}
+      {view.searched && <Text size="small" color="color.text.subtle">{t("context.hint")}</Text>}
+    </Stack>
+  );
+}
+
+/** A work item that mentions the object: its key (a link to it), summary, status and last update. */
+function IssueLine({ h, t, locale }: { h: IssueHit; t: T; locale: string }) {
+  return (
+    <Inline space="space.100" alignBlock="center" shouldWrap>
+      <Text>
+        <Link href={browsePath(h.key)} openNewTab>{h.key}</Link>
+      </Text>
+      {h.summary !== "" && <Text>{h.summary}</Text>}
+      {h.status !== "" && <Lozenge>{h.status}</Lozenge>}
+      {h.updated !== "" && <Text size="small" color="color.text.subtle">{fmt(t("context.updated"), { time: formatTime(h.updated, locale) })}</Text>}
+    </Inline>
+  );
+}
+
+/** A page that mentions the object: its title (a link to it when Confluence's link is a safe one, view.ts siteLink) and last change. */
+function PageLine({ p, t, locale }: { p: PageHit; t: T; locale: string }) {
+  const href = siteLink(p.url);
+  const title = p.title !== "" ? p.title : p.id;
+  return (
+    <Inline space="space.100" alignBlock="center" shouldWrap>
+      {href !== null ? (
+        <Text>
+          <Link href={href} openNewTab>{title}</Link>
+        </Text>
+      ) : (
+        <Text>{title}</Text>
+      )}
+      {p.lastModified !== "" && <Text size="small" color="color.text.subtle">{fmt(t("context.updated"), { time: formatTime(p.lastModified, locale) })}</Text>}
+    </Inline>
   );
 }
