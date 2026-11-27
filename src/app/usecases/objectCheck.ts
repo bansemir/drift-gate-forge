@@ -60,10 +60,11 @@ export const CUT_MARK = " [shortened]";
  * review's minor 3). Claude Code's documentation ("MCP output limits and warnings",
  * https://code.claude.com/docs/en/mcp, read 2026-11-27): "the default maximum is 25,000 tokens"
  * (MAX_MCP_OUTPUT_TOKENS), and a text result "longer than 50,000 characters" is saved to a file
- * "whatever its token count"; above either the answer reaches the agent as a file. A token stands for
- * at least one byte of text (byte-level tokenizers), and a character for at least one UTF-8 byte, so an
- * answer of N bytes has at most N tokens and at most N characters. 20,000 bytes keep a margin of 5,000
- * tokens for what the platform wraps around the answer. Measured on the site before this bound, an
+ * "whatever its token count"; above either the answer reaches the agent as a file. A character is at
+ * least one UTF-8 byte, so an answer of N bytes has at most N characters; and, assuming that each token
+ * stands for at least one byte of text (true of byte-level tokenizers, not documented for Claude's), at
+ * most N tokens. 20,000 bytes is a conservative bound with a margin of 5,000 tokens, under that
+ * assumption, for what the platform wraps around the answer. Measured on the site before this bound, an
  * answer with 50 ordinary findings had 22,003 and 29,972 characters; such an answer now lists fewer
  * findings, with the total and findings_note.
  */

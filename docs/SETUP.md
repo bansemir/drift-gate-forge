@@ -248,8 +248,8 @@ Demo runs and identical archives:
 
 Decisions carried over to a new run:
 
-- Decisions carry over only from the run directly before the new one on the work item. A demo run started between two runs on attachments therefore stops the carry-over: the next run on attachments carries nothing, and its REVIEW objects are decided again.
-- A run holds its decisions up to a read budget of about 3 MiB (about 1,400 decisions with comments of 2,000 characters). A new run carries over only the decisions that fit it, in order. When the previous run's decisions are near that budget, the rest are not carried over, and a further decision on the new run can be refused with "This run holds too many decisions to record another one. Start a new run." Split such a change into smaller runs.
+- Decisions carry over from one run only: the last run on the work item that was started before the new one and finished with a result. A run that failed or was interrupted in between is skipped, so the decisions of the run before it still carry over. A demo run that finished between two runs on attachments stops the carry-over, since decisions never carry over between a demo run and a run on attachments: the next run on attachments carries nothing, and its REVIEW objects wait for new decisions.
+- A run holds its decisions up to a read budget of about 3 MiB (about 1,400 decisions with comments of 2,000 characters). A new run carries over only the decisions that fit it, in the order of its objects. When the previous run's decisions are near that budget, the rest are not carried over, and a further decision on the new run can be refused with "This run holds too many decisions to record another one. Start a new run." Split such a change into smaller runs.
 - The "History" tab, and the agent's object history, list a carried decision once for each run it was carried into, without the "carried over" mark.
 
 The workflow rule:
@@ -302,7 +302,7 @@ The tools for MCP clients:
 - They can be turned on only for a shared app (see "Use the tools from an MCP client"). They have not been tested end to end yet.
 - `check-object` takes sources of at most 100,000 characters each. A source dominated by renamed FORM routines above about 30,000 characters can exceed the tool's 55-second limit (on the build site, 30,000 such characters took about 32 seconds and 40,000 about 53); check such an object as part of an archive pair.
 - `check-object` is a single-file check for `PROG`, `CLAS` and `INTF`. Other files of the object are not audited.
-- `check-object`'s answer is at most 20,000 bytes. Claude Code hands a tool answer over as a file above 25,000 tokens (its default) or 50,000 characters. 20,000 bytes are at most 20,000 characters, and, as a token stands for at least one byte of text, at most 20,000 tokens. An answer with many or long findings therefore lists fewer of them, says "Shown N of M findings", and gives the total. The complete list is in the panel after a run on an archive pair.
+- `check-object`'s answer is at most 20,000 bytes, a conservative bound chosen with a margin below Claude Code's documented limits: it hands a tool answer over as a file above 25,000 tokens (its default) or 50,000 characters. 20,000 bytes are at most 20,000 characters, and at most 20,000 tokens if each token stands for at least one byte of text (an assumption about the tokenizer, which is not documented). An answer with many or long findings therefore lists fewer of them, says "Shown N of M findings", and gives the total. The complete list is in the panel after a run on an archive pair.
 - The work-item tools refuse when the caller's access cannot be verified, for example without the app's consent; they never answer as the app.
 
 After an app upgrade:
