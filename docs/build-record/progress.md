@@ -2746,3 +2746,46 @@ Brief: `.superpowers/sdd/2026-11-21-drift-gate-cut-b/task-9-brief.md`, amended b
 **Verification (phase 1).** `npm test` 7,256 passed in 51 files (7,236 in 50 at `3fa7212`; +20 and one new file); `npm run typecheck` and `npm run lint` exit 0; `npm run forge:lint` "No issues found."; the byte check prints nothing (one test file had raw umlauts from the edit tool's escape decoding, rewritten as escapes before the commit); `git -C /Library/Vibes/toolkit/abap-drift-auditor status --short` prints nothing; `src/engine` is untouched. Under Node 24.22.3, `npx forge deploy -e development --non-interactive` deployed `789cfed` as **6.15.0** (a minor; no scope or module change), eligible for Runs on Atlassian; `npx forge eligibility -e development`: 6.15.0 eligible; `npx forge install list`: installation `399f8f70-...`, development, major version 6, Up-to-date, connected to Jira (required) and Confluence.
 
 **Open for the site (phase 2).** The controller runs rows 2 to 9 and the Jira-only check from the checklist in `.superpowers/sdd/2026-11-21-drift-gate-cut-b/task-9-report.md`; phase 2 records the results here.
+
+## 2026-11-27 — Plan 3, Task 9, phase 2: the cut B exit check
+
+**Exit check of cut B: run on 2026-11-27 by the coordinator**: the rows from about 17:38 to 17:50Z, the Jira-only check at about 18:00Z, the reconnect at about 18:05Z. It ran on development installation 6.15.0 (`789cfed`) of the demo site one-atlas-ctzy.atlassian.net, in project GEC "Gate Exit Check" (company-managed; the rule "Drift Gate: acceptance cleared" on "Any status -> Done" from plan 2; Confluence space DGR chosen), on three fresh work items: GEC-6 (W1: rows 2 to 8), GEC-7 (W2: row 9) and GEC-8 (W3: the Jira-only check). The coordinator followed the checklist of phase 1 (`.superpowers/sdd/2026-11-21-drift-gate-cut-b/task-9-report.md`). The table holds rows 2 to 9 of plan 4's rehearsal table (Task 1), row 7 as a Confluence page.
+
+**Deviations (ruling F18, the user's decision; recorded in phase 1 too).**
+1. **Rows 1 and 10 move to plan 4.** Row 1 (install through the installation link) needs a production deployment and its link. Row 10 (MCP) needs a shared app: Atlassian Administration hides the Tools toggle for the unshared development app, and the user moved the live MCP test to plan 4 (2026-11-24). Plan 2's exit check set the precedent.
+2. **Eligibility ran against development, not production** (`npx forge eligibility -e development`: 6.15.0 eligible for Runs on Atlassian, phase 1). There is no production deployment.
+
+| # | Check | Expected | Result (2026-11-27) |
+|---|---|---|---|
+| 2 | Open a work item in a company-managed project | The panel shows the empty state with the demo-run button | **ok.** GEC-6, panel through "View app actions" > "Drift Gate": NO RUN, "No acceptance run yet.", the honesty line, "Audit two attachments", the demo section. |
+| 3 | Run the demo | A result within 60 seconds; the wave verdict and the per-object verdicts equal `golden/calls/run_audit.jsonl`, record `extra:wave:demo` | **ok.** Demo step 1 in about 10 s: BLOCKED "Blocked: 6 object(s) failed...", DEMO, 11 objects, 6 FAIL, 2 REVIEW, 3 PASS, equal to the golden record (FAIL ZCL_PM_AUTH, ZCL_PM_COST_CALC, ZCL_PM_NOTIF, ZCL_PM_ORDER_MGR, ZPM_CORE (FUGR), Z_PM_AGING_REPORT (PROG); REVIEW ZCL_PM_LOCK_MGR, ZCL_PM_UTIL; PASS ZCL_PM_AUTHCHECK, ZCL_PM_CLEAN, ZIF_PM_TYPES (INTF)). |
+| 4 | Open a FAIL object and a REVIEW object | Findings with rule id, title, location and both excerpts | **ok.** ZCL_PM_AUTH FAIL, `DR-AUTH-001` with file, line, "Before", documentation link and the FAIL text; ZCL_PM_COST_CALC `DR-SUP-001` with "Before" and "After"; ZCL_PM_UTIL REVIEW, `DR-AUTH-001` and `DR-HYG-002`, with "Approve" and "Reject". |
+| 5 | Approve every REVIEW object (cut B: with carry-over) | Each decision shows who and when; the demo run allows the same person | **ok.** Step 1: ZCL_PM_UTIL approved (APPROVED, self-approval); the gate stays BLOCKED. Demo step 2: "Blocked: 1 review(s) waiting for a decision.", 0 FAIL, 2 REVIEW, 9 PASS; ZCL_PM_UTIL "carried over from run ad3aa5b4"; its modal says "Self-approval in run ad3aa5b4." and not "Decided by the person who started the run." (the B7 fix). ZCL_PM_LOCK_MGR approved: CLEARED. |
+| 6 | Try the gated transition before and after clearing | Blocked with a message naming the open items; allowed after | **ok.** Before any run, Done refused: "Drift Gate: no acceptance run yet. Open the Drift Gate panel on this work item and start a run." After demo step 1: "Drift Gate: blocked — 6 failed, 0 rejected, 2 open review(s)...". After clearing: GEC-6 moved to Done. |
+| 7 | Create the record | Confluence page linked (cut B) | **ok.** Two exports: `drift-gate-record-cfba541c.md`, page 5931010 linked, exactly one remote link; the title uncut (B2); the decisions' notes "self-approval; carried over from run ad3aa5b4bcd3..." and "self-approval"; "Record version 2", its previous digest equal to version 1's digest (`83244885...`); the dev check verify: chain ok, `latestMatchesCurrentDecisions` true. |
+| 8 | Ask the Rovo agent the first conversation starter | An answer that cites rule ids and contains no source code | **ok.** "Why is this work item blocked?" (GEC-6, step 1): the 6 FAIL objects with rule id, file, line and reason, the demo-data note, the open review ZCL_PM_LOCK_MGR, no source code. |
+| 9 | Attach the second sample pair and run it | A result that differs from the demo; the approver rule blocks self-approval and says why | **ok.** GEC-7 with the pair `dg-site-before.zip` / `dg-site-after.zip` (plan 2's row-9 pair, from the session scratchpad; not in the repository), wave "Exit check own pair": BLOCKED, 1 FAIL ZDG_STOCK_REPORT, 1 REVIEW ZCL_DG_PRICING (`DR-STR-001`), 1 PASS ZCL_DG_UTIL, no DEMO; the independent-approval line; the starter sees "Independent approval is on: the person who started the run cannot decide on it." and no buttons. |
+
+**The smoke tests of phase 1's fixes.**
+- **Context (P3-7).** ZCL_PM_UTIL on GEC-6: the work item GEC-4; the pages "Design notes" and the record pages of GEC-5 and GEC-1; GEC-6's own page absent.
+- **B7** (a carried self-approval names its run): ok, row 5.
+- **B5** (`context.pages_none`): ok. ZCL_DG_PRICING on GEC-7 said "No Confluence page you may view mentions this object, apart from this work item's own record pages."
+- **B2** (the title bound): ok, the title uncut in row 7.
+- **B1, B4, B6, B8**: unit-tested only, as planned (each needs a site change, a name the site does not have, or MCP).
+
+**The Jira-only check (plan 4 Step 5, "Confluence not connected"; E14, the user's approval).**
+- **Disconnect** (about 18:00Z; the optional product only, as the multi-app documentation requires before the required one): `npx forge uninstall -s one-atlas-ctzy.atlassian.net -p Confluence -e development` → "Uninstalled from the development environment in Confluence", without a prompt (CLI 15.1.0).
+- **Checks, all ok** (Confluence disconnected):
+  - GEC-8, demo step 1: the record section shows "Confluence is not connected to this app. The record is attached to the work item as a Markdown file."; "Attach the acceptance record" → `drift-gate-record-3d06ea74.md`, no page line, no notice, no web link.
+  - GEC-8, ZCL_PM_UTIL, Context: GEC-4 and "Confluence is not connected to this app, so no pages are searched."
+  - The validator on GEC-8 refuses Done: "blocked — 6 failed, 0 rejected, 2 open review(s)".
+  - GEC's settings page (Space settings > Apps > "Drift Gate"): the heading, "Independent approval" and "Allow demo runs" (both on), no space choice, no error.
+  - GEC-6's panel loads without an error.
+  - `forge logs`, 20 minutes: only `record_job` attached lines; no `resolver_failed`, `record_page_*` or `context_search_failed`.
+- **Observation (not a defect).** GEC-6's panel still shows its old "Open the page" link next to the not-connected line: the run keeps the page link it stored while Confluence was connected.
+- **Reconnect** (about 18:05Z): `npx forge install -p Confluence -s one-atlas-ctzy.atlassian.net -e development --confirm-scopes --non-interactive` → "Install in Confluence complete!"; `forge install list`: the same installation `399f8f70`, Jira (required) and Confluence, major version 6, Up-to-date.
+- **After reconnecting:** GEC's settings page shows the space select with "Drift Gate records (DGR)" still chosen. GEC-8 "Attach a new record" → page 6062081 "Drift Gate record — GEC-8 — wave — 3d06ea74" linked ("Record page in Confluence: Open the page", web link), the not-connected line gone. The page says "Record version: 2", its previous digest (`0a613648...`) that of the Markdown-only version 1 written while Confluence was disconnected: the chain continues across the gap.
+
+**Not checked:** the bell notification of a mention (P3-4; seen in Task 3's site check), and the German UI.
+
+**Exit criterion of cut B: met.** Rows 2 to 9 are "ok", and the Jira-only check and the reconnect are "ok", under the two deviations above. Rows 1 and 10 belong to plan 4. Nothing needed a fix, so no code changed and nothing was deployed after 6.15.0. Not merged, not pushed; the coordinator asks the user about the merge.
