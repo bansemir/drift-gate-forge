@@ -17,7 +17,11 @@
 //   source over the bound;
 // - the answer is bounded: at most MAX_TOOL_FINDINGS findings, FAIL first, then REVIEW, then INFO,
 //   each group in the engine's order, with the total; every excerpt and detail text at most
-//   EXCERPT_KEEP code points (a longer one is cut and ends with CUT_MARK).
+//   EXCERPT_KEEP code points (a longer one is cut and ends with CUT_MARK);
+// - and (the cut B exit check, the Task 6 review's minor 3) the whole answer is at most
+//   MAX_ANSWER_BYTES as JSON: the findings that fit, in that order, each in full or compact (its texts
+//   cut to COMPACT_KEEP), with `findings_note` ("Shown N of M findings") whenever not every finding is
+//   listed.
 // Ruling F17: each source is at most MAX_SOURCE_CHARS characters (code points). The engine call is
 // synchronous and a few shapes cost worse than quadratic time (README, "What the caller must do"), and
 // an action has 55 seconds; the bound was measured on the site by the dev-only cost check
@@ -31,7 +35,7 @@ import type { Finding, FindingSeverity, Language, ObjectChange, ObjectCheck, Obj
 import { agentText, ruleTitle, type AgentText } from "../domain/agentViews";
 import { MAX_OBJ_NAME } from "../domain/inputs";
 import { actionLanguage } from "../domain/language";
-import { EXCERPT_KEEP, firstCodePoints } from "../domain/storageFit";
+import { EXCERPT_KEEP, firstCodePoints, jsonBytes } from "../domain/storageFit";
 import { failFirst, MAX_AGENT_FINDINGS } from "./agent";
 
 /**
@@ -48,8 +52,24 @@ import { failFirst, MAX_AGENT_FINDINGS } from "./agent";
 export const MAX_SOURCE_CHARS = 100_000;
 /** The most findings one answer lists (fail first); the total is given. The agent's bound (ruling F16). */
 export const MAX_TOOL_FINDINGS = MAX_AGENT_FINDINGS;
-/** What ends an excerpt or detail text that was cut to EXCERPT_KEEP code points. */
+/** What ends an excerpt or detail text that was cut to EXCERPT_KEEP (or COMPACT_KEEP) code points. */
 export const CUT_MARK = " [shortened]";
+
+/**
+ * The most UTF-8 bytes the answer of a single-object check has as JSON (the cut B exit check, the Task 6
+ * review's minor 3). Claude Code's documentation ("MCP output limits and warnings",
+ * https://code.claude.com/docs/en/mcp, read 2026-11-27): "the default maximum is 25,000 tokens"
+ * (MAX_MCP_OUTPUT_TOKENS), and a text result "longer than 50,000 characters" is saved to a file
+ * "whatever its token count"; above either the answer reaches the agent as a file. A token stands for
+ * at least one byte of text (byte-level tokenizers), and a character for at least one UTF-8 byte, so an
+ * answer of N bytes has at most N tokens and at most N characters. 20,000 bytes keep a margin of 5,000
+ * tokens for what the platform wraps around the answer. Measured on the site before this bound, an
+ * answer with 50 ordinary findings had 22,003 and 29,972 characters; such an answer now lists fewer
+ * findings, with the total and findings_note.
+ */
+export const MAX_ANSWER_BYTES = 20_000;
+/** The code points each text of a finding keeps when the finding does not fit the answer in full. */
+export const COMPACT_KEEP = 200;
 
 /** A finding of the single-object check: the brief's nine fields. */
 export interface ToolFinding {
@@ -66,7 +86,8 @@ export interface CheckObjectInput { objectType: unknown; objectName: unknown; ol
 export type CheckObjectAnswer =
   | {
     ok: true; object_type: ObjType; object_name: string; verdict: ObjectVerdict; change: ObjectChange; findings: ToolFinding[];
-    findings_total: number; findings_shown: number; scope_note: string; method_note: string;
+    /** `findings_note` is there only when findings_shown is less than findings_total (findingsNote). */
+    findings_total: number; findings_shown: number; findings_note?: string; scope_note: string; method_note: string;
   }
   | { ok: false; message: string };
 
@@ -108,10 +129,46 @@ export function nameTooLong(lang: Language): string {
 /** Whether `s` has more than `n` code points (in O(n), however long `s` is). */
 const longerThan = (s: string, n: number): boolean => firstCodePoints(s, n) !== null;
 
-/** `s` when it has at most EXCERPT_KEEP code points, else its start and CUT_MARK, EXCERPT_KEEP code points in all. */
-function cut(s: string): string {
-  if (!longerThan(s, EXCERPT_KEEP)) return s;
-  return firstCodePoints(s, EXCERPT_KEEP - CUT_MARK.length)! + CUT_MARK;
+/** `s` when it has at most `keep` code points, else its start and CUT_MARK, `keep` code points in all. */
+function cut(s: string, keep: number = EXCERPT_KEEP): string {
+  if (!longerThan(s, keep)) return s;
+  return firstCodePoints(s, keep - CUT_MARK.length)! + CUT_MARK;
+}
+
+/** The note of an answer that lists `shown` of `total` findings (the cut B exit check). */
+export function findingsNote(shown: number, total: number, lang: Language): string {
+  return lang === "de"
+    ? `${shown} von ${total} Befunden gezeigt, FAIL zuerst. Pr\u00fcfe das Objekt als Teil eines Archivpaars an einem Jira-Vorgang, um alle zu sehen.`
+    : `Shown ${shown} of ${total} findings, FAIL first. Check the object as part of an archive pair on a Jira work item to see all of them.`;
+}
+
+/** `f` compact: its detail and both excerpts cut to COMPACT_KEEP code points. */
+const compact = (f: ToolFinding): ToolFinding => ({
+  ...f, detail: cut(f.detail, COMPACT_KEEP), old_excerpt: cut(f.old_excerpt, COMPACT_KEEP), new_excerpt: cut(f.new_excerpt, COMPACT_KEEP),
+});
+
+/**
+ * The findings of `findings` that fit into an answer of at most `budget` bytes (jsonBytes) whose other
+ * fields take `baseBytes` (its empty findings list included): in the given order, each in full when it
+ * fits, else compact; the list ends at the first finding that fits in neither form, so it is always a
+ * prefix of `findings`. Each finding after the first adds one byte for its comma.
+ */
+export function fitFindings(baseBytes: number, findings: readonly ToolFinding[], budget: number = MAX_ANSWER_BYTES): ToolFinding[] {
+  const out: ToolFinding[] = [];
+  let used = baseBytes;
+  for (const f of findings) {
+    const comma = out.length === 0 ? 0 : 1;
+    let next = f;
+    let size = jsonBytes(next) + comma;
+    if (used + size > budget) {
+      next = compact(f);
+      size = jsonBytes(next) + comma;
+      if (used + size > budget) break;
+    }
+    out.push(next);
+    used += size;
+  }
+  return out;
 }
 
 function toolFinding(f: Finding, lang: Language): ToolFinding {
@@ -122,8 +179,11 @@ function toolFinding(f: Finding, lang: Language): ToolFinding {
   };
 }
 
-/** check-object: one source file of one object, old against new (see the header). */
-export function checkObjectTool(input: CheckObjectInput): CheckObjectAnswer {
+/**
+ * check-object: one source file of one object, old against new (see the header). `budget` is the
+ * answer's size in bytes (MAX_ANSWER_BYTES; the tests pass another to check the other bounds alone).
+ */
+export function checkObjectTool(input: CheckObjectInput, budget: number = MAX_ANSWER_BYTES): CheckObjectAnswer {
   const lang = actionLanguage(input.language);
   const refuse = (message: string): CheckObjectAnswer => ({ ok: false, message });
   const name = typeof input.objectName === "string" ? input.objectName.trim() : "";
@@ -144,12 +204,16 @@ export function checkObjectTool(input: CheckObjectInput): CheckObjectAnswer {
   }
   const o = check.object;
   const ordered = failFirst(o.findings);
-  const shown = ordered.slice(0, MAX_TOOL_FINDINGS);
-  return {
+  const candidates = ordered.slice(0, MAX_TOOL_FINDINGS).map((f) => toolFinding(f, lang));
+  const answer = (findings: ToolFinding[], note: string | null): CheckObjectAnswer => ({
     ok: true, object_type: o.obj_type, object_name: o.obj_name, verdict: o.verdict, change: o.change,
-    findings: shown.map((f) => toolFinding(f, lang)), findings_total: ordered.length, findings_shown: shown.length,
+    findings, findings_total: ordered.length, findings_shown: findings.length, ...(note === null ? {} : { findings_note: note }),
     scope_note: lang === "de" ? check.scope_note_de : check.scope_note_en, method_note: agentText(METHOD_NOTE, lang),
-  };
+  });
+  // the base reserves the longest note it can carry: findings_shown has at most as many digits as MAX_TOOL_FINDINGS
+  const base = jsonBytes(answer([], findingsNote(MAX_TOOL_FINDINGS, ordered.length, lang)));
+  const findings = fitFindings(base, candidates, budget);
+  return answer(findings, findings.length < ordered.length ? findingsNote(findings.length, ordered.length, lang) : null);
 }
 
 /** list-rules: the rules with a detector, in the catalog's order (the language input read through actionLanguage). */

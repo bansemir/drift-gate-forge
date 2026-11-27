@@ -9,7 +9,7 @@ import type { PermissionReadResult } from "../../src/app/adapters/jiraGateway";
 import { actorFor, contextOf, issueFromContext, languageOf, projectAdminFor, projectFromContext, type ResolverContext } from "../../src/app/forge/context";
 import { handler, INVALID_INPUT, MAX_COMMENT_INPUT, MAX_OBJ_NAME, resolverHandlers, type ResolverEnv } from "../../src/app/forge/resolvers";
 import { denyAllSearch } from "../../src/app/forge/deps";
-import { cqlForObject, jqlForObject } from "../../src/app/domain/search";
+import { cqlForObject, jqlForObject, MAX_TERM } from "../../src/app/domain/search";
 import { buildWaveConfig } from "../../src/app/domain/inputs";
 import type { AttachmentInfo } from "../../src/app/domain/types";
 import { fakeConfluence, fakeJira, fakeLog, fakeSearch, makeDeps, type FakeLog, type TestDeps } from "../../src/app/testing/fakes";
@@ -325,9 +325,14 @@ describe("payload validation", () => {
       expect(await h.getContext!({ payload, context: ctx() }), JSON.stringify(payload).slice(0, 80)).toEqual(INVALID_INPUT);
     }
     expect(deps.search.searched).toEqual([]);
-    // a name of exactly MAX_OBJ_NAME code points outside the BMP passes the validation, as for getObject (a letter, so it is searched)
+    // a name of exactly MAX_OBJ_NAME code points outside the BMP passes the validation, as for getObject; it
+    // is longer than MAX_TERM, so it is answered as not searched (cut B exit check), and nothing is searched
     const long = "\u{1D400}".repeat(MAX_OBJ_NAME);
-    expect(await h.getContext!({ payload: { objType: "CLAS", objName: long }, context: ctx() })).toMatchObject({ ok: true, context: { term: long } });
+    expect(await h.getContext!({ payload: { objType: "CLAS", objName: long }, context: ctx() })).toMatchObject({ ok: true, context: { term: null } });
+    expect(deps.search.searched).toEqual([]);
+    // a name within MAX_TERM is searched
+    const searched = "\u{1D400}".repeat(MAX_TERM);
+    expect(await h.getContext!({ payload: { objType: "CLAS", objName: searched }, context: ctx() })).toMatchObject({ ok: true, context: { term: searched } });
     // no permission read: the searches show only what the user may view
     expect(reads).toEqual([]);
   });

@@ -22,7 +22,7 @@ import type { ObjectContext } from "../../app/usecases/objectContext";
 import type { Call, ContextAnswer, DecideAnswer, ObjectAnswer } from "./api";
 import {
   browsePath, carriedText, COMMENT_MAX, contextView, decideArea, inputValue, DECISION_STATES, findingDocs, locationText, matchKey, objectSubline, refusalKey,
-  severityAppearance, severityKey, siteLink, type T, verdictAppearance, verdictKey,
+  selfApprovalText, severityAppearance, severityKey, siteLink, type T, verdictAppearance, verdictKey,
 } from "./view";
 
 const card = xcss({
@@ -160,18 +160,20 @@ export function ObjectModal({ run, object, call, t, locale, lang, onClose, onDec
 }
 
 /**
- * A decision, its person and time, its comment, the self-approval mark, and (plan 3, Task 5, ruling
- * F14) the mark of a decision carried over from an earlier run.
+ * A decision, its person and time, its comment, the self-approval mark (for a carried decision the run
+ * it was made in: selfApprovalText), and (plan 3, Task 5, ruling F14) the mark of a decision carried
+ * over from an earlier run.
  */
 export function DecisionLine({ d, t, locale }: { d: Pick<Decision, "decision" | "accountId" | "decidedAt" | "comment" | "selfApproval" | "carriedFrom">; t: T; locale: string }) {
   const carried = carriedText(d.carriedFrom, t);
+  const self = selfApprovalText(d, t);
   return (
     <Stack space="space.050">
       <Inline space="space.100" alignBlock="center" shouldWrap>
         <Lozenge appearance={DECISION_STATES[d.decision] ?? "neutral"}>{t(`decision.${d.decision}`)}</Lozenge>
         <Text size="small">{fmt(t("detail.decided_at"), { time: formatTime(d.decidedAt, locale) })}</Text>
         {d.accountId !== "" && <User accountId={d.accountId} />}
-        {d.selfApproval && <Text size="small" color="color.text.subtle">{t("notice.self_approval")}</Text>}
+        {self !== null && <Text size="small" color="color.text.subtle">{self}</Text>}
         {carried !== null && <Text size="small" color="color.text.subtle">{carried}</Text>}
       </Inline>
       {d.comment !== "" && <Text size="small">{d.comment}</Text>}

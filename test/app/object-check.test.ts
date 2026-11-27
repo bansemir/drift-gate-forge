@@ -5,8 +5,8 @@ import { describe, expect, test } from "vitest";
 import { checkObjectPair, DRIFT_RULES, EngineInputError } from "../../src/engine";
 import { EXCERPT_KEEP } from "../../src/app/domain/storageFit";
 import {
-  checkObjectTool, CUT_MARK, listRulesTool, MAX_SOURCE_CHARS, MAX_TOOL_FINDINGS, METHOD_NOTE, NAME_REQUIRED, nameTooLong, rulesAnswer, RULES_NOTE,
-  tooLarge, type ToolFinding,
+  checkObjectTool, COMPACT_KEEP, CUT_MARK, fitFindings, listRulesTool, MAX_ANSWER_BYTES, MAX_SOURCE_CHARS, MAX_TOOL_FINDINGS, METHOD_NOTE, NAME_REQUIRED,
+  nameTooLong, rulesAnswer, RULES_NOTE, tooLarge, type ToolFinding,
 } from "../../src/app/usecases/objectCheck";
 import { MAX_OBJ_NAME } from "../../src/app/domain/inputs";
 
@@ -162,14 +162,23 @@ describe("the answer (ruling F16)", () => {
     const forms = (p: string) => Array.from({ length: 3 }, (_, j) => `FORM ${p}${j}.\n  lv = ${j}.\n  WRITE lv.\nENDFORM.\n`).join("");
     const lines = (n: number, sup: boolean) => Array.from({ length: n }, (_, i) => (sup ? `lv = ${i}. "#EC CI_NOORDER\n` : `lv = ${i}.\n`)).join("");
     // three renamed FORMs (REVIEW) before 60 new suppressions (FAIL)
-    const r = checkObjectTool({
+    const input = {
       objectType: "PROG", objectName: "z", oldSource: `REPORT z.\nDATA lv TYPE i.\n${forms("f")}${lines(60, false)}`, newSource: `REPORT z.\nDATA lv TYPE i.\n${forms("g")}${lines(60, true)}`,
-    });
+    };
+    // the count bound alone, without the size budget (cut B exit check)
+    const r = checkObjectTool(input, Number.POSITIVE_INFINITY);
     if (!r.ok) throw new Error(r.message);
     expect(r.findings_total).toBe(63);
     expect(r.findings_shown).toBe(MAX_TOOL_FINDINGS);
     expect(r.findings).toHaveLength(MAX_TOOL_FINDINGS);
     expect(r.findings.every((f) => f.severity === "fail")).toBe(true);
+    expect(r.findings_note).toBe("Shown 50 of 63 findings, FAIL first. Check the object as part of an archive pair on a Jira work item to see all of them.");
+    // with the budget, 50 such findings (about 430 bytes each) do not all fit: fewer, still FAIL first
+    const b = checkObjectTool(input);
+    if (!b.ok) throw new Error(b.message);
+    expect(b.findings_shown).toBeLessThan(MAX_TOOL_FINDINGS);
+    expect(b.findings).toEqual(r.findings.slice(0, b.findings_shown));
+    expect(b.findings_note).toBe(`Shown ${b.findings_shown} of 63 findings, FAIL first. Check the object as part of an archive pair on a Jira work item to see all of them.`);
   });
 
   test("every excerpt and detail text is at most EXCERPT_KEEP code points; a cut one ends with the mark", () => {
@@ -194,6 +203,80 @@ describe("the answer (ruling F16)", () => {
     const copy = { ...input };
     expect(checkObjectTool(input)).toEqual(checkObjectTool(input));
     expect(input).toEqual(copy);
+  });
+});
+
+// cut B exit check (the Task 6 review's minor 3): the answer had per-field bounds only, about 300,000
+// code points in the worst case, while Claude Code hands an MCP tool answer above 25,000 tokens (its
+// default) or 50,000 characters over as a file. The answer now has a total budget in UTF-8 bytes.
+describe("the answer's total size (MAX_ANSWER_BYTES)", () => {
+  /** A finding of the tool's shape with `text` as its detail and both excerpts. */
+  const synthetic = (i: number, text: string): ToolFinding => ({
+    rule_id: "DR-SUP-001", severity: "fail", title: "New check suppression added", detail: text, file: "src/z.prog.abap",
+    line_start: i, line_end: i, old_excerpt: text, new_excerpt: text,
+  });
+  const bytes = (v: unknown): number => new TextEncoder().encode(JSON.stringify(v)).length;
+
+  test("the budget is 20,000 bytes and a compact finding keeps 200 code points of each text", () => {
+    expect(MAX_ANSWER_BYTES).toBe(20_000);
+    expect(COMPACT_KEEP).toBe(200);
+  });
+
+  test("fitFindings keeps a prefix in order, each in full while it fits, else compact; it stops at the first that fits in neither", () => {
+    const small = [1, 2, 3].map((i) => synthetic(i, "x"));
+    expect(fitFindings(100, small, 100_000)).toEqual(small);
+    // exactly at the budget: base + the findings + the commas between them
+    const exact = 100 + small.reduce((n, f) => n + bytes(f), 0) + 2;
+    expect(fitFindings(100, small, exact)).toEqual(small);
+    expect(fitFindings(100, small, exact - 1)).toHaveLength(2);
+    // a finding too large in full is shown compact, its texts cut with the mark; the next small one still follows
+    const huge = synthetic(1, "\u0001".repeat(EXCERPT_KEEP));
+    expect(bytes(huge)).toBeGreaterThan(MAX_ANSWER_BYTES);
+    const fitted = fitFindings(1_000, [huge, synthetic(2, "y")]);
+    expect(fitted).toHaveLength(2);
+    for (const s of [fitted[0]!.detail, fitted[0]!.old_excerpt, fitted[0]!.new_excerpt]) {
+      expect(Array.from(s)).toHaveLength(COMPACT_KEEP);
+      expect(s.endsWith(CUT_MARK)).toBe(true);
+    }
+    expect(fitted[0]).toMatchObject({ rule_id: "DR-SUP-001", line_start: 1, file: "src/z.prog.abap" });
+    expect(fitted[1]).toEqual(synthetic(2, "y"));
+    // nothing fits: no finding at all, never a later one out of order
+    expect(fitFindings(MAX_ANSWER_BYTES, [huge, synthetic(2, "y")])).toEqual([]);
+  });
+
+  test("an answer with many long findings stays within the budget, FAIL first, with the total and a note", () => {
+    const stmt = (i: number) => `AUTHORITY-CHECK OBJECT 'Z${i}' ID 'ACTVT' FIELD '${"\u00e4".repeat(1_900)}'.\n`;
+    const old = `REPORT z.\n${Array.from({ length: 30 }, (_, i) => stmt(i)).join("")}WRITE 'x'.\n`;
+    const r = checkObjectTool({ objectType: "PROG", objectName: "z", oldSource: old, newSource: "REPORT z.\nWRITE 'x'.\n" });
+    if (!r.ok) throw new Error(r.message);
+    expect(bytes(r)).toBeLessThanOrEqual(MAX_ANSWER_BYTES);
+    expect(r.findings_total).toBe(30);
+    expect(r.findings_shown).toBe(r.findings.length);
+    expect(r.findings_shown).toBeGreaterThan(0);
+    expect(r.findings_shown).toBeLessThan(30);
+    expect(r.findings_note).toBe(`Shown ${r.findings_shown} of 30 findings, FAIL first. Check the object as part of an archive pair on a Jira work item to see all of them.`);
+    // the shown findings are the first ones of the fail-first order
+    const all = checkObjectPair("PROG", "z", old, "REPORT z.\nWRITE 'x'.\n").object.findings;
+    expect(r.findings.map((f) => f.line_start)).toEqual(all.slice(0, r.findings_shown).map((f) => f.evidence.line_start));
+    const de = checkObjectTool({ objectType: "PROG", objectName: "z", oldSource: old, newSource: "REPORT z.\nWRITE 'x'.\n", language: "de" });
+    if (!de.ok) throw new Error(de.message);
+    expect(bytes(de)).toBeLessThanOrEqual(MAX_ANSWER_BYTES);
+    expect(de.findings_note).toBe(`${de.findings_shown} von 30 Befunden gezeigt, FAIL zuerst. Pr\u00fcfe das Objekt als Teil eines Archivpaars an einem Jira-Vorgang, um alle zu sehen.`);
+  });
+
+  test("an answer that shows every finding has no note", () => {
+    const r = checkObjectTool({ objectType: "PROG", objectName: "zdemo", oldSource: OLD, newSource: NEW });
+    if (!r.ok) throw new Error(r.message);
+    expect(r.findings_shown).toBe(r.findings_total);
+    expect("findings_note" in r).toBe(false);
+  });
+
+  test("the answer without findings fits the budget even for the longest name the tool takes", () => {
+    const name = "Z".repeat(MAX_OBJ_NAME);
+    const r = checkObjectTool({ objectType: "PROG", objectName: name, oldSource: OLD, newSource: NEW });
+    if (!r.ok) throw new Error(r.message);
+    expect(bytes(r)).toBeLessThanOrEqual(MAX_ANSWER_BYTES);
+    expect(r.findings_shown).toBeGreaterThan(0);
   });
 });
 
@@ -231,6 +314,9 @@ describe("the open skill file for coding agents (docs/skill/drift-gate/SKILL.md,
     expect(flat).toContain("**REVIEW**: you may report the change as done only together with the findings and the statement that a person must decide");
     expect(flat).toContain("**PASS**: report that no rule found drift in this file. Never say that the change is correct");
     expect(flat).toContain("You cannot approve anything. Approval happens in Jira");
+    // the Task 6 review's minor 1 (cut B exit check): an answer without a verdict is no check
+    expect(flat).toContain("if `check-object` answers `ok: false`");
+    expect(flat).toContain("or the call fails (for example on its time limit), the object was not checked. Tell the user the message, do not report the change as done or as checked, and point to an archive pair on the Jira work item.");
     expect(flat).toContain(METHOD_NOTE.en.replace("Deterministic heuristic audit with REVIEW escalation. ", ""));
     expect(flat).toContain("deterministic heuristic audit with REVIEW escalation");
     // the bound as the tool applies it (ruling P3-6)

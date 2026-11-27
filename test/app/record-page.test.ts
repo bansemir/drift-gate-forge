@@ -4,7 +4,7 @@ import { SaxesParser } from "saxes";
 import { describe, expect, test } from "vitest";
 import { buildRecordMarkdown, buildRecordModel } from "../../src/app/domain/record";
 import type { RecordOptions } from "../../src/app/domain/record";
-import { buildRecordPage, cdata, MAX_PAGE_REQUEST_BYTES, PAGE_STYLE, pageRequestBytes, recordTitle, xmlEscape } from "../../src/app/domain/recordPage";
+import { buildRecordPage, cdata, MAX_PAGE_REQUEST_BYTES, MAX_TITLE_UNITS, PAGE_STYLE, pageRequestBytes, recordTitle, xmlEscape } from "../../src/app/domain/recordPage";
 import type { PageStyle, RecordPage } from "../../src/app/domain/recordPage";
 import { fitHeaderForStorage } from "../../src/app/domain/storageFit";
 import type { Decision, ObjectResult, Run } from "../../src/app/domain/types";
@@ -457,6 +457,36 @@ describe("the page's content", () => {
 
   test("the title: one line, no bidi control, no code point XML or Confluence cannot hold", () => {
     expect(recordTitle({ ...run, config: { ...run.config, wave_name: "W\u202eave\tx\ny" + CONTROL } })).toBe("Drift Gate record \u2014 SAP-7 \u2014 Wave x y\ufffd \u2014 01234567");
+  });
+
+  // cut B exit check (the Task 3 review's minor): the wave name's bound counts code points (inputs.ts), so
+  // 120 characters outside the BMP are 240 UTF-16 code units, and the title could pass Confluence's 255
+  const loneSurrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+  test("the title is bounded in UTF-16 code units, the wave name cut first, never inside a surrogate pair", () => {
+    expect(MAX_TITLE_UNITS).toBe(255);
+    const title = (wave_name: string, issueKey = "SAP-7") => recordTitle({ ...run, issueKey, config: { ...run.config, wave_name } });
+    const astral = "\u{1F600}".repeat(120);
+    const t = title(astral);
+    expect(t.length).toBeLessThanOrEqual(MAX_TITLE_UNITS);
+    // 34 fixed units and the key's 5 leave 216 for the wave name: 107 pairs and the ellipsis (215 would split a pair)
+    expect(t).toBe(`Drift Gate record \u2014 SAP-7 \u2014 ${"\u{1F600}".repeat(107)}\u2026 \u2014 01234567`);
+    expect(t).not.toMatch(loneSurrogate);
+    // a title within the bound is unchanged: 120 ASCII characters
+    const ascii = "W".repeat(120);
+    expect(title(ascii)).toBe(`Drift Gate record \u2014 SAP-7 \u2014 ${ascii} \u2014 01234567`);
+    // exactly at the bound: kept; one unit more: cut
+    const fits = "w".repeat(MAX_TITLE_UNITS - 39);
+    expect(title(fits).length).toBe(MAX_TITLE_UNITS);
+    expect(title(fits)).toContain(fits);
+    expect(title(`${fits}x`)).toBe(`Drift Gate record \u2014 SAP-7 \u2014 ${"w".repeat(MAX_TITLE_UNITS - 40)}\u2026 \u2014 01234567`);
+    // a key too long for any wave name is cut as well; the run id stays, so one run keeps one title
+    const longKey = `${"K".repeat(300)}-1`;
+    const k = title(astral, longKey);
+    expect(k.length).toBeLessThanOrEqual(MAX_TITLE_UNITS);
+    expect(k.startsWith("Drift Gate record \u2014 KKK")).toBe(true);
+    expect(k.endsWith(" \u2014 01234567")).toBe(true);
+    expect(k).not.toMatch(loneSurrogate);
+    expect(title(astral, longKey)).toBe(k);
   });
 });
 

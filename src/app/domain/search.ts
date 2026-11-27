@@ -26,6 +26,15 @@ import type { ObjType } from "../../engine";
 /** The fewest code points a search term has: a shorter name would match too much to be context. */
 export const MIN_TERM = 4;
 
+/**
+ * The most code points a search term has (cut B exit check, the Task 4 review's minor): a longer name is
+ * not searched at all, and never cut, since a cut term would search for another name. An object name
+ * may have up to MAX_OBJ_NAME (1,024) code points (inputs.ts), which would make a CQL query string of
+ * about 12 KB; 120 is the bound of a wave name too (inputs.ts MAX_WAVE_NAME), and well above the at most
+ * 40 characters of an ABAP object name, its namespace included.
+ */
+export const MAX_TERM = 120;
+
 /** Characters no query carries: the two that end a literal or a phrase, and control, format and line-separator characters. */
 const DROPPED = /["\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 /** A term that names something: at least one letter or digit (punctuation alone finds nothing a person could mean). */
@@ -64,13 +73,14 @@ const phrase = (term: string): string => literal(`"${clean(term)}"`);
 /**
  * The term an object's context searches for: the name without double quotes, backslashes and
  * control, format or line-separator characters, trimmed. Null for UNKNOWN (a file, not an object), for
- * a term shorter than MIN_TERM code points, and for a term without a letter or a digit: nothing is
- * searched then.
+ * a term shorter than MIN_TERM or longer than MAX_TERM code points, and for a term without a letter or
+ * a digit: nothing is searched then. A long term is never cut.
  */
 export function searchTerm(objType: ObjType, objName: string): string | null {
   if (objType === "UNKNOWN") return null;
   const term = clean(objName).trim();
-  if (Array.from(term).length < MIN_TERM || !NAMES_SOMETHING.test(term)) return null;
+  const length = Array.from(term).length;
+  if (length < MIN_TERM || length > MAX_TERM || !NAMES_SOMETHING.test(term)) return null;
   return term;
 }
 

@@ -10,7 +10,7 @@
 import { NeedsAuthenticationError, type APIResponse } from "@forge/api";
 import { describe, expect, test } from "vitest";
 import { ForgeUserSearch } from "../../src/app/adapters/userSearch";
-import { cqlForObject, excludedPageIds, jqlForObject, MAX_EXCLUDED_PAGES, MIN_TERM, searchTerm } from "../../src/app/domain/search";
+import { cqlForObject, excludedPageIds, jqlForObject, MAX_EXCLUDED_PAGES, MAX_TERM, MIN_TERM, searchTerm } from "../../src/app/domain/search";
 import type { IssueRef, Run } from "../../src/app/domain/types";
 import { isConsentMissing, noUserError, type UserSearch } from "../../src/app/ports";
 import { fakeConfluence, fakeSearch, makeDeps, type TestDeps } from "../../src/app/testing/fakes";
@@ -127,6 +127,21 @@ describe("the search term and the queries (domain/search.ts)", () => {
     expect(searchTerm("CLAS", "/_/_/")).toBeNull();
     expect(searchTerm("FUGR", "/NSP/FG")).toBe("/NSP/FG");
     expect(searchTerm("INTF", "  ZIF_A  ")).toBe("ZIF_A");
+  });
+
+  test("a term above MAX_TERM code points is not searched, and never cut (cut B exit check, the Task 4 review's minor)", () => {
+    expect(MAX_TERM).toBe(120);
+    const at = `Z${"A".repeat(MAX_TERM - 1)}`;
+    expect(searchTerm("CLAS", at)).toBe(at);
+    expect(searchTerm("CLAS", `${at}B`)).toBeNull();
+    // the length counts code points after cleaning: an astral character is one, a dropped quote none
+    const astral = `Z${cp(0x1f600).repeat(MAX_TERM - 1)}`;
+    expect(searchTerm("CLAS", astral)).toBe(astral);
+    expect(searchTerm("CLAS", `${astral}${cp(0x1f600)}`)).toBeNull();
+    expect(searchTerm("CLAS", `"${at}"`)).toBe(at);
+    expect(searchTerm("CLAS", `  ${at}  `)).toBe(at);
+    // the app's longest object name (MAX_OBJ_NAME, 1,024 code points) is not searched
+    expect(searchTerm("CLAS", "Z".repeat(1024))).toBeNull();
   });
 
   test("control, format and line-separator characters never reach a query", () => {
@@ -269,7 +284,7 @@ describe("getObjectContext (usecases/objectContext.ts)", () => {
   });
 
   test("short names, punctuation-only names and unknown types search nothing", async () => {
-    for (const [type, name] of [["PROG", "ZX"], ["CLAS", "////"], ["UNKNOWN", "src/zcl_pm_util.clas.abap"], ["PROG", ""]] as const) {
+    for (const [type, name] of [["PROG", "ZX"], ["CLAS", "////"], ["UNKNOWN", "src/zcl_pm_util.clas.abap"], ["PROG", ""], ["CLAS", "Z".repeat(MAX_TERM + 1)]] as const) {
       const deps = makeDeps({ search: fakeSearch({ issues: HITS, pages: PAGES }), confluence: fakeConfluence({ connected: true }) });
       expect(await getObjectContext(deps, issue, type, name)).toEqual({
         ok: true, context: { term: null, issues: [], pages: [], confluence: "connected", jira: "ok" },

@@ -302,7 +302,7 @@ async function writeRecordPage(deps: Deps, job: PageJob): Promise<PageOutcome> {
     }
     title = page.title;
     notice = LEVEL_NOTICE[page.level];
-    ref = await putRecordPage(deps, run, spaceId, page.title, page.body, versionMessage(run, deps.clock.now()));
+    ref = await putRecordPage(deps, at, run, page.title, page.body, versionMessage(run, deps.clock.now()));
   } catch (err) {
     deps.log.error("record_page_failed", { ...at, pageId: run.recordPageId ?? "", ...errorFields(err) });
     return { ref: null, notice: "confluence_failed" };
@@ -326,23 +326,51 @@ function statusOf(err: unknown): number | null {
   return typeof status === "number" ? status : null;
 }
 
+/** Where a page write happens, as its log lines name it: the run, the work item's key, the job and the space. */
+interface PageAt { runId: string; issueKey: string; jobId: string; spaceId: string }
+
 /**
  * Writes the page and answers it (ruling F9). A run that links a page updates it; a page that answers
  * 404 (deleted, or no longer visible to the app) is created again, and any other failure of the update
- * is thrown, so that the run keeps linking its page. A run without a page creates one in `spaceId`.
+ * is thrown, so that the run keeps linking its page. A run without a page creates one in `at.spaceId`.
  * When the create fails, a current page of the same title in the space is looked up (titles are unique
  * in a space: a page whose id was never stored, or another record job's) and updated; when there is
  * none, or the lookup fails, the create's error is thrown.
+ *
+ * A run whose own page cannot be found or edited stays on `confluence_failed` at every record, and no
+ * restore is attempted (cut B exit check, the Task 3 review's minor; SETUP's Known limits): a page whose
+ * update fails other than with 404 (`not_editable`, for example when a space change took the app's
+ * permission there; a passing failure is logged the same way), or one that is gone (a 404: deleted,
+ * trashed or archived) when no page could be written in its place (`not_found`, for example while a
+ * trashed page still holds the title). Each case logs `record_page_unreachable` with
+ * the run, the job, the space, the page id, the reason and the error's kind only (safeErrorFields),
+ * never a title or an error message, which can quote the wave name.
  */
-async function putRecordPage(deps: Deps, run: Run, spaceId: string, title: string, body: string, message: string): Promise<PageRef> {
-  if (run.recordPageId !== null && run.recordPageId !== "") {
+async function putRecordPage(deps: Deps, at: PageAt, run: Run, title: string, body: string, message: string): Promise<PageRef> {
+  const own = run.recordPageId !== null && run.recordPageId !== "" ? run.recordPageId : null;
+  const unreachable = (reason: "not_editable" | "not_found", err: unknown): void =>
+    deps.log.error("record_page_unreachable", { ...at, pageId: own ?? "", reason, ...safeErrorFields(err) });
+  if (own !== null) {
     try {
-      return await deps.confluence.updatePage(run.recordPageId, title, body, message);
+      return await deps.confluence.updatePage(own, title, body, message);
     } catch (err) {
-      if (statusOf(err) !== 404) throw err;
-      deps.log.error("record_page_gone", { runId: run.id, pageId: run.recordPageId, ...errorFields(err) });
+      if (statusOf(err) !== 404) {
+        unreachable("not_editable", err);
+        throw err;
+      }
+      deps.log.error("record_page_gone", { runId: run.id, pageId: own, ...errorFields(err) });
     }
   }
+  try {
+    return await createOrFind(deps, at.spaceId, title, body, message);
+  } catch (err) {
+    if (own !== null) unreachable("not_found", err);
+    throw err;
+  }
+}
+
+/** Creates the page in `spaceId`; when that fails, updates a current page of the same title there, else throws the create's error (putRecordPage). */
+async function createOrFind(deps: Deps, spaceId: string, title: string, body: string, message: string): Promise<PageRef> {
   try {
     return await deps.confluence.createPage(spaceId, title, body);
   } catch (createError) {

@@ -663,6 +663,77 @@ describe("the record page in Confluence (plan 3, Task 3)", () => {
     expect(await deps.store.getRun(runId)).toMatchObject({ recordPageId: page.id, recordPageUrl: page.url, recordNotice: "confluence_failed" });
   });
 
+  // cut B exit check (the Task 3 review's minor): a run whose page cannot be found or edited stays on
+  // confluence_failed at every record; no restore is built (SETUP's Known limits), but the log names the
+  // case with its own event, without customer text (no title, wave name or error message)
+  const unreachable = (deps: TestDeps) => deps.log.entries.filter((e) => e.event === "record_page_unreachable");
+
+  test("a run's page that can no longer be edited (for example after a space change) logs record_page_unreachable, not_editable", async () => {
+    const deps = confluenceDeps();
+    await chooseSpace(deps, "s1");
+    const { runId } = await demoDone(1, deps);
+    await exportRecord(deps, runId, "en", "job-1");
+    const page = deps.confluence.created[0]!;
+    expect(unreachable(deps)).toEqual([]);
+    await chooseSpace(deps, "s2");
+    deps.confluence.updatePage = async (_id, title) => {
+      throw Object.assign(new Error(`Confluence update of page "${title}": HTTP 403 not permitted for ZCL_SECRET_NAME`), { status: 403 });
+    };
+    await exportRecord(deps, runId, "en", "job-2");
+    expect(await deps.store.getRun(runId)).toMatchObject({ recordPageId: page.id, recordNotice: "confluence_failed" });
+    expect(unreachable(deps)).toEqual([{
+      event: "record_page_unreachable",
+      fields: { runId, issueKey: "SAP-1", jobId: "job-2", spaceId: "s2", pageId: page.id, reason: "not_editable", errorName: "Error", status: "403", errorCode: "" },
+    }]);
+    expect(JSON.stringify(unreachable(deps))).not.toContain("ZCL_SECRET_NAME");
+    expect(JSON.stringify(unreachable(deps))).not.toContain(page.title);
+  });
+
+  test("a run's page that is gone and whose title is still taken (a trashed or archived page) logs record_page_unreachable, not_found, at every record", async () => {
+    const deps = confluenceDeps();
+    await chooseSpace(deps, "s1");
+    const { runId } = await demoDone(1, deps);
+    await exportRecord(deps, runId, "en", "job-1");
+    const page = deps.confluence.created[0]!;
+    // the adapter answers 404 for a page that is not current; Confluence keeps the trashed page's title,
+    // so the create is refused; the lookup finds current pages only
+    deps.confluence.updatePage = async (id) => {
+      throw Object.assign(new Error(`Confluence page ${id} is trashed`), { status: 404 });
+    };
+    deps.confluence.createPage = async (_space, title) => {
+      throw Object.assign(new Error(`A page titled "${title}" already exists (ZCL_SECRET_NAME)`), { status: 400 });
+    };
+    deps.confluence.findPageByTitle = async () => null;
+    for (const job of ["job-2", "job-3"]) await exportRecord(deps, runId, "en", job);
+    expect(await deps.store.getRun(runId)).toMatchObject({ recordPageId: page.id, recordNotice: "confluence_failed" });
+    expect(unreachable(deps).map((e) => e.fields)).toEqual(["job-2", "job-3"].map((jobId) => ({
+      runId, issueKey: "SAP-1", jobId, spaceId: "s1", pageId: page.id, reason: "not_found", errorName: "Error", status: "400", errorCode: "",
+    })));
+    expect(JSON.stringify(unreachable(deps))).not.toContain("ZCL_SECRET_NAME");
+    expect(JSON.stringify(unreachable(deps))).not.toContain(page.title);
+    // the general failure line and the 404's own line stay as before
+    expect(deps.log.entries.filter((e) => e.event === "record_page_gone")).toHaveLength(2);
+    expect(deps.log.entries.filter((e) => e.event === "record_page_failed")).toHaveLength(2);
+  });
+
+  test("no record_page_unreachable when the run has no page yet, or when its gone page is written again", async () => {
+    const failing = confluenceDeps({ failCreate: true });
+    await chooseSpace(failing, "s1");
+    const { runId } = await demoDone(1, failing);
+    await exportRecord(failing, runId, "en");
+    expect((await failing.store.getRun(runId))!.recordNotice).toBe("confluence_failed");
+    expect(unreachable(failing)).toEqual([]);
+
+    const deps = confluenceDeps();
+    await chooseSpace(deps, "s1");
+    const other = (await demoDone(1, deps)).runId;
+    await exportRecord(deps, other, "en");
+    deps.confluence.remove(deps.confluence.created[0]!.id);
+    await exportRecord(deps, other, "en");
+    expect((await deps.store.getRun(other))!.recordNotice).toBe("");
+    expect(unreachable(deps)).toEqual([]);
+  });
+
   test("a link that cannot be written keeps the page and says so; the next success clears the notice", async () => {
     const deps = confluenceDeps();
     await chooseSpace(deps, "s1");

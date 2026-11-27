@@ -64,7 +64,7 @@ The demo runs the same audit on bundled sample archives of a fictional plant-mai
    - If the agent says it could not verify your access, see Troubleshooting.
 6. Back in the panel, select "Run the demo (step 2: corrected code)".
    - Expected: "BLOCKED" with "Blocked: 1 review(s) waiting for a decision.", "Demo step 2", and the summary "11 object(s): 0 FAIL · 2 REVIEW · 9 PASS".
-   - The row of `ZCL_PM_UTIL` shows "APPROVED" and "self-approval", and under its name "carried over from run" with eight characters: the first eight characters of step 1's run id. The object and its findings did not change, so the decision from step 1 carries over. Its "Details" show the decision with the same mark.
+   - The row of `ZCL_PM_UTIL` shows "APPROVED" and "self-approval", and under its name "carried over from run" with eight characters: the first eight characters of step 1's run id. The object and its findings did not change, so the decision from step 1 carries over. Its "Details" show the decision with the same mark, and "Self-approval in run" with the same eight characters: the self-approval was made in step 1.
    - Without a decision in step 1, both REVIEW objects wait: "Blocked: 2 review(s) waiting for a decision."
 7. Approve the other REVIEW object: select "Details" in the row of `ZCL_PM_LOCK_MGR`, optionally write a "Comment (optional)", select "Approve".
    - Expected: "Decision recorded for ZCL_PM_LOCK_MGR: APPROVED." The row shows "APPROVED" and "self-approval".
@@ -72,6 +72,7 @@ The demo runs the same audit on bundled sample archives of a fictional plant-mai
 8. Under "Acceptance record", select "Attach the acceptance record".
    - Expected: "The record is being written and attached to this work item. The link appears here when it is ready." Then "The acceptance record is attached to this work item." and "Attached record:" with a file named `drift-gate-record-` and eight characters, ending in `.md`.
    - The file is also in the work item's attachments. It lists the run, the gate status, the decisions with the people who made them, the hashes of both archives and the engine's report. The carried decision's note reads "carried over from run" and step 1's full run id.
+   - Under "Record data" it shows "Record version: 1", its "Record digest (SHA-256)" and "Previous record digest: none, this is the first version". Attaching the record again writes version 2, whose previous record digest is version 1's (see Known limits, "The acceptance record").
 
 ## Block a workflow transition
 
@@ -135,25 +136,42 @@ What the panel tells you about your pair:
 - An archive the app cannot use (not a .zip file, larger than 20 MiB, or unreadable): the panel refuses the start, or the run fails, and the panel says what to do.
 - Files of types the audit does not cover are listed with the type "UNKNOWN" and "not audited". They need no decision.
 
+## The Context tab
+
+In an object's "Details", the tab "Context" shows where else the object is mentioned: other work items and Confluence pages whose text names the object, at most five of each. Work items come most recently updated first, with their key, summary, status and "updated" time; pages with their title and "updated" time. Each link opens in a new tab. The tab shows no page content.
+
+- It searches with your own permissions: only work items and pages you may view appear ("Searched with your permissions ..."). New content can take a minute to be found.
+- The work item itself is left out, and so are its own record pages in Confluence: the panel and the "History" tab show them already. Record pages of other work items stay, since another acceptance touched the same object.
+- Without Confluence it says "Confluence is not connected to this app, so no pages are searched." and still lists the work items.
+- A name shorter than four or longer than 120 characters, a name without a letter or digit, and an entry that is not an ABAP object (type "UNKNOWN") are not searched; the tab says so.
+
 ## Connect Confluence (optional)
 
-The acceptance record is always attached to the work item as a Markdown file. With Confluence, the app also writes it as a Confluence page:
+The acceptance record is always attached to the work item as a Markdown file. With Confluence, the app also writes it as a Confluence page, and the Context tab also searches Confluence pages.
 
-1. A site admin connects Confluence to the app's installation.
+1. A site admin connects Confluence to the app. Atlassian's documentation lets an admin choose the Atlassian apps an app connects to when installing it, and change these connections later under Atlassian Administration > Apps > Sites > your site > "Connected apps". The app's permissions already include the Confluence ones (see Install).
+   - On the development installation used to build the app, Confluence was connected with Atlassian's command-line tool (`forge install -p Confluence`), not through Atlassian Administration.
+   - Expected: on a work item, the record section no longer says "Confluence is not connected to this app."; instead it says "No Confluence space is chosen for this project, so the record is the Markdown file alone." until step 2 is done.
 2. A project admin opens Space settings > Apps > "Drift Gate" and chooses a space under "Confluence space for the acceptance record". The list holds the spaces that person may view; a space is saved only if that person may also create pages in it ("You may not create pages in this space." otherwise).
    - Expected: "Saved: records go to the Confluence space ...".
+   - Choose the space with care. Everyone who may read it can read the record pages, code excerpts included (see "What the app stores"). Its editors can change the pages; each page's history is the record's trail. In a space with restricted access, give the app permission to add pages there (see Known limits, "The record page in Confluence").
+   - To stop writing pages, choose "No space: the record is the Markdown file alone".
 3. On a work item with a finished run, select "Attach the acceptance record".
    - Expected: the record section shows the attached file and "Record page in Confluence:" with a link to the page. The work item links to the page.
 4. Attach the record again after further decisions.
    - Expected: the same page, with a new version in its page history.
 
-Without a chosen space, the panel says "No Confluence space is chosen for this project, so the record is the Markdown file alone."
+Without Confluence the app works with Jira alone:
+
+- The record is the Markdown file alone. The record section says "Confluence is not connected to this app. The record is attached to the work item as a Markdown file."
+- The Context tab says "Confluence is not connected to this app, so no pages are searched." and lists the work items.
+- The settings page shows the two toggles and no space choice.
 
 ## Use the tools from an MCP client (optional)
 
 Drift Gate offers its seven read-only tools to AI clients outside Atlassian that speak the Model Context Protocol (MCP), such as Claude Code, through Atlassian's `rovo:mcp` module (in Preview). Inside Jira, the Rovo agent answers questions about the results without any of this.
 
-**Not tested end to end yet.** Atlassian lets an admin turn the tools on only for an app that is shared, that is, installed from its installation link out of the production environment. On the development installation used to build the app, Atlassian Administration shows no Tools tab ("Enable app sharing to see all details … sharing is disabled"), and the client's sign-in offers no site to choose. The live test follows with the shared version (plan 4 of the build). The steps below follow Atlassian's documentation.
+**Not tested end to end yet.** Atlassian lets an admin turn the tools on only for an app that is shared, that is, installed from its installation link out of the production environment. On the development installation used to build the app, Atlassian Administration shows no Tools tab ("Enable app sharing to see all details … sharing is disabled"), and the client's sign-in offers no site to choose. The live test follows with the shared version of the app. The steps below follow Atlassian's documentation for an app's tools, except where a step says otherwise.
 
 1. **Turn the tools on** (an organization admin, once per site). In Atlassian Administration open Apps > Sites > your site > "Connected apps", choose "Drift Gate", then "View app details" and the tab "Tools" ("Tools selection"). Turn the tools on.
    - External access is off by default and is set per site. During the Preview all seven tools are turned on together.
@@ -163,13 +181,13 @@ Drift Gate offers its seven read-only tools to AI clients outside Atlassian that
    - Other clients: add the same address as a remote MCP server over HTTP.
 3. **Sign in.** In a Claude Code session run `/mcp`, choose `drift-gate` and "Authenticate". A browser window opens Atlassian's consent screen: choose your site, sign in with your Atlassian account, check the app's permissions and tools, and approve.
    - Expected: Claude Code lists the server as connected with seven tools.
-   - If the consent screen says "Your organization admin must authorize access from this redirect URL", an organization admin adds the client's redirect address under Atlassian Administration > Rovo > Rovo MCP server > "Domain settings".
+   - If the consent screen says "Your organization admin must authorize access from this redirect URL", an organization admin can add the client's redirect address under Atlassian Administration > Rovo > Rovo MCP server > "Domain settings". This remedy is documented for Atlassian's own MCP server; whether it applies to an app's tools is not yet confirmed.
 
 What the tools do from outside Jira:
 
 - **Always available:** `list-rules` (the rules the audit applies, with their default severity), `explain-rule` (what a rule detects and why it matters) and `check-object`. They read no stored data and need no work item.
-- **`check-object`** audits one source file before and after a change: give the object type (`PROG`, `CLAS` for a class's main source, or `INTF`), the object name and both complete sources, each at most 100,000 characters. It answers the verdict, at most 50 findings (FAIL first, with the total) and excerpts of the two sources you gave; it stores nothing. It is a single-file check: other files of the object, such as local class includes and metadata, are not audited, and function groups (`FUGR`) are checked as an archive pair on a work item. A source dominated by renamed FORM routines above about 30,000 characters can exceed the tool's 55-second limit; check such an object as part of an archive pair.
-- **The work-item tools** (`gate-status`, `object-findings`, `open-reviews`) need the work item's key, as no work item is open outside Jira. They answer only when your access to that work item can be verified as you. Otherwise they answer "I could not verify your access to this work item …": open the "Drift Gate" panel on a work item once and allow access, which gives your account the app's consent that Atlassian requires for calls from outside clients. Drift Gate never falls back to its own identity. `object-history` lists only work items you may browse.
+- **`check-object`** audits one source file before and after a change: give the object type (`PROG`, `CLAS` for a class's main source, or `INTF`), the object name and both complete sources, each at most 100,000 characters. It answers the verdict, the findings (FAIL first) with excerpts of the two sources you gave, and their total; it stores nothing. It lists at most 50 findings, and only as many as fit into an answer of 20,000 bytes; a finding too long to fit in full is listed with shorter excerpts. When it lists fewer than all, it says "Shown N of M findings". It is a single-file check: other files of the object, such as local class includes and metadata, are not audited, and function groups (`FUGR`) are checked as an archive pair on a work item. A source dominated by renamed FORM routines above about 30,000 characters can exceed the tool's 55-second limit; check such an object as part of an archive pair.
+- **The work-item tools** (`gate-status`, `object-findings`, `open-reviews`) need the work item's key, as no work item is open outside Jira. They answer only when your access to that work item can be verified as you. Otherwise they answer "I could not verify your access to this work item …": open the "Drift Gate" panel on a work item once and allow access, which should give your account the app's consent that Atlassian requires for calls from outside clients (not yet tested from an outside client). Drift Gate never falls back to its own identity. `object-history` lists only work items you may browse.
 - No tool approves, rejects or changes anything. Decisions are made by people in the panel.
 
 For coding agents there is an open skill file, `docs/skill/drift-gate/SKILL.md`: it tells an agent to check every ABAP object it edited with `check-object` before it reports the change as done, and how to report FAIL, REVIEW and PASS.
@@ -185,6 +203,7 @@ The app stores:
 - Decisions: the account id of the person, approve or reject, the time, the comment, whether it was a self-approval, and for a decision carried over to a new run, the run it was made in.
 - Per project: the two settings, "Independent approval" and "Allow demo runs", and the Confluence space chosen for the record pages, if any.
 - For a run's record: the id of the last attached file, and with Confluence the id and link of the record page and whether the last record job could write it.
+- For each record of a run: its version number, the time it was written, its digest and the previous version's digest (the record chain; see Known limits, "The acceptance record").
 
 The app does not store the archives. It reads them from the work item's attachments for the run and keeps only their names, attachment ids and hashes.
 
@@ -227,6 +246,12 @@ Demo runs and identical archives:
 - A project admin can switch demo runs off per project with "Allow demo runs". Then no demo run, old or new, clears the gate in that project. Switch it off in a project with real changes.
 - Switching "Allow demo runs" does not rewrite the `aiGate` property of existing work items until their gate is written again. Filter JQL on `aiGateDemo = "false"` when it matters. The validator, the panel and the agent apply the setting at once.
 
+Decisions carried over to a new run:
+
+- Decisions carry over only from the run directly before the new one on the work item. A demo run started between two runs on attachments therefore stops the carry-over: the next run on attachments carries nothing, and its REVIEW objects are decided again.
+- A run holds its decisions up to a read budget of about 3 MiB (about 1,400 decisions with comments of 2,000 characters). A new run carries over only the decisions that fit it, in order. When the previous run's decisions are near that budget, the rest are not carried over, and a further decision on the new run can be refused with "This run holds too many decisions to record another one. Start a new run." Split such a change into smaller runs.
+- The "History" tab, and the agent's object history, list a carried decision once for each run it was carried into, without the "carried over" mark.
+
 The workflow rule:
 
 - Its message is in English only. Jira gives the rule neither the user nor the user's language.
@@ -245,6 +270,7 @@ The acceptance record:
 - It is a snapshot from the moment it was attached. Attach a new one after further decisions.
 - Only a file the app attached is a record. A file a person attaches under the same name is not one.
 - Its last part is the engine's report, which quotes text from the archives. Treat it as untrusted text: raw HTML in it shows in a viewer that renders HTML.
+- Each record of a run is one version in a digest chain, shown under "Record data": the record digest is a SHA-256 over the run id, the version, the previous record digest and the run's decisions. The chain is tamper-evident, not tamper-proof. It is stored in the app's database, with the decisions it covers, so it cannot prove by itself that nothing was changed there. The evidence against a later change is the copies: the records attached to the work item earlier and the record page's history in Confluence, whose digests a changed decision would no longer match.
 
 The record page in Confluence:
 
@@ -254,9 +280,10 @@ The record page in Confluence:
 - Writing or updating a record page notifies the people it names. The page mentions each person who decided and the person who started the run, and Confluence sends each of them "mentioned you on a page" when the page is created and again when a new record updates it (Confluence groups repeated notifications).
 - A record that does not fit a page of Confluence's size limit is written shortened, without the code excerpts or with the findings as rule, severity and location only. The panel says which. If even that does not fit, no page is written.
 - In code excerpts on the page, an invisible bidirectional control character is shown as a visible marker such as `<U+202E>`, so that it cannot make code read differently from how it runs. Elsewhere on the page such characters are left out.
-- Changing the project's space does not move pages already written. The next record of a run that has a page updates that page where it is.
+- Changing the project's space does not move pages already written. The next record of a run that has a page updates that page where it is, in the space where it was first written.
+- The app restores nothing in Confluence. If it can no longer edit a run's page (for example because its permission in the old space was removed), or the page is in the trash or archived and Confluence keeps its title, no page can be written for that run: every new record of it says "The Confluence page could not be written.", and the Markdown file is still attached. Restore the page in Confluence, or give the app its permission again, then attach the record again. The app's log names this case (`record_page_unreachable`, with the page id and the reason).
 - The space list holds at most the first 1,000 spaces a person may view. A space beyond them cannot be chosen.
-- A page deleted in Confluence is written again as a new page on the next record. The app deletes nothing in Confluence.
+- A page that Confluence no longer has is written again as a new page on the next record. The app deletes nothing in Confluence.
 
 People and permissions:
 
@@ -275,7 +302,7 @@ The tools for MCP clients:
 - They can be turned on only for a shared app (see "Use the tools from an MCP client"). They have not been tested end to end yet.
 - `check-object` takes sources of at most 100,000 characters each. A source dominated by renamed FORM routines above about 30,000 characters can exceed the tool's 55-second limit (on the build site, 30,000 such characters took about 32 seconds and 40,000 about 53); check such an object as part of an archive pair.
 - `check-object` is a single-file check for `PROG`, `CLAS` and `INTF`. Other files of the object are not audited.
-- An answer with many long findings can exceed what a client shows at once: Claude Code hands a tool answer above 25,000 tokens (its default) over as a file.
+- `check-object`'s answer is at most 20,000 bytes. Claude Code hands a tool answer over as a file above 25,000 tokens (its default) or 50,000 characters. 20,000 bytes are at most 20,000 characters, and, as a token stands for at least one byte of text, at most 20,000 tokens. An answer with many or long findings therefore lists fewer of them, says "Shown N of M findings", and gives the total. The complete list is in the panel after a run on an archive pair.
 - The work-item tools refuse when the caller's access cannot be verified, for example without the app's consent; they never answer as the app.
 
 After an app upgrade:

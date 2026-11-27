@@ -15,7 +15,7 @@ import {
   attachmentLabel, attachmentPath, browsePath, decideArea, inputValue, sizeList, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive,
   independentApprovalLine, locationText, notCompared, objectSubline, phaseOf, RECORD_MAX_POLLS, recordRefusalKey, recordWaitStep, refusalKey, runErrorText,
   readOnPress, recordConfluenceKey, runLines, shownNotices, startOnPress, startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally, waveAckArea,
-  RECORD_NOTICES, recordNoticeKey, recordPageLink, contextView, CONTEXT_TEXTS, siteLink, carriedText, recordFileName, shortRunId,
+  RECORD_NOTICES, recordNoticeKey, recordPageLink, contextView, CONTEXT_TEXTS, siteLink, carriedText, recordFileName, shortRunId, selfApprovalText,
 } from "../../src/frontend/panel/view";
 import { fakeConfluence, fakeSearch } from "../../src/app/testing/fakes";
 import { getObjectContext, type ObjectContext } from "../../src/app/usecases/objectContext";
@@ -643,5 +643,18 @@ describe("a decision carried over from an earlier run (plan 3, Task 5, ruling F1
     expect(panel).toMatch(/\{objectSubline\(o, t\)\}/);
     // the wave-level acknowledgement is never carried
     expect(panel).toMatch(/selfApproval: ack\.selfApproval, carriedFrom: null \}/);
+  });
+  // cut B exit check (the Task 5 review's minor): a carried decision's self-approval flag describes the run
+  // it was made in, so the modal names that run, never "Decided by the person who started the run."
+  test("the self-approval line: this run's text for a decision made here, the run of origin for a carried one, none otherwise", () => {
+    expect(selfApprovalText({ selfApproval: true, carriedFrom: null }, t)).toBe("Decided by the person who started the run.");
+    expect(selfApprovalText({ selfApproval: true, carriedFrom: "" }, t)).toBe("Decided by the person who started the run.");
+    expect(selfApprovalText({ selfApproval: true, carriedFrom: runId }, t)).toBe("Self-approval in run 3f9a1c2b.");
+    expect(selfApprovalText({ selfApproval: true, carriedFrom: runId }, tde)).toBe("Selbstfreigabe in Lauf 3f9a1c2b.");
+    expect(selfApprovalText({ selfApproval: false, carriedFrom: runId }, t)).toBeNull();
+    expect(selfApprovalText({ selfApproval: false, carriedFrom: null }, t)).toBeNull();
+    const modal = readFileSync(join("src", "frontend", "panel", "ObjectModal.tsx"), "utf8");
+    expect(modal).toMatch(/const self = selfApprovalText\(d, t\);/);
+    expect(modal).not.toMatch(/t\("notice\.self_approval"\)/);
   });
 });

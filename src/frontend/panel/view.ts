@@ -219,6 +219,19 @@ export const carriedText = (carriedFrom: string | null | undefined, t: T): strin
   carriedFrom === null || carriedFrom === undefined || carriedFrom === "" ? null : fmt(t("decision.carried"), { id: shortRunId(carriedFrom) });
 
 /**
+ * The self-approval line of a decision (cut B exit check, the Task 5 review's minor): none when it was
+ * no self-approval; for a decision made in this run, that the person who started the run decided; for a
+ * carried one, "Self-approval in run" and the short id of the run it was made in, since its flag says
+ * that the decider started that run, not this one.
+ */
+export const selfApprovalText = (d: { selfApproval: boolean; carriedFrom: string | null | undefined }, t: T): string | null => {
+  if (!d.selfApproval) return null;
+  return d.carriedFrom === null || d.carriedFrom === undefined || d.carriedFrom === ""
+    ? t("notice.self_approval")
+    : fmt(t("decision.self_carried"), { id: shortRunId(d.carriedFrom) });
+};
+
+/**
  * The second line of an object cell: its type and its change, or "not compared" for a file the engine
  * does not compare (M5), and, when its latest decision was carried over from an earlier run (plan 3,
  * Task 5, ruling F14), that mark, so that the row never shows a carried decision as one made in this run.

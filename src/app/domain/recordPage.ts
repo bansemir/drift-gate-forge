@@ -105,19 +105,55 @@ export function cdata(s: string): string {
   return `<![CDATA[${codeChars(s).replace(/\]\]>/g, "]]]]><![CDATA[>")}]]>`;
 }
 
+/**
+ * The most UTF-16 code units a record page's title has: Confluence's title limit of 255 characters.
+ * The live Confluence references (REST v2 OpenAPI, checked 2026-11-27) give the page title no length,
+ * and no live page names the unit; the 255 rests on Atlassian's issue tracker and community answers
+ * (the title column holds 255 characters). Counting UTF-16 code units is the stricter of the two
+ * readings (a Java string's length, or code points): a code point is one unit or two, so a title of at
+ * most 255 units has at most 255 code points as well (cut B exit check, the Task 3 review's minor: the
+ * bound was in code points before).
+ */
+export const MAX_TITLE_UNITS = 255;
+
+/** Whether the UTF-16 code unit `u` is a high (leading) surrogate. */
+const isHighSurrogate = (u: number): boolean => u >= 0xd800 && u <= 0xdbff;
+
+/**
+ * `s` cut to at most `units` UTF-16 code units: unchanged when it fits; else its start, never ending
+ * inside a surrogate pair, and an ellipsis (one unit, counted) that shows the cut; "" when `units` is 0
+ * or less.
+ */
+function cutUnits(s: string, units: number): string {
+  if (s.length <= units) return s;
+  if (units <= 0) return "";
+  let end = units - 1;
+  if (end > 0 && isHighSurrogate(s.charCodeAt(end - 1))) end -= 1;
+  return `${s.slice(0, end)}\u2026`;
+}
+
 /** `s` on one line for a page title: XML's cleaning, and each tab or line break a space. */
 function titleText(s: string): string {
   return xmlChars(s).replace(/\r\n|[\t\n\r\u0085\u2028\u2029]/g, " ");
 }
 
+/** What joins the parts of a record page's title. */
+const TITLE_SEPARATOR = " \u2014 ";
+
 /**
  * The record page's title: "Drift Gate record", the work item's key, the wave name and the first
  * eight characters of the run id, joined by em dashes, the same in every language. A title is unique in
- * its space, so one run's page keeps one title. At most about 220 characters (the wave name has at most
- * 120, inputs.ts), within Confluence's 255.
+ * its space, so one run's page keeps one title. At most MAX_TITLE_UNITS UTF-16 code units: the wave
+ * name has at most 120 code points (inputs.ts), which can be 240 units, so a title that would be longer
+ * has its wave name cut (cutUnits, with an ellipsis), and, should the key alone leave no room, its key
+ * as well. The run id is never cut, so the title stays the same for every record of a run.
  */
 export function recordTitle(run: Pick<Run, "id" | "issueKey" | "config">): string {
-  return ["Drift Gate record", run.issueKey, run.config.wave_name, run.id.slice(0, 8)].map(titleText).join(" \u2014 ");
+  const [head, key, wave, id] = ["Drift Gate record", run.issueKey, run.config.wave_name, run.id.slice(0, 8)].map(titleText) as [string, string, string, string];
+  const room = MAX_TITLE_UNITS - (head.length + id.length + 3 * TITLE_SEPARATOR.length);
+  const waveCut = cutUnits(wave, room - key.length);
+  const keyCut = cutUnits(key, room - waveCut.length);
+  return [head, keyCut, waveCut, id].join(TITLE_SEPARATOR);
 }
 
 /**

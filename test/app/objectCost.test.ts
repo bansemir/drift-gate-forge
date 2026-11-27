@@ -88,7 +88,7 @@ describe("the consumer", () => {
     expect(lines[0]!.fields).toEqual({ shape: "suppress", chars: 5_000, oldChars: old.length, newChars: neu.length, buildMs: 10, retry: 1, memory: { rssMB: 1 } });
     expect(lines[1]!.fields).toEqual({
       shape: "suppress", chars: 5_000, oldChars: old.length, newChars: neu.length, ms: 10, ok: true, verdict: "fail", change: "changed",
-      findingsTotal: answer.ok ? answer.findings_total : -1, findingsShown: 50, answerChars: JSON.stringify(answer).length, retry: 1, memory: { rssMB: 1 },
+      findingsTotal: answer.ok ? answer.findings_total : -1, findingsShown: answer.ok ? answer.findings_shown : -1, answerChars: JSON.stringify(answer).length, retry: 1, memory: { rssMB: 1 },
     });
   });
 

@@ -34,7 +34,13 @@ excerpts of the two sources you gave), `findings_total`, a `scope_note` and a `m
 - **PASS**: report that no rule found drift in this file. Never say that the change is correct,
   safe or verified.
 
-If `findings_total` is larger than the number of findings listed, say how many there are in all.
+If `findings_total` is larger than the number of findings listed (the answer then has a
+`findings_note`), say how many there are in all.
+
+**No verdict:** if `check-object` answers `ok: false` (for example a source over the bound, a `FUGR`
+or a name it cannot take), or the call fails (for example on its time limit), the object was not
+checked. Tell the user the message, do not report the change as done or as checked, and point to an
+archive pair on the Jira work item.
 Use `explain-rule` with a rule id to explain what a rule detects and why it matters, and
 `list-rules` to see which rules the audit applies. Do not describe a rule from memory.
 

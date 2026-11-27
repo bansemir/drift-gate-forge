@@ -163,6 +163,8 @@ describe("the record and the settings page (plan 2, Task 13; ruling F26)", () =>
     "notice.page_findings_only", "record.page", "record.page_open", "record.page_pending", "settings.space_label", "settings.space_none", "settings.space_help",
     "settings.space_hidden", "settings.spaces_unreadable", "settings.space_not_visible", "settings.space_not_connected", "settings.space_saved",
     "settings.space_saved_none", "settings.space_not_writable",
+    // the cut B exit check: the space choice's notes, named in src/frontend/settings/view.ts
+    "settings.space_chosen_unreadable",
     // the developer controls' render and size probes, named in DevControls.tsx's RENDER_PROBES
     "panel.dev.renderAbap", "panel.dev.renderText", "panel.dev.renderNone", "panel.dev.renderProfile", "panel.dev.renderPlain", "panel.dev.sizeBytes",
     "panel.dev.sizeProbe",
@@ -227,6 +229,11 @@ describe("the record and the settings page (plan 2, Task 13; ruling F26)", () =>
     expect(en["settings.space_saved"]).toContain("{space}");
     expect(de["settings.space_saved"]).toContain("{space}");
     expect(en["settings.space_hidden"]).toContain("{id}");
+    // the cut B exit check: a saved space can be cleared while the spaces cannot be read
+    expect(en["settings.space_chosen_unreadable"]).toBe("A space is chosen (id {id}). To clear it, choose \"No space\".");
+    expect(de["settings.space_chosen_unreadable"]).toBe("Ein Bereich ist gew\u00e4hlt (ID {id}). Um ihn zu entfernen, w\u00e4hle \u201eKein Bereich\u201c.");
+    expect(en["settings.space_none"]!.startsWith("No space")).toBe(true);
+    expect(de["settings.space_none"]!.startsWith("Kein Bereich")).toBe(true);
     // the security fix's refusal (the commit hook's finding)
     expect(en["settings.space_not_writable"]).toBe("You may not create pages in this space.");
     expect(de["settings.space_not_writable"]).toBe("Du darfst in diesem Bereich keine Seiten anlegen.");
@@ -289,6 +296,24 @@ describe("the brief's texts (plan 2, Task 10)", () => {
   test.each(BRIEF)("%s", (key, wantEn, wantDe) => {
     expect(en[key]).toBe(wantEn);
     expect(de[key]).toBe(wantDe);
+  });
+
+  test("the Context tab says why a name is not searched, and that the work item's own record pages are left out (cut B exit check)", () => {
+    // searchTerm's bounds: MIN_TERM 4 and MAX_TERM 120 code points
+    expect(en["context.not_searched"]).toBe(
+      "This name is not searched for: it is shorter than four or longer than 120 characters, has no letter or digit, or the entry is no ABAP object.",
+    );
+    expect(de["context.not_searched"]).toBe(
+      "Nach diesem Namen wird nicht gesucht: Er ist k\u00fcrzer als vier oder l\u00e4nger als 120 Zeichen, enth\u00e4lt weder Buchstaben noch Ziffern, oder der Eintrag ist kein ABAP-Objekt.",
+    );
+    // ruling P3-7 leaves the work item's own record pages out of the hits
+    expect(en["context.pages_none"]).toBe("No Confluence page you may view mentions this object, apart from this work item's own record pages.");
+    expect(de["context.pages_none"]).toBe("Keine Confluence-Seite, die du sehen darfst, erw\u00e4hnt dieses Objekt, au\u00dfer den Protokollseiten dieses Vorgangs.");
+  });
+
+  test("a carried self-approval names the run it was made in, not this run's starter (cut B exit check, the Task 5 review's minor)", () => {
+    expect(en["decision.self_carried"]).toBe("Self-approval in run {id}.");
+    expect(de["decision.self_carried"]).toBe("Selbstfreigabe in Lauf {id}.");
   });
 
   test("the mark of a carried decision is the dispatch's text, the same in the panel and in the records (plan 3, Task 5, ruling F14)", () => {

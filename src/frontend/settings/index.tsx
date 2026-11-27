@@ -15,18 +15,16 @@ import ForgeReconciler, {
 import type { SettingKey, SettingsPageState } from "../../app/usecases/settings";
 import { makeCall, type Refused } from "../panel/api";
 import { fmt } from "../shared/i18n";
+import { NO_SPACE, spaceChoiceView, type SpaceOption } from "./view";
 
 type Load = { kind: "loading" } | { kind: "failed" } | { kind: "ready"; state: SettingsPageState };
 type Message = { appearance: "success" | "warning" | "error"; text: string };
 type SaveAnswer = { ok: true; setting: SettingKey; on: boolean } | Refused;
 type SpaceAnswer = { ok: true; setting: "confluenceSpaceId"; spaceId: string | null } | Refused;
-type Option = { label: string; value: string };
 
 const TOGGLE_ID = "drift-gate-independent-approval";
 const DEMO_TOGGLE_ID = "drift-gate-allow-demo-runs";
 const SPACE_ID = "drift-gate-confluence-space";
-/** The select's value for "no space". */
-const NO_SPACE = "";
 
 /** The message after a saved toggle: which setting, and on or off. */
 const savedKey = (setting: SettingKey, on: boolean): string =>
@@ -38,9 +36,6 @@ const SPACE_REFUSALS: Readonly<Record<string, string>> = {
   spaces_unreadable: "settings.spaces_unreadable", space_not_writable: "settings.space_not_writable",
 };
 const spaceRefusalKey = (reason: string): string => (Object.hasOwn(SPACE_REFUSALS, reason) ? SPACE_REFUSALS[reason]! : "settings.save_failed");
-
-/** A space as the select names it: its name and key. */
-const spaceLabel = (sp: { name: string; key: string }): string => (sp.key === "" ? sp.name : `${sp.name} (${sp.key})`);
 
 const App = () => {
   const i18n = useTranslation();
@@ -174,26 +169,27 @@ interface SpaceChoiceProps {
 /**
  * The Confluence space of the record pages (plan 3, Task 3): "no space" and the reader's own spaces; a
  * chosen space the reader cannot see is named by its id. Choosing saves at once, as the toggles do.
+ * While the spaces cannot be read, "no space" stays selectable, so that a saved space can be cleared
+ * (the cut B exit check; ./view.ts spaceChoiceView).
  */
 function SpaceChoice({ state, t, disabled, onChoose }: SpaceChoiceProps) {
-  const none: Option = { label: t("settings.space_none"), value: NO_SPACE };
-  const options: Option[] = [none, ...(state.spaces ?? []).map((sp) => ({ label: spaceLabel(sp), value: sp.id }))];
-  const chosen = state.space === null ? none : options.find((o) => o.value === state.space!.id) ?? null;
+  const view = spaceChoiceView(state, t("settings.space_none"), disabled);
   return (
     <Stack space="space.100">
       <Stack space="space.050">
         <Label labelFor={SPACE_ID}>{t("settings.space_label")}</Label>
         <Select
-          id={SPACE_ID} options={options} value={chosen} isDisabled={disabled || state.spaces === null}
-          onChange={(o: Option | null) => {
+          id={SPACE_ID} options={view.options} value={view.chosen} isDisabled={view.isDisabled}
+          onChange={(o: SpaceOption | null) => {
             const value = o?.value ?? NO_SPACE;
             onChoose(value === NO_SPACE ? null : value, o?.label ?? "");
           }}
         />
         <HelperMessage>{t("settings.space_help")}</HelperMessage>
       </Stack>
-      {state.spaces === null && <Text size="small" color="color.text.warning">{t("settings.spaces_unreadable")}</Text>}
-      {state.space !== null && !state.space.visible && <Text size="small" color="color.text.subtle">{fmt(t("settings.space_hidden"), { id: state.space.id })}</Text>}
+      {view.notes.map((n) => (
+        <Text key={n.key} size="small" color={n.key === "settings.spaces_unreadable" ? "color.text.warning" : "color.text.subtle"}>{fmt(t(n.key), n.vars)}</Text>
+      ))}
     </Stack>
   );
 }
