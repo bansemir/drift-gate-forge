@@ -323,6 +323,11 @@ describe("the brief's texts (plan 2, Task 10)", () => {
     // the demo's step-2 hint no longer says that both REVIEW objects wait: step-1 decisions carry over (ruling F13 (a))
     expect(en["start.demo_step2_hint"]).toMatch(/carries over/);
     expect(de["start.demo_step2_hint"]).toMatch(/\u00fcbernommen/);
+    // since ruling CB-10 the new class carries too: neither text says that a decision on a new object is made again
+    expect(en["start.demo_step2_hint"]).not.toMatch(/made again/);
+    expect(en["start.demo_step2_hint"]).toMatch(/new class[^.]*carries over too/);
+    expect(de["start.demo_step2_hint"]).not.toMatch(/neu entschieden/);
+    expect(de["start.demo_step2_hint"]).toMatch(/neue Klasse.*auch eine Entscheidung dar\u00fcber \u00fcbernommen/);
   });
 
   test("verdicts are the words PASS, REVIEW and FAIL in both languages", () => {

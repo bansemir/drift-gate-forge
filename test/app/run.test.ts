@@ -829,7 +829,7 @@ describe("attachment names (final fix wave, M8)", () => {
 describe("decisions that survive a re-run (plan 3, Task 5)", () => {
   const bob = { accountId: "bob", canEdit: true, canTransition: true };
   // the demo's corrected wave, attached as a real pair: no FAIL, three REVIEW objects (ZCL_PM_AUTHCHECK, which is
-  // new and so never carried, ZCL_PM_LOCK_MGR and ZCL_PM_UTIL)
+  // new and, being byte-identical in both runs, carried since ruling CB-10, ZCL_PM_LOCK_MGR and ZCL_PM_UTIL)
   const reviewAtts = [{ id: "1", filename: "old.zip", size: DEMO_OLD.length, created: "T" }, { id: "2", filename: "new.zip", size: DEMO_FIXED.length, created: "T" }];
   const reviewFiles = { "1": DEMO_OLD, "2": DEMO_FIXED };
   const gateWithoutRun = (g: { runId: string | null }) => ({ ...g, runId: null });
@@ -882,7 +882,7 @@ describe("decisions that survive a re-run (plan 3, Task 5)", () => {
     expect(deps.log.entries).toEqual([]);
   });
 
-  test("the demo journey: approvals in step 1 reappear in step 2 marked as carried over; the new class is decided again, and the gate clears (ruling F13 (a))", async () => {
+  test("the demo journey: approvals in step 1 reappear in step 2 marked as carried over, the new class included, and the gate clears (ruling F13 (a), CB-10)", async () => {
     const deps = makeDeps();
     const one = await demoOn(deps, 1);
     expect(await gateForIssue(deps, issue)).toMatchObject({ reason: "fail_objects", fails: 6, openReviews: 3 });
@@ -892,18 +892,15 @@ describe("decisions that survive a re-run (plan 3, Task 5)", () => {
 
     const two = await demoOn(deps, 2);
     const carried = await deps.store.listDecisions(two);
-    // ZCL_PM_AUTHCHECK is new in the wave (DR-OBJ-002, catalog 2026-11-29.1): it has no old side, so its
-    // old-side file hash is "" and the rule "both file hashes non-empty and equal" never carries its decision
+    // ZCL_PM_AUTHCHECK is new in the wave (DR-OBJ-002, catalog 2026-11-29.1): it has no old side. Its new-side
+    // file and its findings are byte-identical in both steps, so its decision is carried like the others (ruling CB-10)
     expect(carried.map((d) => [d.objName, d.decision, d.accountId, d.selfApproval, d.carriedFrom]).sort()).toEqual([
-      ["ZCL_PM_LOCK_MGR", "approved", "alice", true, one], ["ZCL_PM_UTIL", "approved", "alice", true, one],
+      ["ZCL_PM_AUTHCHECK", "approved", "alice", true, one], ["ZCL_PM_LOCK_MGR", "approved", "alice", true, one], ["ZCL_PM_UTIL", "approved", "alice", true, one],
     ]);
-    expect(await gateForIssue(deps, issue)).toMatchObject({ status: "blocked", reason: "reviews_open", runId: two, fails: 0, openReviews: 1 });
-    deps.clock.advance(1000);
-    expect(await decide(deps, alice, issue, { runId: two, objType: "CLAS", objName: "ZCL_PM_AUTHCHECK", decision: "approved", comment: "read again" })).toMatchObject({ ok: true });
     expect(await gateForIssue(deps, issue)).toMatchObject({ status: "cleared", reason: "cleared", runId: two, fails: 0, openReviews: 0 });
     const panel = await getPanelState(deps, alice, issue);
     expect(panel.objects.filter((o) => o.verdict === "review").map((o) => [o.objName, o.decision, o.selfApproval, o.carriedFrom]).sort()).toEqual([
-      ["ZCL_PM_AUTHCHECK", "approved", true, null], ["ZCL_PM_LOCK_MGR", "approved", true, one], ["ZCL_PM_UTIL", "approved", true, one],
+      ["ZCL_PM_AUTHCHECK", "approved", true, one], ["ZCL_PM_LOCK_MGR", "approved", true, one], ["ZCL_PM_UTIL", "approved", true, one],
     ]);
     // without step-1 decisions, step 2 still waits for three (the tour's other path)
     const fresh = makeDeps();
@@ -941,9 +938,9 @@ describe("decisions that survive a re-run (plan 3, Task 5)", () => {
     expect(await executeRun(deps, broken.runId)).toBe("failed");
     jira.downloadAttachment = download;
     const third = await runOn(deps);
-    expect((await deps.store.listDecisions(third)).map((d) => d.carriedFrom)).toEqual([first, first]);
-    // the two objects with files on both sides are carried; the new class (no old side) waits for its decision
-    expect(await gateForIssue(deps, issue)).toMatchObject({ status: "blocked", reason: "reviews_open", openReviews: 1 });
+    expect((await deps.store.listDecisions(third)).map((d) => d.carriedFrom)).toEqual([first, first, first]);
+    // all three REVIEW objects are carried, the new class (no old side, byte-identical new side) included (CB-10): nothing waits
+    expect(await gateForIssue(deps, issue)).toMatchObject({ status: "cleared", reason: "cleared", openReviews: 0 });
   });
 
   test("with independent approval on, the new run's starter's decisions and self-approvals stay behind", async () => {
@@ -975,17 +972,17 @@ describe("decisions that survive a re-run (plan 3, Task 5)", () => {
     const second = await runOn(deps);
     const stillReview = (await deps.store.listObjectRows(second)).filter((o) => o.verdict === "review").map((o) => o.objName).sort();
     expect(stillReview).toEqual(["ZCL_PM_AUTHCHECK", "ZCL_PM_LOCK_MGR", "ZCL_PM_UTIL"]);
-    // the new class has no old side: its decision is never carried (see the demo journey above)
-    expect((await deps.store.listDecisions(second)).map((d) => d.objName).sort()).toEqual(["ZCL_PM_LOCK_MGR", "ZCL_PM_UTIL"]);
-    // then ZCL_PM_UTIL's source gains one line: still REVIEW, but its file changed, so only ZCL_PM_LOCK_MGR keeps its decision
+    // the new class has no old side, but its new-side file and its findings are the same: its decision is carried too (CB-10)
+    expect((await deps.store.listDecisions(second)).map((d) => d.objName).sort()).toEqual(["ZCL_PM_AUTHCHECK", "ZCL_PM_LOCK_MGR", "ZCL_PM_UTIL"]);
+    // then ZCL_PM_UTIL's source gains one line: still REVIEW, but its file changed, so ZCL_PM_LOCK_MGR and the new class ZCL_PM_AUTHCHECK keep theirs
     const entries = unzipSync(DEMO_FIXED);
     const util = Object.keys(entries).find((k) => k.endsWith("zcl_pm_util.clas.abap"))!;
     entries[util] = new Uint8Array([...entries[util]!, ...enc("* reviewed again\n")]);
     files["2"] = zipSync(entries);
     const third = await runOn(deps);
     expect((await deps.store.listObjectRows(third)).find((o) => o.objName === "ZCL_PM_UTIL")).toMatchObject({ verdict: "review" });
-    expect((await deps.store.listDecisions(third)).map((d) => d.objName)).toEqual(["ZCL_PM_LOCK_MGR"]);
-    expect(await gateForIssue(deps, issue)).toMatchObject({ reason: "reviews_open", openReviews: 2 });
+    expect((await deps.store.listDecisions(third)).map((d) => d.objName).sort()).toEqual(["ZCL_PM_AUTHCHECK", "ZCL_PM_LOCK_MGR"]);
+    expect(await gateForIssue(deps, issue)).toMatchObject({ reason: "reviews_open", openReviews: 1 });
   });
 
   test("rows stored before the findings hash existed never carry", async () => {

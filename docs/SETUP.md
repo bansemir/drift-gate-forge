@@ -66,6 +66,7 @@ The demo runs the same audit on bundled sample archives of a fictional plant-mai
    - Expected: "BLOCKED" with "Blocked: 2 review(s) waiting for a decision.", "Demo step 2", and the summary "11 object(s): 0 FAIL · 3 REVIEW · 8 PASS".
    - The row of `ZCL_PM_UTIL` shows "APPROVED" and "self-approval", and under its name "carried over from run" with eight characters: the first eight characters of step 1's run id. The object and its findings did not change, so the decision from step 1 carries over. Its "Details" show the decision with the same mark, and "Self-approval in run" with the same eight characters: the self-approval was made in step 1.
    - Without a decision in step 1, all three REVIEW objects wait: "Blocked: 3 review(s) waiting for a decision."
+   - The new class `ZCL_PM_AUTHCHECK` is the same in both steps, so a decision on it made in step 1 would carry over too (see Known limits). Here it waits, because the tour approves only `ZCL_PM_UTIL` in step 1.
 7. Approve the other two REVIEW objects. First select "Details" in the row of `ZCL_PM_LOCK_MGR`, optionally write a "Comment (optional)", select "Approve".
    - Expected: "Decision recorded for ZCL_PM_LOCK_MGR: APPROVED." The row shows "APPROVED" and "self-approval". The gate reads "Blocked: 1 review(s) waiting for a decision."
    - Then select "Details" in the row of `ZCL_PM_AUTHCHECK`. Its finding `DR-OBJ-002`, "New object — no old state to compare", says that the class is new in this change: no rule compared anything in it, so a person reads it. The finding names the AUTHORITY-CHECK the class contains. Select "Approve".
@@ -104,9 +105,9 @@ The rule "Drift Gate: acceptance cleared" refuses a transition until the work it
 2. In its "Drift Gate" panel, select "Run the demo (step 1: the AI change)". When the result is there, try the transition again.
    - Expected: refused with "Drift Gate: blocked — 6 failed, 0 rejected, 3 open review(s). Open the Drift Gate panel on this work item."
 3. Approve the three REVIEW objects, `ZCL_PM_AUTHCHECK`, `ZCL_PM_LOCK_MGR` and `ZCL_PM_UTIL`, as in the tour (step 4). Then select "Run the demo (step 2: corrected code)".
-   - Expected: in step 2 the rows of `ZCL_PM_LOCK_MGR` and `ZCL_PM_UTIL` show "APPROVED" and "carried over from run" with the first eight characters of step 1's run id. The row of `ZCL_PM_AUTHCHECK` waits again: the gate reads "Blocked: 1 review(s) waiting for a decision." A decision on a new object is not carried over (see Known limits).
-4. Approve `ZCL_PM_AUTHCHECK` in step 2 and try the transition again.
-   - Expected: the gate status is "CLEARED", and the work item moves to Done.
+   - Expected: in step 2 the rows of all three objects, `ZCL_PM_AUTHCHECK`, `ZCL_PM_LOCK_MGR` and `ZCL_PM_UTIL`, show "APPROVED" and "carried over from run" with the first eight characters of step 1's run id. `ZCL_PM_AUTHCHECK` is a new class, with no "before" file, and it is the same in both steps, so its decision carries over like the others (see Known limits). The gate status is "CLEARED" with "Cleared: every object passed or was approved."
+4. Try the transition again.
+   - Expected: the work item moves to Done.
 
 The validator's message is in English. It always names the counts of failed objects, rejected reviews and open reviews when objects hold the gate.
 
@@ -260,7 +261,7 @@ Decisions carried over to a new run:
 
 - Decisions carry over from one run only: the last run on the work item that was started before the new one and finished with a result. A run that failed or was interrupted in between is skipped, so the decisions of the run before it still carry over. A demo run that finished between two runs on attachments stops the carry-over, since decisions never carry over between a demo run and a run on attachments: the next run on attachments carries nothing, and its REVIEW objects wait for new decisions.
 - A run holds its decisions up to a read budget of about 3 MiB (about 1,400 decisions with comments of 2,000 characters). A new run carries over only the decisions that fit it, in the order of its objects. When the previous run's decisions are near that budget, the rest are not carried over, and a further decision on the new run can be refused with "This run holds too many decisions to record another one. Start a new run." Split such a change into smaller runs.
-- A decision is carried over only for an object that has files in both archives. A decision on a new object (in the "after" archive only) or on a deleted object (in the "before" archive only) is made again in every run, also when the object's files are the same.
+- A decision on an object that has files in both archives is carried over when both files and the findings are the same in the two runs. A decision on a new object (in the "after" archive only) or on a deleted object (in the "before" archive only) is carried over too, when the object is new (or deleted) in both runs, its one file is the same, and its findings are the same. The decision is then carried without a person looking at the object again, on the strength of byte-identical files and findings: if you want a new object read again in every run, do not rely on a carried decision there. A row stored before the file hashes existed, or an object whose change kind is not new or deleted in both runs, never carries.
 - The "History" tab, and the agent's object history, list a carried decision once for each run it was carried into, without the "carried over" mark.
 
 The workflow rule:

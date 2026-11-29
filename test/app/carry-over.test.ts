@@ -184,6 +184,75 @@ test("carrying stops at the first decision that would no longer fit the read bud
   expect(decisionsFitReadBack(out, { ...out[0]!, objName: names[fits]! })).toBe(false);
 });
 
+// ---- one-sided objects (ruling CB-10, the user's decision of 2026-11-30) ---------------------------
+
+const side = (runId: string, objName: string, change: ObjectRow["change"], oldH: string, newH: string, findingsH = "f1"): ObjectRow =>
+  ({ ...row(runId, objName, "review", oldH, newH, findingsH), change });
+const oneSided = (prev: ObjectRow, next: ObjectRow, over: Partial<Parameters<typeof carryOver>[0]> = {}) =>
+  carryOver({ ...base, prevObjects: [prev], newObjects: [next], prevDecisions: [dec(prev.objName, "bob", "approved", "T2")], ...over });
+
+test("a decision on a NEW object carries when its new side and its findings are byte-identical in both runs (CB-10)", () => {
+  const out = oneSided(side("r1", "ZCL_NEW", "new", "", "h2"), side("r2", "ZCL_NEW", "new", "", "h2"));
+  expect(out).toMatchObject([{ runId: "r2", objName: "ZCL_NEW", decision: "approved", accountId: "bob", carriedFrom: "r1" }]);
+});
+
+test("a decision on a DELETED object carries when its old side and its findings are byte-identical in both runs (CB-10)", () => {
+  const out = oneSided(side("r1", "ZCL_GONE", "deleted", "h1", ""), side("r2", "ZCL_GONE", "deleted", "h1", ""));
+  expect(out).toMatchObject([{ runId: "r2", objName: "ZCL_GONE", decision: "approved", carriedFrom: "r1" }]);
+});
+
+test("a NEW or DELETED object does not carry when the present side or the findings changed (CB-10)", () => {
+  expect(oneSided(side("r1", "ZCL_NEW", "new", "", "h2"), side("r2", "ZCL_NEW", "new", "", "h3"))).toEqual([]);
+  expect(oneSided(side("r1", "ZCL_NEW", "new", "", "h2", "f1"), side("r2", "ZCL_NEW", "new", "", "h2", "f2"))).toEqual([]);
+  expect(oneSided(side("r1", "ZCL_GONE", "deleted", "h1", ""), side("r2", "ZCL_GONE", "deleted", "h9", ""))).toEqual([]);
+  expect(oneSided(side("r1", "ZCL_GONE", "deleted", "h1", "", "f1"), side("r2", "ZCL_GONE", "deleted", "h1", "", ""))).toEqual([]);
+});
+
+test("an object with no file on either side never carries, whatever its change kind says (CB-10, the legacy guarantee)", () => {
+  for (const change of ["new", "deleted", "changed", "unchanged"] as const) {
+    expect(oneSided(side("r1", "ZCL_X", change, "", ""), side("r2", "ZCL_X", change, "", ""))).toEqual([]);
+  }
+});
+
+test("an absent side that is absent in only one of the two runs never carries (CB-10)", () => {
+  // the old side was absent before and is present now (or the reverse), the new side being equal
+  expect(oneSided(side("r1", "ZCL_X", "new", "", "h2"), side("r2", "ZCL_X", "changed", "h1", "h2"))).toEqual([]);
+  expect(oneSided(side("r1", "ZCL_X", "changed", "h1", "h2"), side("r2", "ZCL_X", "new", "", "h2"))).toEqual([]);
+  expect(oneSided(side("r1", "ZCL_X", "deleted", "h1", ""), side("r2", "ZCL_X", "changed", "h1", "h2"))).toEqual([]);
+  // a new object in one run and a deleted object in the other
+  expect(oneSided(side("r1", "ZCL_X", "new", "", "h2"), side("r2", "ZCL_X", "deleted", "h2", ""))).toEqual([]);
+});
+
+test("an empty hash must go with its change kind in both runs: a legacy row with a missing hash cannot pass as a new or deleted object (CB-10)", () => {
+  // empty old side, but the row says "changed": a missing hash, not an absent file
+  expect(oneSided(side("r1", "ZCL_X", "changed", "", "h2"), side("r2", "ZCL_X", "changed", "", "h2"))).toEqual([]);
+  expect(oneSided(side("r1", "ZCL_X", "changed", "h1", ""), side("r2", "ZCL_X", "changed", "h1", ""))).toEqual([]);
+  // the kind is right in one run only
+  expect(oneSided(side("r1", "ZCL_X", "new", "", "h2"), side("r2", "ZCL_X", "unchanged", "", "h2"))).toEqual([]);
+  expect(oneSided(side("r1", "ZCL_X", "changed", "", "h2"), side("r2", "ZCL_X", "new", "", "h2"))).toEqual([]);
+  // an empty old side with the kind "deleted" (and the reverse) is no pair either
+  expect(oneSided(side("r1", "ZCL_X", "deleted", "", "h2"), side("r2", "ZCL_X", "deleted", "", "h2"))).toEqual([]);
+  expect(oneSided(side("r1", "ZCL_X", "new", "h1", ""), side("r2", "ZCL_X", "new", "h1", ""))).toEqual([]);
+});
+
+test("a new object keeps every other rule: independent approval, self-approval, REVIEW in both runs, demo separation (CB-10)", () => {
+  const prev = side("r1", "ZCL_NEW", "new", "", "h2");
+  const next = side("r2", "ZCL_NEW", "new", "", "h2");
+  // the new run's starter approved it
+  expect(oneSided(prev, next, { newRun: run("r2", { startedBy: "bob" }) })).toEqual([]);
+  expect(oneSided(prev, next, { newRun: run("r2", { startedBy: "bob" }), settings: { ...on, independentApproval: false } })).toHaveLength(1);
+  // a self-approval made while the rule was off
+  const selfApproved: Decision = { ...dec("ZCL_NEW", "carol", "approved", "T2"), selfApproval: true };
+  expect(oneSided(prev, next, { newRun: run("r2", { startedBy: "dave" }), prevDecisions: [selfApproved] })).toEqual([]);
+  // REVIEW in both runs
+  expect(oneSided({ ...prev, verdict: "fail" }, next)).toEqual([]);
+  expect(oneSided(prev, { ...next, verdict: "pass" })).toEqual([]);
+  // never between a demo and a real run
+  expect(oneSided(prev, next, { prevRun: run("r1", { isDemo: true }) })).toEqual([]);
+  // the origin of an already carried decision is kept
+  expect(oneSided(prev, next, { prevDecisions: [dec("ZCL_NEW", "bob", "approved", "T0", "r0")] })).toMatchObject([{ carriedFrom: "r0" }]);
+});
+
 // ---- the findings hash (F12) ---------------------------------------------------------------------
 
 const finding = (over: Partial<Finding> = {}): Finding => ({

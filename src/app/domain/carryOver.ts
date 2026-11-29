@@ -46,11 +46,33 @@ export interface CarryOverArgs {
 const sameAndKnown = (a: string, b: string): boolean => a !== "" && a === b;
 
 /**
+ * Whether the object's files are byte-identical in the two runs (ruling CB-10). Both sides present: both
+ * hashes non-empty and equal. One side absent: that side is empty in both runs AND the row's change kind
+ * says so in both runs (an empty old side goes with "new", an empty new side with "deleted"), so that a
+ * legacy row with a missing hash cannot pass as a new or deleted object, and the other side's hash is
+ * non-empty and equal. Both sides empty never matches.
+ */
+function sameFiles(o: ObjectRow, p: ObjectRow): boolean {
+  if (o.fileHashOld !== "" && o.fileHashNew !== "") return sameAndKnown(o.fileHashOld, p.fileHashOld) && sameAndKnown(o.fileHashNew, p.fileHashNew);
+  if (o.fileHashOld === "" && o.fileHashNew !== "") {
+    return p.fileHashOld === "" && o.change === "new" && p.change === "new" && sameAndKnown(o.fileHashNew, p.fileHashNew);
+  }
+  if (o.fileHashNew === "" && o.fileHashOld !== "") {
+    return p.fileHashNew === "" && o.change === "deleted" && p.change === "deleted" && sameAndKnown(o.fileHashOld, p.fileHashOld);
+  }
+  return false;
+}
+
+/**
  * The decisions to append to `newRun`: one for each object of `newObjects`, in their order, that
  * - is REVIEW in the new run and in the previous run (ruling F12), and is not the wave-level
  *   acknowledgement's key;
- * - has both file hashes non-empty and equal to the same object's in the previous run (the brief), and
- *   its findings hash non-empty and equal too (F12: a context-dependent finding such as DR-AUTH-001,
+ * - has files that are byte-identical to the same object's in the previous run (the brief; ruling CB-10):
+ *   with a file on both sides, both file hashes non-empty and equal; as a NEW object (no old side) or a
+ *   DELETED object (no new side), the absent side is empty in both runs, the row's change kind is "new"
+ *   (resp. "deleted") in both runs, and the side that is present has the same non-empty hash in both
+ *   runs. An object with no file hash on either side never carries. The findings hash must be
+ *   non-empty and equal too (F12: a context-dependent finding such as DR-AUTH-001,
  *   DR-LCK-001 or DR-SUP-001 can change while the object's files do not; a row stored before the
  *   column existed has "" and never carries);
  * - has a latest decision in the previous run (greatest decidedAt, as the gate reads it) of a known kind.
@@ -76,7 +98,7 @@ export function carryOver(args: CarryOverArgs): Decision[] {
     const key = objectKey(o.objType, o.objName);
     const p = previous.get(key);
     if (!p || p.verdict !== "review") continue;
-    if (!sameAndKnown(o.fileHashOld, p.fileHashOld) || !sameAndKnown(o.fileHashNew, p.fileHashNew)) continue;
+    if (!sameFiles(o, p)) continue;
     if (!sameAndKnown(o.findingsHash, p.findingsHash)) continue;
     const d = latest.get(key);
     if (!d || (d.decision !== "approved" && d.decision !== "rejected")) continue;
