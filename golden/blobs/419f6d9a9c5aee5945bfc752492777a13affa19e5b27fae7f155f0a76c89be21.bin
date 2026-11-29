@@ -1,0 +1,5 @@
+CLASS lcl_h IMPLEMENTATION.
+  METHOD read.
+    lv_x = 1.
+  ENDMETHOD.
+ENDCLASS.

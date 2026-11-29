@@ -1,0 +1,6 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT * FROM aufk INTO TABLE lt_a WHERE aufnr = @order AND werks = @iv_werks ORDER BY aufnr.
+    lv_x = 2.
+  ENDMETHOD.
+ENDCLASS.

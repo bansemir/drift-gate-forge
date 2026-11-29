@@ -1,0 +1,10 @@
+CLASS zcl_t DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    METHODS run.
+ENDCLASS.
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    SELECT SINGLE name1 FROM kna1 INTO lv_name WHERE kunnr = iv_kunnr.
+    SELECT SINGLE land1 FROM kna1 INTO lv_land WHERE kunnr = iv_kunnr.
+  ENDMETHOD.
+ENDCLASS.

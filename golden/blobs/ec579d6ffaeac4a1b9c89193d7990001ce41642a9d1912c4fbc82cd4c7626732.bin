@@ -1,0 +1,9 @@
+CLASS zcl_t DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    METHODS run.
+ENDCLASS.
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    SELECT matnr, werks, lgort FROM mard WHERE werks = @iv_werks INTO TABLE @DATA(lt_c).
+  ENDMETHOD.
+ENDCLASS.

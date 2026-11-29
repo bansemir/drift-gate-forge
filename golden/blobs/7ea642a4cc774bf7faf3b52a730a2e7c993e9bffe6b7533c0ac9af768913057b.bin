@@ -1,0 +1,5 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD read.
+    SELECT * FROM mara INTO TABLE lt_a WHERE matnr IN ( SELECT matnr FROM marc GROUP BY matnr ).
+  ENDMETHOD.
+ENDCLASS.

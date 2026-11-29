@@ -227,6 +227,13 @@ What the audit is:
 
 - It is a deterministic heuristic audit with REVIEW escalation, not a proof. It reports what its fixed rules detect. A PASS does not say that the change is correct, complete or safe.
 - It audits classes, interfaces, programs and function groups (CLAS, INTF, PROG, FUGR). Files of other types are listed but not audited.
+- A database statement whose result variable was renamed, or that moved to another method, is compared more coarsely than one that stayed in place (rule `DR-DB-005`, always REVIEW, never FAIL). The audit looks at its top-level WHERE conditions and at whether an ORDER BY is present, and it looks for the statement's counterpart in the whole object. It does not report:
+  - a condition or an ORDER BY that one statement lost while another statement on the same table gained the same one;
+  - a changed statement when a new statement elsewhere in the object has exactly the old conditions;
+  - a lost ORDER BY when any statement in the object sorts a table of the new result variable's name;
+  - changes to the ON condition of a join, to HAVING, to UP TO n ROWS, to the columns of ORDER BY or to the client clause;
+  - a removed single-row `MODIFY dbtab FROM wa` or `DELETE dbtab FROM wa` in classic syntax (without `@`), and statements that begin with `WITH`.
+- When several statements on one table changed at once, such a finding can show the wrong statement as the counterpart, or call a statement removed that was rewritten. The object is REVIEW in either case: compare the whole method.
 - It does not prove that the two archives are the true before and after states. The record holds their hashes. The producer is declared, not verified.
 
 Inputs:

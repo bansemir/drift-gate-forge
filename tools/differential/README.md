@@ -172,6 +172,28 @@ Run on 2026-11-29 against reference `039ed42` with seeds 1129 (3,000 cases), 7 (
 statement that only gained conditions. The plain statements include the forms `db_key` keys although
 their head may be an internal table (`MODIFY lt FROM wa`, `DELETE lt FROM 11`, `INSERT LINES OF ...`).
 
+**Extended on 2026-11-30 for the second and third review round** (reference `619541b`). `gen.py` now
+also writes: WHERE clauses with a top-level OR and with reordered conditions; field lists; conditions
+that hold a clause keyword inside a subquery or as an operand (`aufnr = @order`, `group = group`,
+`cnt > up`); `OPEN CURSOR ... FOR SELECT` with and without ORDER BY; the statement forms
+`sure_db_key` tells apart (host variables, client clauses, ABAP memory, `@` inside literals, string
+templates with an escaped bar, comments and comment lines); and one case in ten that is nothing but
+statements of one or two tables with conditions from a pool of two, renamed, shuffled and moved
+between methods, with weaker and stricter extras, so that the partner of each is decided by the
+rank alone. The tally printed by `gen.py` counts the branches of DR-DB-005. The seeds give other
+cases than on 2026-11-29, because the generator draws more numbers per statement.
+
+Same three seeds and counts: 0 different. The reference gave 16,383 DR-DB-005 findings (638 doubt,
+368 with the top-level-OR sentence, 836 with a lost ORDER BY, 541 that only gained conditions, 384
+with the "still present" sentence, 70 at the limit), 1,258 DR-OBJ-002 and 1,692 DR-DB-002 FAIL
+findings. The comparison is sensitive: the port build of the second round alone differs from the
+reference of the third on 602 of the 3,000 cases of seed 1129, and four builds of the second round
+with one changed line each (container rank, shared-token score, OR flag, host variable) differed on
+38, 138, 107 and 8 of that round's 3,000 cases. The 181 hand-written cases of the third reviewer
+(`review3/` in the audit's evidence folder; CRLF, byte order marks, non-ASCII and astral
+identifiers, invalid UTF-8, unterminated literals, two includes, FUGR and PROG) also give the same
+audit in both engines.
+
 ### `fixwave/` (final fix wave of the branch)
 
 - `build.sh <outdir> <engine-src-dir>`: the build above, for any copy of `src/engine` (the wave built

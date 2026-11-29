@@ -9,6 +9,14 @@ A case is one class with one to four methods of database and other statements; t
 renames result targets, drops and adds conditions and ORDER BY, changes tables, adds joins, moves
 statements between methods (also into new ones), removes and renames methods, and sometimes adds a
 second, new class that holds a statement verbatim. Nothing here is written into the reference.
+
+Extended for the second review round of DR-DB-005 (reference aa35790): WHERE clauses with a
+top-level OR and reordered conditions, field lists (they decide which of several statements
+with the same conditions is taken as the partner), the statement forms `sure_db_key` tells
+apart (host variables, client clauses, ABAP memory, `@` inside literals and comments), and one
+case in ten that is nothing but statements of one or two tables with conditions from a pool
+of two, renamed, shuffled and moved between methods, with weaker and stricter extras: ties in
+every rank.
 """
 from __future__ import annotations
 
@@ -25,7 +33,13 @@ from tests.fixture_builder import build_zip, clas_files
 TABLES = ["mara", "mard", "marc", "zpm_order"]
 TARGETS = ["lt_a", "lt_b", "lt_c", "lt_d"]
 CONJUNCTS = ["werks = iv_werks", "lgort = iv_lgort", "matnr = iv_matnr", "lvorm = space",
-             "mtart IN s_mtart", "ersda > iv_date"]
+             "mtart IN s_mtart", "ersda > iv_date",
+             # third review: clause keywords inside a subquery and as operands (`@order` is the
+             # token ORDER once the normalizer has stripped the escape)
+             "aufnr = @order", "group = group", "cnt > up", "ebeln = into_ebeln",
+             "matnr IN ( SELECT matnr FROM marc GROUP BY matnr )",
+             "matnr IN ( SELECT matnr FROM marc UP TO 5 ROWS ORDER BY matnr )",
+             "( werks = iv_werks OR lgort = iv_lgort )"]
 PLAIN = ["lv_x = lv_x + 1.", "COMMIT WORK.", "AUTHORITY-CHECK OBJECT 'Z_OBJ' ID 'ACTVT' FIELD '03'.",
          # forms `db_key` keys although the head may be an internal table, and their sure twins
          "MODIFY lt_a FROM ls_row.", "MODIFY lt_a FROM ls_row INDEX sy-tabix TRANSPORTING flag.",
@@ -33,7 +47,26 @@ PLAIN = ["lv_x = lv_x + 1.", "COMMIT WORK.", "AUTHORITY-CHECK OBJECT 'Z_OBJ' ID 
          "MODIFY zpm_order FROM TABLE lt_c.", "DELETE zpm_order FROM TABLE lt_c.",
          "INSERT INTO zpm_order VALUES ls_row.", "UPDATE (lv_tab) SET flag = 'X' WHERE id = lv_id.",
          "CALL FUNCTION 'Z_PM_POST' EXCEPTIONS OTHERS = 1.", "CLEAR lv_x.",
-         "EXEC SQL.\n      DELETE FROM mara WHERE matnr = 'X'\n    ENDEXEC."]
+         "EXEC SQL.\n      DELETE FROM mara WHERE matnr = 'X'\n    ENDEXEC.",
+         # second review round: what counts as a database statement beyond doubt
+         "MODIFY zpm_order FROM @ls_row.", "DELETE zpm_order FROM @ls_row.",
+         "MODIFY zpm_order CLIENT SPECIFIED FROM ls_row.", "DELETE zpm_order CLIENT SPECIFIED FROM ls_row.",
+         "MODIFY zpm_order USING CLIENT '100' FROM ls_row.", "MODIFY zpm_order FROM ls_row.",
+         "DELETE FROM MEMORY ID 'ZPM_BUF'.", "DELETE FROM SHARED BUFFER indx(zb) ID 'ZPM_BUF'.",
+         "DELETE FROM SHARED MEMORY indx(zb) ID 'ZPM_BUF'.", "DELETE FROM DATABASE indx(zb) ID 'ZPM_BUF'.",
+         "INSERT VALUE #( from = lv_a to = lv_b ) INTO TABLE lt_c.", "INSERT ls_row INTO TABLE lt_c.",
+         "INSERT ls_row INTO lt_c INDEX 1.", "INSERT zpm_order FROM @ls_row.",
+         "INSERT zpm_order FROM TABLE @lt_c ACCEPTING DUPLICATE KEYS.",
+         "MODIFY lt_a FROM ls_row. \" mail to someone@example.com",
+         "MODIFY lt_a FROM ls_row TRANSPORTING mail WHERE mail = 'a@b.c'.",
+         "MODIFY lt_a FROM VALUE #( mail = |x@y| ).", "MODIFY lt_a FROM VALUE #( mail = `x@y` ).",
+         "MODIFY lt_a\n* see @docs\n      FROM ls_row.", "MODIFY lt_a FROM ls_row.\n* @todo",
+         "DELETE lt_b FROM ls_row. \" it's @ here", "MODIFY zpm_order FROM ls_row. \"#EC CI_SUBRC @",
+         "DELETE zpm_order FROM\n      @ls_row.",
+         # third review: an escaped bar inside a string template, then an @
+         "MODIFY lt_a FROM VALUE #( t = |a\\|@b| ) INDEX 1.", "MODIFY lt_a FROM VALUE #( t = |a\\\\| ) INDEX 1. \" @",
+         "MODIFY zpm_order FROM @( VALUE #( t = |a\\|b| ) )."]
+FIELDS = ["*", "*", "*", "matnr", "matnr, werks", "name1", "land1"]
 MARKS = ["", "", "", " ##SUBRC_OK", " ##FM_SUBRC_OK", " ##NO_HANDLER", " ##NEEDED", " ##MADE_UP"]
 
 
@@ -42,13 +75,17 @@ def new_stmt(rng: random.Random) -> dict:
     if roll < 0.55:
         return {"k": "select", "table": rng.choice(TABLES), "target": rng.choice(TARGETS),
                 "conj": rng.sample(CONJUNCTS, rng.randint(0, 3)), "order": rng.random() < 0.4,
-                "inline": False, "join": None, "mark": ""}
+                "inline": False, "join": None, "mark": "", "fields": rng.choice(FIELDS),
+                "or_at": rng.randint(1, 2) if rng.random() < 0.12 else None}
     if roll < 0.65:
         return {"k": "update", "table": rng.choice(TABLES), "conj": rng.sample(CONJUNCTS, rng.randint(0, 2)), "mark": ""}
     if roll < 0.75:
         return {"k": "delete", "table": rng.choice(TABLES), "conj": rng.sample(CONJUNCTS, rng.randint(0, 2)), "mark": ""}
-    if roll < 0.80:
+    if roll < 0.78:
         return {"k": "insert", "table": rng.choice(TABLES), "mark": ""}
+    if roll < 0.80:
+        return {"k": "cursor", "table": rng.choice(TABLES), "conj": rng.sample(CONJUNCTS, rng.randint(0, 2)),
+                "order": rng.random() < 0.5, "mark": ""}
     if roll < 0.88:
         return {"k": "sort", "target": rng.choice(TARGETS)}
     if roll < 0.92:
@@ -56,16 +93,30 @@ def new_stmt(rng: random.Random) -> dict:
     return {"k": "plain", "text": rng.choice(PLAIN)}
 
 
+def where_of(st: dict) -> str:
+    """` WHERE a AND b OR c`: the connective before condition `or_at` is OR, every other one AND."""
+    conj = st.get("conj")
+    if not conj:
+        return ""
+    out = conj[0]
+    for i, c in enumerate(conj[1:], start=1):
+        out += (" OR " if st.get("or_at") == i else " AND ") + c
+    return " WHERE " + out
+
+
 def render(st: dict) -> str:
-    where = (" WHERE " + " AND ".join(st["conj"])) if st.get("conj") else ""
+    where = where_of(st)
     mark = st.get("mark", "")
     k = st["k"]
     if k == "select":
         frm = st["table"] if not st["join"] else f"{st['table']} AS a INNER JOIN {st['join']} AS b ON b~matnr = a~matnr"
         order = " ORDER BY matnr" if st["order"] else ""
         if st["inline"]:
-            return f"SELECT * FROM {frm}{where}{order} INTO TABLE @DATA({st['target']}){mark}."
-        return f"SELECT * FROM {frm} INTO TABLE {st['target']}{where}{order}{mark}."
+            return f"SELECT {st.get('fields', '*')} FROM {frm}{where}{order} INTO TABLE @DATA({st['target']}){mark}."
+        return f"SELECT {st.get('fields', '*')} FROM {frm} INTO TABLE {st['target']}{where}{order}{mark}."
+    if k == "cursor":
+        order = " ORDER BY matnr" if st["order"] else ""
+        return f"OPEN CURSOR lv_c FOR SELECT * FROM {st['table']}{where}{order}{mark}."
     if k == "update":
         return f"UPDATE {st['table']} SET flag = 'X'{where}{mark}."
     if k == "delete":
@@ -98,6 +149,12 @@ def mutate(st: dict, rng: random.Random) -> dict | None:
         if rng.random() < 0.5 and st["conj"]:
             st["conj"] = st["conj"][:-1]
         return st
+    if "conj" in st and roll < 0.72:                     # same conditions in another order, or an OR
+        if rng.random() < 0.5:
+            rng.shuffle(st["conj"])
+        else:
+            st["or_at"] = None if st.get("or_at") else rng.randint(1, 2)
+        return st
     if "conj" in st and roll < 0.78:
         if st["conj"]:
             st["conj"].pop(rng.randrange(len(st["conj"])))
@@ -107,7 +164,7 @@ def mutate(st: dict, rng: random.Random) -> dict | None:
         if extra not in st["conj"]:
             st["conj"].append(extra)
         return st
-    if k == "select" and roll < 0.90:
+    if k in ("select", "cursor") and roll < 0.90:
         st["order"] = not st["order"]
         return st
     if roll < 0.95:
@@ -160,9 +217,67 @@ def big_case(rng: random.Random) -> tuple[bytes, bytes]:
             build_zip(clas_files("zcl_t", class_source("zcl_t", [("m0", news)], None))))
 
 
+POOL = ["werks = iv_werks", "lgort = iv_lgort"]
+
+
+def tie_case(rng: random.Random) -> tuple[bytes, bytes]:
+    """Statements of one or two tables whose conditions come from a pool of two: many statements
+    have the same WHERE, so the partner of each is decided by the rank alone (shared leading
+    tokens, then the same method, then source order). The new side renames targets, moves
+    statements between methods, drops some, and adds weaker and stricter ones."""
+    tables = TABLES[:rng.randint(1, 2)]
+    names = [f"m{i}" for i in range(rng.randint(1, 3))]
+    pool = POOL if rng.random() < 0.7 else ["aufnr = @order", "werks = iv_werks"]
+
+    def stmt(target: str) -> dict:
+        return {"k": "select", "table": rng.choice(tables), "target": target,
+                "conj": rng.sample(pool, rng.randint(0, 2)), "order": rng.random() < 0.3,
+                "inline": False, "join": None, "mark": "", "fields": rng.choice(FIELDS),
+                "or_at": 1 if rng.random() < 0.15 else None}
+
+    old = {m: [stmt(f"lt_{m}_{i}") for i in range(rng.randint(1, 4))] for m in names}
+    new: dict[str, list[dict]] = {m: [] for m in names}
+    for m in names:
+        for st in old[m]:
+            roll = rng.random()
+            if roll < 0.12:
+                continue                                 # removed
+            nw = copy.deepcopy(st)
+            if roll < 0.85:
+                nw["target"] = st["target"] + "_n"       # renamed: no pair by db_key
+                nw["inline"] = rng.random() < 0.4
+            change = rng.random()
+            if change < 0.15 and nw["conj"]:
+                nw["conj"].pop()
+            elif change < 0.25:
+                nw["conj"] = list(pool)
+            elif change < 0.33:
+                nw["order"] = not nw["order"]
+            elif change < 0.40:
+                rng.shuffle(nw["conj"])
+            elif change < 0.46:
+                nw["or_at"] = None if nw["or_at"] else 1
+            elif change < 0.52:
+                nw["fields"] = rng.choice(FIELDS)
+            new[rng.choice(names) if rng.random() < 0.25 else m].append(nw)
+    for _ in range(rng.randint(0, 3)):                   # additions, weaker or stricter
+        extra = stmt(f"lt_add{rng.randrange(9)}")
+        new[rng.choice(names)].append(extra)
+    for m in names:
+        if rng.random() < 0.3:
+            rng.shuffle(new[m])
+        if rng.random() < 0.15:
+            new[m].append({"k": "sort", "target": rng.choice(new[m])["target"] if new[m] else "lt_a"})
+    return (build_zip(clas_files("zcl_t", class_source("zcl_t", [(m, old[m]) for m in names], None))),
+            build_zip(clas_files("zcl_t", class_source("zcl_t", [(m, new[m]) for m in names], None))))
+
+
 def case(rng: random.Random) -> tuple[bytes, bytes]:
-    if rng.random() < 0.01:
+    roll = rng.random()
+    if roll < 0.01:
         return big_case(rng)
+    if roll < 0.11:
+        return tie_case(rng)
     old_methods = [(f"m{i}", [new_stmt(rng) for _ in range(rng.randint(0, 5))]) for i in range(rng.randint(1, 4))]
     new_methods: list[tuple[str, list[dict]]] = []
     dropped: list[dict] = []
@@ -209,6 +324,11 @@ def case(rng: random.Random) -> tuple[bytes, bytes]:
     return build_zip(old_files), build_zip(new_files)
 
 
+BRANCHES = {"doubt": "cannot be decided", "top-level OR": "top-level OR", "limit": "not paired with each other",
+            "only gained": "adds ", "still present": "still present", "order lost": "ORDER BY is no longer",
+            "gone": "has no counterpart in the new state"}
+
+
 def main() -> None:
     out, count, seed = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
     rng = random.Random(seed)
@@ -221,6 +341,10 @@ def main() -> None:
                 for f in obj.findings:
                     key = f"{f.rule_id}/{f.severity.value}"
                     tally[key] = tally.get(key, 0) + 1
+                    if f.rule_id == "DR-DB-005":
+                        for mark, text in BRANCHES.items():
+                            if text in f.detail_en:
+                                tally["005 " + mark] = tally.get("005 " + mark, 0) + 1
             fh.write(json.dumps({"n": n, "old": base64.b64encode(old_zip).decode("ascii"),
                                  "new": base64.b64encode(new_zip).decode("ascii"),
                                  "audit": audit.model_dump(mode="json")}, ensure_ascii=True) + "\n")

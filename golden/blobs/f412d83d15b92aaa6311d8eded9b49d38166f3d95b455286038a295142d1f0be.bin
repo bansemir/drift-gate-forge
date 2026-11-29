@@ -1,0 +1,10 @@
+CLASS zcl_t DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    METHODS run.
+ENDCLASS.
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    INSERT VALUE #( from = lv_a to = lv_b ) INTO TABLE lt_ranges.
+    lv_x = 1.
+  ENDMETHOD.
+ENDCLASS.

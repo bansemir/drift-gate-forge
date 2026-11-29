@@ -1,0 +1,6 @@
+CLASS lcl_h IMPLEMENTATION.
+  METHOD read.
+    lv_x = 1.
+    SELECT * FROM mard INTO TABLE lt_stock WHERE werks = iv_werks.
+  ENDMETHOD.
+ENDCLASS.
