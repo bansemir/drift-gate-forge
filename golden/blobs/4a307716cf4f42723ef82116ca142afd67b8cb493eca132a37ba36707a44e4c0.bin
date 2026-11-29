@@ -1,0 +1,9 @@
+CLASS zcl_other DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    METHODS run.
+ENDCLASS.
+CLASS zcl_other IMPLEMENTATION.
+  METHOD run.
+    SELECT * FROM mard INTO TABLE lt_mard WHERE werks = iv_werks AND lgort = iv_lgort.
+  ENDMETHOD.
+ENDCLASS.

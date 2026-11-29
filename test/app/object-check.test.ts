@@ -37,9 +37,28 @@ test("bad input is refused with a usable message", () => {
   expect(big).toEqual({ ok: false, message: tooLarge("en") });
 });
 
+test("an empty old source: the scope note says that a new object cannot be audited here", () => {
+  // In an archive run a new object is always REVIEW (DR-OBJ-002). This tool compares two sources:
+  // against an empty one the engine sees a changed file and finds nothing to compare, so the
+  // answer would read as a PASS for code nobody looked at (review of 2026-11-29, finding 4).
+  const fresh = "REPORT znew.\nDELETE FROM zpm_order.\nCOMMIT WORK.\n";
+  for (const [lang, phrase] of [["en", "cannot audit a new object"], ["de", "kann ein neues Objekt nicht pr\u00fcfen"]] as const) {
+    for (const oldSource of ["", "  \n"]) {
+      const r = checkObjectTool({ objectType: "PROG", objectName: "ZNEW", oldSource, newSource: fresh, language: lang });
+      if (!r.ok) throw new Error(r.message);
+      expect(r.scope_note).toContain(phrase);
+      expect(r.scope_note).toContain("DR-OBJ-002");
+      expect(r.scope_note).toBe(`${lang === "de" ? "Einzeldatei" : "Single-file"}${r.scope_note.slice(11)}`); // the engine's note stays first
+    }
+    const changed = checkObjectTool({ objectType: "PROG", objectName: "ZNEW", oldSource: "REPORT znew.\n", newSource: fresh, language: lang });
+    if (!changed.ok) throw new Error(changed.message);
+    expect(changed.scope_note).not.toContain("DR-OBJ-002");
+  }
+});
+
 test("the rule list contains exactly the active rules", () => {
   const rules = listRulesTool();
-  expect(rules).toHaveLength(12);
+  expect(rules).toHaveLength(14);
   expect(rules.map((r) => r.rule_id)).toContain("DR-SUP-001");
   expect(listRulesTool("de").find((r) => r.rule_id === "DR-SUP-001")!.title).toBe("Neue Pr\u00fcfungs-Unterdr\u00fcckung hinzugef\u00fcgt");
 });
@@ -304,7 +323,7 @@ describe("the rule list", () => {
 
   test("the action's answer: ok, the rules, the total and a note in the asked language", () => {
     for (const lang of ["en", "de"] as const) {
-      expect(rulesAnswer(lang)).toEqual({ ok: true, rules: listRulesTool(lang), rules_total: 12, note: RULES_NOTE[lang] });
+      expect(rulesAnswer(lang)).toEqual({ ok: true, rules: listRulesTool(lang), rules_total: 14, note: RULES_NOTE[lang] });
     }
     expect(RULES_NOTE.en).toContain("deterministic heuristic audit");
     expect(RULES_NOTE.en).toContain("explain-rule");

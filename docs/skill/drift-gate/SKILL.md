@@ -60,6 +60,9 @@ could not be verified, tell the user and stop.
   A function group (`FUGR`), a larger source, and a source dominated by renamed FORM routines above
   about 30,000 characters (which can exceed the tool's time limit) are checked as part of an archive
   pair on the Jira work item instead.
+- A new object cannot be checked: `check-object` compares two sources. With an empty old source
+  the `scope_note` says so. In an acceptance run on an archive pair a new object is always REVIEW
+  (rule `DR-OBJ-002`), so report a new object as "not checked: new object", never as PASS.
 - Nothing you send is stored.
 
 ## The method

@@ -1,8 +1,8 @@
 // Hygiene, restructuring and side-semantics detectors: DR-HYG-001, DR-HYG-002, DR-STR-001,
-// DR-OBJ-001, the new-object half of DR-SUP-001 and DR-MET-001
+// DR-OBJ-001, DR-OBJ-002, the new-object half of DR-SUP-001 and DR-MET-001
 // (app/engines/detectors/hygiene_rules.py).
 //
-// Five registered keys, none of them statement-pair rules (the reference's module docstring is the
+// Six registered keys, none of them statement-pair rules (the reference's module docstring is the
 // authority; in short):
 // - `hyg_encoding`: abapGit's encoding contract is a *format* property of a file, checked per file
 //   of the object (the new side's family, the old one's for a deleted object);
@@ -13,6 +13,9 @@
 //   deleted object gets a REVIEW, with or without security statements, and the ENQUEUE/DEQUEUE
 //   category deliberately covers `DEQUEUE_` as well; a new object reports the suppressions it
 //   introduces (the new-object half of DR-SUP-001, REVIEW only);
+// - `side_new` (DR-OBJ-002, catalog 2026-11-29.1): a new object has no old state, so no two-state
+//   rule compared anything in it; it is reported for review with an inventory of what its source
+//   does, the mirror image of `side_deleted`;
 // - `met_changed`: structural diff of the children of `<asx:values>` of the metadata XML, except
 //   FUNCTIONS (owned by DR-SIG-001).
 //
@@ -44,6 +47,7 @@
 //   none arrives: validateArchive refuses an archive with a DOCTYPE in any XML file ("xml_doctype").
 
 import { lex } from "../../lang/lexer";
+import { sureDbKey } from "../../lang/whereClause";
 import { newEvidence, newFinding, type Finding } from "../../models/audit";
 import type { FileRole, FindingSeverity, MatchConfidence } from "../../models/enums";
 import type { Statement } from "../../models/lexcore";
@@ -443,6 +447,125 @@ export function detectDeletedSecurityInventory(obj: AlignedObject): Finding[] {
   return [];
 }
 register("side_deleted", detectDeletedSecurityInventory);
+
+// --- DR-OBJ-002: new object, no old state ---------------------------------------------------
+
+/** Open-SQL statement kinds that change database content. */
+const DB_CHANGE_KINDS: ReadonlySet<string> = new Set(["INSERT", "UPDATE", "MODIFY", "DELETE"]);
+
+/** Inventory category -> German label. The security categories keep their ABAP spelling. */
+const NEW_CATEGORY_DE: ReadonlyMap<string, string> = new Map([
+  ["database change", "Datenbank\u00e4nderung"],
+  ["native SQL", "natives SQL"],
+]);
+
+/**
+ * `_new_object_category`: what a statement of a new object is inventoried as, or null. Native SQL
+ * (one opaque statement per `EXEC SQL ... ENDEXEC`), the three security categories of the
+ * deleted-object inventory, and Open-SQL statements that change database content in a form
+ * `sureDbKey` accepts: not dynamic SQL, and not the forms shared with internal tables.
+ */
+function newObjectCategory(stmt: Statement): string | null {
+  if (stmt.opaque) {
+    return "native SQL";
+  }
+  const category = securityCategory(stmt);
+  if (category !== null) {
+    return category;
+  }
+  const key = sureDbKey(stmt);
+  if (key !== null && DB_CHANGE_KINDS.has(key[0])) {
+    return "database change";
+  }
+  return null;
+}
+
+/**
+ * DR-OBJ-002 - every new object is reviewed; the inventory is what the finding carries. The
+ * inventory says only what it knows: a source that could not be decoded, or an object exported
+ * without ABAP source, is reported as such and never as "nothing found".
+ */
+export function detectNewObject(obj: AlignedObject): Finding[] {
+  if (obj.change !== "new" || obj.family_new === null) {
+    return [];
+  }
+  const fam = obj.family_new;
+  const matches: [string, Statement, string][] = [];
+  for (const [name, stmt] of lexedStatements(fam)) {
+    const category = newObjectCategory(stmt);
+    if (category !== null) {
+      matches.push([name, stmt, category]);
+    }
+  }
+  // `[fam.files[name] for name in sorted(fam.files) if fam.files[name].role in _ABAP_SOURCE_ROLES]`
+  const sources: FileBlob[] = [];
+  for (const name of sortedStr(fam.files.keys())) {
+    const blob = fam.files.get(name)!;
+    if (ABAP_SOURCE_ROLES.has(blob.role)) {
+      sources.push(blob);
+    }
+  }
+  const unreadable = sources.filter((blob) => blob.decode_failed).map((blob) => blob.name);
+  let detailEn =
+    `Object ${obj.obj_name} is new in this wave: it has no old state, so no ` +
+    "drift rule compared anything in it.";
+  let detailDe =
+    `Objekt ${obj.obj_name} ist in dieser Welle neu: es hat keinen Altstand, ` +
+    "daher hat keine Drift-Regel darin etwas verglichen.";
+  let newEx = "";
+  let file = "";
+  let line = 0;
+  if (matches.length > 0) {
+    const categories = sortedStr(new Set(matches.map(([, , category]) => category)));
+    const categoriesDe = categories.map((category) => NEW_CATEGORY_DE.get(category) ?? category);
+    const [firstFile, firstStmt] = matches[0]!;
+    file = firstFile;
+    newEx = firstStmt.raw;
+    line = firstStmt.line_start;
+    detailEn +=
+      " Its source contains statements of these classes: " +
+      `${categories.join(", ")} (e.g. ${quoted(firstStmt.raw)} in ${file}).`;
+    detailDe +=
+      " Sein Quelltext enth\u00e4lt Anweisungen dieser Klassen: " +
+      `${categoriesDe.join(", ")} (z. B. ` +
+      `${quoted(firstStmt.raw, QUOTES_DE)} in ${file}).`;
+  } else if (unreadable.length > 0) {
+    // nothing was read: no claim about its content
+  } else if (!sources.some((blob) => blob.text !== "")) {
+    // `not any(blob.text for blob in sources)`
+    detailEn += " The export holds no ABAP source for it, so nothing in it was inventoried.";
+    detailDe += " Der Export enth\u00e4lt keinen ABAP-Quelltext dazu, daher wurde darin nichts " + "inventarisiert.";
+  } else {
+    detailEn +=
+      " No statement of the classes this audit inventories was found in its " +
+      "source (database changes in static Open SQL, COMMIT WORK, " +
+      "AUTHORITY-CHECK, ENQUEUE/DEQUEUE, native SQL). Dynamic SQL and " +
+      "statement forms shared with internal tables are not inventoried.";
+    detailDe +=
+      " In seinem Quelltext wurde keine Anweisung der Klassen gefunden, die " +
+      "diese Pr\u00fcfung inventarisiert (Datenbank\u00e4nderungen in statischem Open " +
+      "SQL, COMMIT WORK, AUTHORITY-CHECK, ENQUEUE/DEQUEUE, natives SQL). " +
+      "Dynamisches SQL und Anweisungsformen, die auch f\u00fcr interne Tabellen " +
+      "gelten, werden nicht inventarisiert.";
+  }
+  if (unreadable.length > 0) {
+    const names = unreadable.join(", ");
+    detailEn += ` These files could not be read (not valid UTF-8) and were not inventoried: ${names}.`;
+    detailDe +=
+      " Diese Dateien konnten nicht gelesen werden (kein g\u00fcltiges UTF-8) und " +
+      `wurden nicht inventarisiert: ${names}.`;
+  }
+  return [
+    mk("DR-OBJ-002", obj, {
+      detail_en: detailEn + " Review it as new code.",
+      detail_de: detailDe + " Als neuen Code pr\u00fcfen.",
+      new_ex: newEx,
+      file,
+      line,
+    }),
+  ];
+}
+register("side_new", detectNewObject);
 
 // --- DR-MET-001: non-rule-bearing metadata XML differs -------------------------------------
 

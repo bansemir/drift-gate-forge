@@ -150,6 +150,52 @@ to 13 wrote (copied to `src_bins/*.bin`, not kept) into `src_pairs.jsonl`; `src_
 compares `checkObjectPair` with `runAudit` on two one-file archives (no reference run: the single-object
 check has no counterpart in the reference).
 
+### `c1129-unpaired/` (catalog 2026-11-29.1: DR-DB-005, DR-OBJ-002, review-only ids)
+
+- `gen.py <out.jsonl> <count> <seed>` (the reference's interpreter, the reference on `PYTHONPATH`):
+  one class per case with one to four methods of database and other statements; the new side renames
+  result targets, drops and adds conditions and ORDER BY, changes tables, adds joins, moves statements
+  between methods, removes and renames methods, sometimes adds a second class. One case in a hundred
+  is a method with 90 to 115 renamed SELECTs, around the reference's `UNPAIRED_LIMIT` of 100. Each line
+  holds both archives and the reference's `WaveAudit`.
+- `cmp.cjs <build> <out.jsonl>` runs `runAudit` on every case and compares the complete `WaveAudit`
+  (only `footer.app_version` is left out). `<build>` is `npx tsc --outDir <build> --noEmit false`.
+
+```sh
+cd $REF && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$REF .venv/bin/python $REPO/tools/differential/c1129-unpaired/gen.py c.jsonl 3000 1129
+NODE_PATH=$REPO/node_modules node $REPO/tools/differential/c1129-unpaired/cmp.cjs $B c.jsonl
+```
+
+Run on 2026-11-29 against reference `039ed42` with seeds 1129 (3,000 cases), 7 (5,000 cases) and 39
+(4,000 cases): 0 different. The reference gave 15,866 DR-DB-005 and 1,398 DR-OBJ-002 findings on them;
+52 cases had a doubtful twin, 71 reached the limit, 470 carried the "still present" sentence and 234 a
+statement that only gained conditions. The plain statements include the forms `db_key` keys although
+their head may be an internal table (`MODIFY lt FROM wa`, `DELETE lt FROM 11`, `INSERT LINES OF ...`).
+
+**Extended on 2026-11-30 for the second and third review round** (reference `619541b`). `gen.py` now
+also writes: WHERE clauses with a top-level OR and with reordered conditions; field lists; conditions
+that hold a clause keyword inside a subquery or as an operand (`aufnr = @order`, `group = group`,
+`cnt > up`); `OPEN CURSOR ... FOR SELECT` with and without ORDER BY; the statement forms
+`sure_db_key` tells apart (host variables, client clauses, ABAP memory, `@` inside literals, string
+templates with an escaped bar, comments and comment lines); and one case in ten that is nothing but
+statements of one or two tables with conditions from a pool of two, renamed, shuffled and moved
+between methods, with weaker and stricter extras, so that the partner of each is decided by the
+rank alone. The tally printed by `gen.py` counts the branches of DR-DB-005. The seeds give other
+cases than on 2026-11-29, because the generator draws more numbers per statement.
+
+Same three seeds and counts: 0 different. The reference gave 16,383 DR-DB-005 findings (638 doubt,
+368 with the top-level-OR sentence, 836 with a lost ORDER BY, 541 that only gained conditions, 384
+with the "still present" sentence, 70 at the limit), 1,258 DR-OBJ-002 and 1,692 DR-DB-002 FAIL
+findings. The comparison is sensitive: the port build of the second round alone differs from the
+reference of the third on 602 of the 3,000 cases of seed 1129, and four builds of the second round
+with one changed line each (container rank, shared-token score, OR flag, host variable) differed on
+38, 138, 107 and 8 of that round's 3,000 cases. The 181 hand-written cases of the third reviewer
+(`review3/` in the audit's evidence folder; CRLF, byte order marks, non-ASCII and astral
+identifiers, invalid UTF-8, unterminated literals, two includes, FUGR and PROG) also give the same
+audit in both engines.
+
+Run again on 2026-11-30 against reference 743d421 (ruling C-23 withdrawn: DR-DB-005 reads a lost ORDER BY on SELECT only), same three seeds and counts: 0 different. Summed over the three seeds the reference gave 16,383 DR-DB-005 findings, 821 of them with a lost ORDER BY (`005 order lost`).
+
 ### `fixwave/` (final fix wave of the branch)
 
 - `build.sh <outdir> <engine-src-dir>`: the build above, for any copy of `src/engine` (the wave built

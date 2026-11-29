@@ -81,25 +81,27 @@ describe("transitionCheck", () => {
   test("FAIL objects block, with the counts", async () => {
     const { deps } = await demoDone(1);
     expect(await transitionCheck(deps, issue.id)).toEqual(
-      blockedWith("Drift Gate: blocked \u2014 6 failed, 0 rejected, 2 open review(s). Open the Drift Gate panel on this work item.", "fail_objects"),
+      blockedWith("Drift Gate: blocked \u2014 6 failed, 0 rejected, 3 open review(s). Open the Drift Gate panel on this work item.", "fail_objects"),
     );
   });
 
   test("open reviews block with their count, a rejected review with its count, and approving every review clears", async () => {
     const { deps, runId } = await demoDone(2);
     expect(await transitionCheck(deps, issue.id)).toEqual(
-      blockedWith("Drift Gate: blocked \u2014 0 failed, 0 rejected, 2 open review(s). Open the Drift Gate panel on this work item.", "reviews_open"),
+      blockedWith("Drift Gate: blocked \u2014 0 failed, 0 rejected, 3 open review(s). Open the Drift Gate panel on this work item.", "reviews_open"),
     );
     const reviews = (await getPanelState(deps, alice, issue)).objects.filter((o) => o.verdict === "review");
-    expect(reviews).toHaveLength(2);
-    const [first, second] = reviews;
+    expect(reviews).toHaveLength(3);
+    const [first, second, third] = reviews;
     await decide(deps, bob, issue, { runId, objType: first!.objType, objName: first!.objName, decision: "rejected", comment: "no" });
     expect(await transitionCheck(deps, issue.id)).toEqual(
-      blockedWith("Drift Gate: blocked \u2014 0 failed, 1 rejected, 1 open review(s). Open the Drift Gate panel on this work item.", "review_rejected"),
+      blockedWith("Drift Gate: blocked \u2014 0 failed, 1 rejected, 2 open review(s). Open the Drift Gate panel on this work item.", "review_rejected"),
     );
     await decide(deps, bob, issue, { runId, objType: first!.objType, objName: first!.objName, decision: "approved", comment: "ok" });
     expect(await transitionCheck(deps, issue.id)).toMatchObject({ result: false, reason: "reviews_open" });
     await decide(deps, bob, issue, { runId, objType: second!.objType, objName: second!.objName, decision: "approved", comment: "ok" });
+    expect(await transitionCheck(deps, issue.id)).toMatchObject({ result: false, reason: "reviews_open" });
+    await decide(deps, bob, issue, { runId, objType: third!.objType, objName: third!.objName, decision: "approved", comment: "ok" });
     // cleared: allowed, and no error message at all
     expect(await transitionCheck(deps, issue.id)).toEqual({ result: true, reason: "cleared" });
   });
@@ -207,7 +209,7 @@ describe("runValidator (the arguments only)", () => {
     const r = await runValidator({ issue: { key: "CCR-1" }, transition: { modifiedFields: { summary: "secret text" } } }, e);
     expect(r).toEqual({
       result: false,
-      errorMessage: "Drift Gate: blocked \u2014 6 failed, 0 rejected, 2 open review(s). Open the Drift Gate panel on this work item.",
+      errorMessage: "Drift Gate: blocked \u2014 6 failed, 0 rejected, 3 open review(s). Open the Drift Gate panel on this work item.",
     });
     expect(e.lines).toEqual(["drift-gate-validator issue=CCR-1 result=false reason=fail_objects ms=7"]);
     expect(e.lines.join("\n")).not.toContain("secret");

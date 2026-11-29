@@ -222,20 +222,21 @@ describe("gate-status", () => {
     });
   });
 
-  test("the recorded demo: blocked by six FAIL objects, two open reviews, marked as demo data", async () => {
+  test("the recorded demo: blocked by six FAIL objects, three open reviews, marked as demo data", async () => {
     const deps = setup();
     await demoDone(deps);
     const a = await agentGateStatus(deps, viewing(), "en");
     expect(a).toMatchObject({
       ok: true, issue_key: "CCR-1",
-      gate: { status: "blocked", reason: "fail_objects", explanation: GATE_REASON_TEXTS.fail_objects.en, wave_verdict: "fail", fail_objects: 6, rejected_reviews: 0, open_reviews: 2 },
-      run: { status: "done", is_demo: true, demo_step: 1, object_counts: { total: 11, fail: 6, review: 2, pass: 3 }, error_code: null, error_action: null },
-      attention_total: 8, note: AGENT_NOTE.en,
+      gate: { status: "blocked", reason: "fail_objects", explanation: GATE_REASON_TEXTS.fail_objects.en, wave_verdict: "fail", fail_objects: 6, rejected_reviews: 0, open_reviews: 3 },
+      run: { status: "done", is_demo: true, demo_step: 1, object_counts: { total: 11, fail: 6, review: 3, pass: 2 }, error_code: null, error_action: null },
+      attention_total: 9, note: AGENT_NOTE.en,
     });
     if (!a.ok) throw new Error("expected ok");
     expect(a.attention.map((o) => `${o.verdict} ${o.type} ${o.name}`)).toEqual([
       "fail CLAS ZCL_PM_AUTH", "fail CLAS ZCL_PM_COST_CALC", "fail CLAS ZCL_PM_NOTIF", "fail CLAS ZCL_PM_ORDER_MGR", "fail FUGR ZPM_CORE", "fail PROG Z_PM_AGING_REPORT",
-      "review CLAS ZCL_PM_LOCK_MGR", "review CLAS ZCL_PM_UTIL",
+      // ZCL_PM_AUTHCHECK is new in the wave: DR-OBJ-002 (catalog 2026-11-29.1)
+      "review CLAS ZCL_PM_AUTHCHECK", "review CLAS ZCL_PM_LOCK_MGR", "review CLAS ZCL_PM_UTIL",
     ]);
     expect(a.attention.every((o) => o.decision === null)).toBe(true);
     expect(a.run!.started_at).toBe("2026-12-01T10:00:00.000Z");
@@ -247,9 +248,11 @@ describe("gate-status", () => {
     expect(await agentGateStatus(deps, viewing(), "de")).toMatchObject({ gate: { explanation: GATE_REASON_TEXTS.fail_objects.de }, note: AGENT_NOTE.de });
   });
 
-  test("demo step 2 with both reviews approved is cleared; an approved review leaves the attention list", async () => {
+  test("demo step 2 with all three reviews approved is cleared; an approved review leaves the attention list", async () => {
     const deps = setup();
     const runId = await demoDone(deps, CCR1, 2);
+    expect(await agentGateStatus(deps, viewing(), "en")).toMatchObject({ gate: { reason: "reviews_open", open_reviews: 3 }, attention_total: 3 });
+    await decide(deps, alice, CCR1, { runId, objType: "CLAS", objName: "ZCL_PM_AUTHCHECK", decision: "approved", comment: "new class, read" });
     await decide(deps, alice, CCR1, { runId, objType: "CLAS", objName: "ZCL_PM_LOCK_MGR", decision: "approved", comment: "ok" });
     const half = await agentGateStatus(deps, viewing(), "en");
     expect(half).toMatchObject({ gate: { reason: "reviews_open", open_reviews: 1 }, attention_total: 1, attention: [{ name: "ZCL_PM_UTIL", decision: null }] });
@@ -445,10 +448,11 @@ describe("open-reviews", () => {
     const runId = await demoDone(deps);
     expect(await agentOpenReviews(deps, viewing(), "en")).toEqual({
       ok: true, issue_key: "CCR-1", run: { is_demo: true, demo_step: 1 },
-      gate: { status: "blocked", reason: "fail_objects", explanation: GATE_REASON_TEXTS.fail_objects.en, wave_verdict: "fail", fail_objects: 6, rejected_reviews: 0, open_reviews: 2 },
-      reviews: [{ type: "CLAS", name: "ZCL_PM_LOCK_MGR", decision: null }, { type: "CLAS", name: "ZCL_PM_UTIL", decision: null }],
-      reviews_total: 2, fail_object_count: 6, wave_acknowledgement_needed: false, note: AGENT_NOTE.en,
+      gate: { status: "blocked", reason: "fail_objects", explanation: GATE_REASON_TEXTS.fail_objects.en, wave_verdict: "fail", fail_objects: 6, rejected_reviews: 0, open_reviews: 3 },
+      reviews: [{ type: "CLAS", name: "ZCL_PM_AUTHCHECK", decision: null }, { type: "CLAS", name: "ZCL_PM_LOCK_MGR", decision: null }, { type: "CLAS", name: "ZCL_PM_UTIL", decision: null }],
+      reviews_total: 3, fail_object_count: 6, wave_acknowledgement_needed: false, note: AGENT_NOTE.en,
     });
+    await decide(deps, alice, CCR1, { runId, objType: "CLAS", objName: "ZCL_PM_AUTHCHECK", decision: "approved", comment: "new class, read" });
     await decide(deps, alice, CCR1, { runId, objType: "CLAS", objName: "ZCL_PM_LOCK_MGR", decision: "approved", comment: "ok" });
     await decide(deps, alice, CCR1, { runId, objType: "CLAS", objName: "ZCL_PM_UTIL", decision: "rejected", comment: "no" });
     expect(await agentOpenReviews(deps, viewing(), "en")).toMatchObject({ reviews: [{ name: "ZCL_PM_UTIL", decision: "rejected" }], reviews_total: 1 });
@@ -699,7 +703,7 @@ describe("the Forge action handlers only translate arguments", () => {
     let built = 0;
     const h = actionHandlers({ deps: () => { built += 1; throw new Error("no ports"); }, nowMs: () => 0, log: () => {}, errors: fakeLog() });
     expect(await h.actCheckObject({ objectType: "PROG", objectName: "Z", oldSource: "", newSource: "", context: { jira: { issueKey: "CCR-1" } } })).toMatchObject({ ok: true });
-    expect(await h.actListRules({ context: { jira: { issueKey: "CCR-1" } } })).toMatchObject({ ok: true, rules_total: 12 });
+    expect(await h.actListRules({ context: { jira: { issueKey: "CCR-1" } } })).toMatchObject({ ok: true, rules_total: 14 });
     expect(built).toBe(0);
     expect(deps.access.checked).toEqual([]);
     expect(rec.calls).toEqual([]);
@@ -711,7 +715,7 @@ describe("the Forge action handlers only translate arguments", () => {
     expect(await h.actGateStatus({ context: { cloudId: "c", moduleKey: "gate-status", jira: { issueKey: "CCR-1", issueId: 10001 } } })).toMatchObject({ ok: true, issue_key: "CCR-1" });
     expect(lines.at(-1)).toBe("drift-gate-action action=gate-status issue=CCR-1 lang=en ok=true reason=ok ms=5");
     expect(await h.actObjectFindings({ objectName: "ZCL_PM_AUTH", objectType: "CLAS", context: { jira: { issueKey: "CCR-1" } } })).toMatchObject({ ok: true, object: { name: "ZCL_PM_AUTH" } });
-    expect(await h.actOpenReviews({ issueKey: "CCR-1" })).toMatchObject({ ok: true, reviews_total: 2 });
+    expect(await h.actOpenReviews({ issueKey: "CCR-1" })).toMatchObject({ ok: true, reviews_total: 3 });
     expect(await h.actExplainRule({ ruleId: "DR-LCK-001" })).toMatchObject({ ok: true, rule: { rule_id: "DR-LCK-001" } });
     expect(await h.actObjectHistory({ objectName: "ZCL_PM_AUTH" })).toMatchObject({ ok: true, acceptances: [{ issue_key: "CCR-1" }] });
     expect(lines.at(-1)).toBe("drift-gate-action action=object-history issue=none lang=en ok=true reason=ok ms=5");

@@ -1,0 +1,13 @@
+CLASS zcl_t DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    METHODS run.
+ENDCLASS.
+CLASS zcl_t IMPLEMENTATION.
+  METHOD m1.
+    lv_x = 1.
+  ENDMETHOD.
+  METHOD m2.
+    SELECT * FROM mard INTO TABLE lt_mard WHERE werks = iv_werks AND lgort = iv_lgort.
+    SELECT * FROM mard INTO TABLE lt_mard WHERE werks = iv_werks.
+  ENDMETHOD.
+ENDCLASS.

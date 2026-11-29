@@ -25,7 +25,7 @@
 // `dbKey` hit as proof that the table exists in the database.
 
 import type { Statement } from "../models/lexcore";
-import { INTO_TARGET_NOISE } from "./lexer";
+import { hasBigram, INTO_TARGET_NOISE } from "./lexer";
 
 const DB_KINDS: ReadonlySet<string> = new Set(["SELECT", "UPDATE", "DELETE", "INSERT", "MODIFY", "OPEN"]);
 
@@ -35,8 +35,48 @@ const NON_TABLE_HEADS: ReadonlySet<string> = new Set([
   "REPORT", "DATASET", "TEXTPOOL", "CURSOR", "PARAMETER", "DYNPRO",
 ]);
 
-/** Clause keywords that end the WHERE condition. */
-const WHERE_STOP: ReadonlySet<string> = new Set(["ORDER", "GROUP", "INTO", "UP", "%_HINTS"]);
+/**
+ * Clause keywords that end the WHERE condition on their own, and those that do so only together
+ * with the word that follows them. The second table exists because the normalizer strips the
+ * host-variable escape: `WHERE aufnr = @order AND ...` reaches this module as the token ORDER, and
+ * so does a column or variable named `group` or `up`. A Map, so that a token such as `constructor`
+ * cannot hit a prototype key.
+ */
+const WHERE_STOP: ReadonlySet<string> = new Set(["INTO", "%_HINTS"]);
+const WHERE_STOP_PAIRS: ReadonlyMap<string, string> = new Map([
+  ["ORDER", "BY"],
+  ["GROUP", "BY"],
+  ["UP", "TO"],
+]);
+
+/**
+ * `_where_end(tokens, start)`: index of the token that ends the WHERE condition beginning at
+ * `start`. A clause keyword ends it only outside parentheses (the GROUP BY, ORDER BY and UP TO of
+ * a subquery belong to the condition), and ORDER, GROUP and UP only as the first word of their
+ * clause. Before the review of 2026-11-29 the condition ended at the first such token wherever it
+ * stood, so every condition behind a subquery with GROUP BY, or behind an operand named `order`,
+ * was invisible to DR-DB-002 and DR-DB-005.
+ */
+function whereEnd(tokens: readonly string[], start: number): number {
+  let depth = 0;
+  for (let index = start; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
+    if (token === "(") {
+      depth += 1;
+    } else if (token === ")") {
+      depth = Math.max(0, depth - 1);
+    } else if (depth === 0) {
+      if (WHERE_STOP.has(token)) {
+        return index;
+      }
+      const follower = WHERE_STOP_PAIRS.get(token);
+      if (follower !== undefined && index + 1 < tokens.length && tokens[index + 1] === follower) {
+        return index;
+      }
+    }
+  }
+  return tokens.length;
+}
 
 /** Clause keywords that end the FROM table list. */
 const FROM_STOP: ReadonlySet<string> = new Set([
@@ -56,10 +96,7 @@ export function conjuncts(stmt: Statement): [string[], boolean] {
     return [[], false];
   }
   const start = tokens.indexOf("WHERE") + 1;
-  let end = start;
-  while (end < tokens.length && !WHERE_STOP.has(tokens[end]!)) {
-    end += 1;
-  }
+  const end = whereEnd(tokens, start);
 
   let depth = 0;
   let hasOr = false;
@@ -104,6 +141,83 @@ export function dbKey(stmt: Statement): [string, Set<string>, string] | null {
     return null;
   }
   return [kind, new Set(tables), target(tokens)];
+}
+
+/**
+ * `_has_host_variable(raw)`: true when the source text holds an `@` outside literals and comments.
+ *
+ * The host-variable escape exists in Open SQL only, and the normalizer removes it from the tokens,
+ * so it is read from the raw text: `MODIFY name FROM @wa` is a database statement whatever `name`
+ * is. Every character tested is ASCII, so walking UTF-16 units gives the reference's result.
+ */
+function hasHostVariable(raw: string): boolean {
+  for (const line of raw.split("\n")) {
+    if (line.startsWith("*")) {
+      continue;
+    }
+    let quote = "";
+    let escaped = false;
+    for (let k = 0; k < line.length; k += 1) {
+      const ch = line[k]!;
+      if (escaped) {
+        escaped = false; // the character after a backslash in a string template
+      } else if (quote !== "") {
+        if (ch === quote) {
+          quote = "";
+        } else if (ch === "\\" && quote === "|") {
+          escaped = true;
+        }
+      } else if (ch === "'" || ch === "`" || ch === "|") {
+        quote = ch;
+      } else if (ch === '"') {
+        break;
+      } else if (ch === "@") {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * `sure_db_key`: `dbKey`, but null for the forms that are not database statements beyond doubt.
+ *
+ * `dbKey` keys `MODIFY name FROM wa` and `DELETE name FROM x` although `name` may be an internal
+ * table (the header's "Offline limitation"), and it keys a few forms that are no table access at
+ * all: `DELETE FROM MEMORY ID ...`, `DELETE FROM SHARED BUFFER ...`, and an `INSERT <expression>
+ * INTO TABLE itab` whose expression happens to hold the word FROM. For the pair rules that is
+ * harmless: they need a WHERE clause or an ORDER BY. A rule that reports a statement merely for
+ * being gone or for existing (DR-DB-005, DR-OBJ-002) would call the commonest modernisation of
+ * legacy code - `LOOP ... MODIFY itab FROM wa` replaced by a field symbol - a removed database
+ * statement.
+ *
+ * `MODIFY` and `DELETE` with a table name in front count only with evidence that Open SQL is
+ * meant: `FROM TABLE`, a client clause, or a host variable (`@`). The price: a single-row
+ * `MODIFY dbtab FROM wa` or `DELETE dbtab FROM wa` in classic syntax is not covered.
+ */
+export function sureDbKey(stmt: Statement): [string, Set<string>, string] | null {
+  const key = dbKey(stmt);
+  if (key === null) {
+    return null;
+  }
+  const kind = key[0];
+  const tokens = stmt.tokens;
+  if (kind === "DELETE" && tokens[1] === "FROM") {
+    // `DELETE FROM dbtab ...`, but not the data-cluster forms of ABAP memory
+    return tokens.length > 2 && (tokens[2] === "MEMORY" || tokens[2] === "SHARED") ? null : key;
+  }
+  if (kind === "MODIFY" || kind === "DELETE") {
+    const sure =
+      hasBigram(tokens, "FROM", "TABLE") ||
+      hasBigram(tokens, "CLIENT", "SPECIFIED") ||
+      hasBigram(tokens, "USING", "CLIENT") ||
+      hasHostVariable(stmt.raw);
+    return sure ? key : null;
+  }
+  if (kind === "INSERT" && tokens[1] !== "INTO" && tokens.includes("INTO")) {
+    return null; // `INSERT <wa or expression> ... INTO [TABLE] itab`
+  }
+  return key; // SELECT, UPDATE, OPEN CURSOR are Open SQL only
 }
 
 function isTableName(token: string): boolean {

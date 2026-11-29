@@ -1,0 +1,10 @@
+CLASS zcl_t DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    METHODS run.
+ENDCLASS.
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    SELECT d~matnr FROM mard AS d INNER JOIN mara AS a ON a~matnr = d~matnr
+      INTO CORRESPONDING FIELDS OF TABLE lt_mard WHERE d~werks = iv_werks.
+  ENDMETHOD.
+ENDCLASS.

@@ -3,9 +3,10 @@
   "name": "default",
   "allowed_suppressions": [
    "NO_TEXT",
-   "NEEDED"
+   "NEEDED",
+   "NOTEXT"
   ],
-  "note_en": "Default acceptance profile: cosmetic suppressions (NO_TEXT, NEEDED) allowed; every other new suppression gates.",
-  "note_de": "Standard-Abnahmeprofil: kosmetische Unterdr\u00fcckungen (NO_TEXT, NEEDED) erlaubt; jede andere neue Unterdr\u00fcckung gated."
+  "note_en": "Default acceptance profile: cosmetic suppressions (NO_TEXT, NOTEXT, NEEDED) allowed; every other new suppression gates.",
+  "note_de": "Standard-Abnahmeprofil: kosmetische Unterdr\u00fcckungen (NO_TEXT, NOTEXT, NEEDED) erlaubt; jede andere neue Unterdr\u00fcckung gated."
  }
 ]

@@ -190,8 +190,8 @@ describe("the record's content", () => {
     const panel = await getPanelState(deps, bob, issue);
     const record = buildRecordMarkdown(s.run, s.objects, s.decisions, "en", { rules: ALLOWED, writtenAt: deps.clock.now() });
     const app = appPart(record);
-    expect(panel.gate).toMatchObject({ status: "blocked", reason: "fail_objects", fails: 6, rejected: 1, openReviews: 1 });
-    expect(app).toContain("**BLOCKED.** FAIL objects remain. A FAIL is resolved by a new run with corrected code. 6 FAIL object(s), 1 rejected review(s), 1 open review(s).");
+    expect(panel.gate).toMatchObject({ status: "blocked", reason: "fail_objects", fails: 6, rejected: 1, openReviews: 2 });
+    expect(app).toContain("**BLOCKED.** FAIL objects remain. A FAIL is resolved by a new run with corrected code. 6 FAIL object(s), 1 rejected review(s), 2 open review(s).");
     expect(app).toContain(`- Work item: SAP-1`);
     expect(app).toContain(`- Run: ${runId} (demo step 1)`);
     expect(app).toContain(`- Started: ${s.run.startedAt} by alice`);
@@ -206,7 +206,7 @@ describe("the record's content", () => {
     expect(record).toContain(withoutScopeLine(renderMarkdown({ ...s.run.auditHeader!, objects: s.objects.map((o) => o.audit) }, "en"), "en")!);
   });
 
-  test("demo step 2 with both reviews approved is CLEARED; a record without decisions says so", async () => {
+  test("demo step 2 with every review approved is CLEARED; a record without decisions says so", async () => {
     const { deps, runId } = await demoDone(2);
     const empty = await stored(deps, runId);
     expect(appPart(buildRecordMarkdown(empty.run, empty.objects, empty.decisions, "en", { rules: ALLOWED }))).toContain("No decisions were recorded in this run.");

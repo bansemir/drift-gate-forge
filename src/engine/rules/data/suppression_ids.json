@@ -5,7 +5,8 @@
   "suppressing": true,
   "note_en": "Suppresses the missing-ORDER-BY Code Inspector finding",
   "note_de": "Unterdr\u00fcckt den fehlenden-ORDER-BY-Befund des Code Inspectors",
-  "community_sourced": true
+  "community_sourced": true,
+  "review_only": false
  },
  {
   "ident": "CI_SUBRC",
@@ -13,7 +14,8 @@
   "suppressing": true,
   "note_en": "Suppresses the unchecked-sy-subrc finding",
   "note_de": "Unterdr\u00fcckt den Befund zu ungepr\u00fcftem sy-subrc",
-  "community_sourced": true
+  "community_sourced": true,
+  "review_only": false
  },
  {
   "ident": "CI_STDSEQ",
@@ -21,7 +23,8 @@
   "suppressing": true,
   "note_en": "Suppresses standard-table sequential-read findings",
   "note_de": "Unterdr\u00fcckt Befunde zu sequenziellem Lesen auf Standardtabellen",
-  "community_sourced": true
+  "community_sourced": true,
+  "review_only": false
  },
  {
   "ident": "CI_SEL_NESTED",
@@ -29,7 +32,8 @@
   "suppressing": true,
   "note_en": "Suppresses nested-SELECT findings",
   "note_de": "Unterdr\u00fcckt Befunde zu geschachtelten SELECTs",
-  "community_sourced": true
+  "community_sourced": true,
+  "review_only": false
  },
  {
   "ident": "*",
@@ -37,7 +41,8 @@
   "suppressing": true,
   "note_en": "\"#EC * suppresses ALL checks on the statement",
   "note_de": "\"#EC * unterdr\u00fcckt ALLE Pr\u00fcfungen der Anweisung",
-  "community_sourced": true
+  "community_sourced": true,
+  "review_only": false
  },
  {
   "ident": "NEEDED",
@@ -45,7 +50,8 @@
   "suppressing": true,
   "note_en": "Suppresses unused-declaration warnings",
   "note_de": "Unterdr\u00fcckt Warnungen zu ungenutzten Deklarationen",
-  "community_sourced": true
+  "community_sourced": true,
+  "review_only": false
  },
  {
   "ident": "NO_TEXT",
@@ -53,6 +59,43 @@
   "suppressing": true,
   "note_en": "Suppresses untranslated-literal warnings",
   "note_de": "Unterdr\u00fcckt Warnungen zu nicht \u00fcbersetzten Literalen",
-  "community_sourced": true
+  "community_sourced": true,
+  "review_only": false
+ },
+ {
+  "ident": "SUBRC_OK",
+  "kind": "both",
+  "suppressing": true,
+  "note_en": "Suppresses the extended program check message about an unevaluated sy-subrc",
+  "note_de": "Unterdr\u00fcckt die Meldung der erweiterten Programmpr\u00fcfung zu nicht ausgewertetem sy-subrc",
+  "community_sourced": true,
+  "review_only": false
+ },
+ {
+  "ident": "NOTEXT",
+  "kind": "pseudo",
+  "suppressing": true,
+  "note_en": "Pseudo-comment form of NO_TEXT: suppresses untranslated-literal warnings",
+  "note_de": "Pseudokommentar-Form von NO_TEXT: unterdr\u00fcckt Warnungen zu nicht \u00fcbersetzten Literalen",
+  "community_sourced": true,
+  "review_only": false
+ },
+ {
+  "ident": "FM_SUBRC_OK",
+  "kind": "pragma",
+  "suppressing": true,
+  "note_en": "Suppresses the message about an unevaluated return code (sy-subrc) of a function module call",
+  "note_de": "Unterdr\u00fcckt die Meldung zu einem nicht ausgewerteten R\u00fcckgabewert (sy-subrc) eines Funktionsbaustein-Aufrufs",
+  "community_sourced": true,
+  "review_only": true
+ },
+ {
+  "ident": "NO_HANDLER",
+  "kind": "both",
+  "suppressing": true,
+  "note_en": "Marks an empty CATCH block as intended and suppresses the message about the unhandled exception",
+  "note_de": "Kennzeichnet einen leeren CATCH-Block als beabsichtigt und unterdr\u00fcckt die Meldung zur nicht behandelten Ausnahme",
+  "community_sourced": true,
+  "review_only": true
  }
 ]

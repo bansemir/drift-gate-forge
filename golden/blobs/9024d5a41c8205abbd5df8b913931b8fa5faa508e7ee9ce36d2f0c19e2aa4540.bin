@@ -1,0 +1,12 @@
+CLASS zcl_t DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    METHODS run.
+ENDCLASS.
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    lv_x = 1.
+    lv_y = 2.
+    lv_z = 3.
+    SELECT * FROM mard INTO TABLE lt_stock WHERE werks = iv_werks.
+  ENDMETHOD.
+ENDCLASS.

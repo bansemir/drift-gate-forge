@@ -1,0 +1,10 @@
+CLASS zcl_t DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    METHODS run.
+ENDCLASS.
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    SELECT * FROM mard WHERE werks = @iv_werks AND lgort = @iv_lgort
+      INTO TABLE @DATA(lt_stock).
+  ENDMETHOD.
+ENDCLASS.

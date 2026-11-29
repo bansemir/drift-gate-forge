@@ -1,0 +1,10 @@
+CLASS zcl_new DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    METHODS run.
+ENDCLASS.
+CLASS zcl_new IMPLEMENTATION.
+  METHOD run.
+    MODIFY lt_items FROM ls_item.
+    lv_x = 1.
+  ENDMETHOD.
+ENDCLASS.

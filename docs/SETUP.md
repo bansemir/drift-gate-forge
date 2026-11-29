@@ -47,7 +47,7 @@ The demo runs the same audit on bundled sample archives of a fictional plant-mai
    - Expected: "The audit is running." for a few seconds. The panel updates by itself.
    - Then: the gate status "BLOCKED" with "Blocked: 6 object(s) failed. Correct the code and run again."
    - The run is marked "DEMO" and "Demo step 1". A notice says "Demo data: bundled sample archives, not your code."
-   - The summary reads "11 object(s): 6 FAIL · 2 REVIEW · 3 PASS". The table lists the FAIL objects first.
+   - The summary reads "11 object(s): 6 FAIL · 3 REVIEW · 2 PASS". The table lists the FAIL objects first.
 3. Open a FAIL object: select "Details" in the row of `ZCL_PM_AUTH`.
    - Expected: a window titled `ZCL_PM_AUTH` with the verdict "FAIL" and the tabs "Findings" and "History".
    - The finding shows the rule id `DR-AUTH-001`, its title "AUTHORITY-CHECK removed", the file and line, the removed code under "Before", and links under "Documentation:". A finding about a removed statement has no "After".
@@ -63,12 +63,14 @@ The demo runs the same audit on bundled sample archives of a fictional plant-mai
    - Expected: an answer that names rule ids such as `DR-AUTH-001`, files and line ranges, and says that the run is demo data. It contains no source code.
    - If the agent says it could not verify your access, see Troubleshooting.
 6. Back in the panel, select "Run the demo (step 2: corrected code)".
-   - Expected: "BLOCKED" with "Blocked: 1 review(s) waiting for a decision.", "Demo step 2", and the summary "11 object(s): 0 FAIL · 2 REVIEW · 9 PASS".
+   - Expected: "BLOCKED" with "Blocked: 2 review(s) waiting for a decision.", "Demo step 2", and the summary "11 object(s): 0 FAIL · 3 REVIEW · 8 PASS".
    - The row of `ZCL_PM_UTIL` shows "APPROVED" and "self-approval", and under its name "carried over from run" with eight characters: the first eight characters of step 1's run id. The object and its findings did not change, so the decision from step 1 carries over. Its "Details" show the decision with the same mark, and "Self-approval in run" with the same eight characters: the self-approval was made in step 1.
-   - Without a decision in step 1, both REVIEW objects wait: "Blocked: 2 review(s) waiting for a decision."
-7. Approve the other REVIEW object: select "Details" in the row of `ZCL_PM_LOCK_MGR`, optionally write a "Comment (optional)", select "Approve".
-   - Expected: "Decision recorded for ZCL_PM_LOCK_MGR: APPROVED." The row shows "APPROVED" and "self-approval".
-   - Then the gate status "CLEARED" with "Cleared: every object passed or was approved."
+   - Without a decision in step 1, all three REVIEW objects wait: "Blocked: 3 review(s) waiting for a decision."
+   - The new class `ZCL_PM_AUTHCHECK` is the same in both steps, so a decision on it made in step 1 would carry over too (see Known limits). Here it waits, because the tour approves only `ZCL_PM_UTIL` in step 1.
+7. Approve the other two REVIEW objects. First select "Details" in the row of `ZCL_PM_LOCK_MGR`, optionally write a "Comment (optional)", select "Approve".
+   - Expected: "Decision recorded for ZCL_PM_LOCK_MGR: APPROVED." The row shows "APPROVED" and "self-approval". The gate reads "Blocked: 1 review(s) waiting for a decision."
+   - Then select "Details" in the row of `ZCL_PM_AUTHCHECK`. Its finding `DR-OBJ-002`, "New object — no old state to compare", says that the class is new in this change: no rule compared anything in it, so a person reads it. The finding names the AUTHORITY-CHECK the class contains. Select "Approve".
+   - Expected: "Decision recorded for ZCL_PM_AUTHCHECK: APPROVED.", then the gate status "CLEARED" with "Cleared: every object passed or was approved."
 8. Under "Acceptance record", select "Attach the acceptance record".
    - Expected: "The record is being written and attached to this work item. The link appears here when it is ready." Then "The acceptance record is attached to this work item." and "Attached record:" with a file named `drift-gate-record-` and eight characters, ending in `.md`.
    - The file is also in the work item's attachments. It lists the run, the gate status, the decisions with the people who made them, the hashes of both archives and the engine's report. The carried decision's note reads "carried over from run" and step 1's full run id.
@@ -101,9 +103,11 @@ The rule "Drift Gate: acceptance cleared" refuses a transition until the work it
 1. Create a new work item and try to move it to Done.
    - Expected: Jira refuses the transition ("Transition failed") with "Drift Gate: no acceptance run yet. Open the Drift Gate panel on this work item and start a run."
 2. In its "Drift Gate" panel, select "Run the demo (step 1: the AI change)". When the result is there, try the transition again.
-   - Expected: refused with "Drift Gate: blocked — 6 failed, 0 rejected, 2 open review(s). Open the Drift Gate panel on this work item."
-3. Approve both REVIEW objects, `ZCL_PM_LOCK_MGR` and `ZCL_PM_UTIL`, as in the tour (step 4). Then select "Run the demo (step 2: corrected code)". When the result is there, try the transition again.
-   - Expected: in step 2 both rows show "APPROVED" and "carried over from run" with the first eight characters of step 1's run id, the gate status is "CLEARED", and the work item moves to Done.
+   - Expected: refused with "Drift Gate: blocked — 6 failed, 0 rejected, 3 open review(s). Open the Drift Gate panel on this work item."
+3. Approve the three REVIEW objects, `ZCL_PM_AUTHCHECK`, `ZCL_PM_LOCK_MGR` and `ZCL_PM_UTIL`, as in the tour (step 4). Then select "Run the demo (step 2: corrected code)".
+   - Expected: in step 2 the rows of all three objects, `ZCL_PM_AUTHCHECK`, `ZCL_PM_LOCK_MGR` and `ZCL_PM_UTIL`, show "APPROVED" and "carried over from run" with the first eight characters of step 1's run id. `ZCL_PM_AUTHCHECK` is a new class, with no "before" file, and it is the same in both steps, so its decision carries over like the others (see Known limits). The gate status is "CLEARED" with "Cleared: every object passed or was approved."
+4. Try the transition again.
+   - Expected: the work item moves to Done.
 
 The validator's message is in English. It always names the counts of failed objects, rejected reviews and open reviews when objects hold the gate.
 
@@ -224,6 +228,14 @@ What the audit is:
 
 - It is a deterministic heuristic audit with REVIEW escalation, not a proof. It reports what its fixed rules detect. A PASS does not say that the change is correct, complete or safe.
 - It audits classes, interfaces, programs and function groups (CLAS, INTF, PROG, FUGR). Files of other types are listed but not audited.
+- A database statement whose result variable was renamed, or that moved to another method, is compared more coarsely than one that stayed in place (rule `DR-DB-005`, always REVIEW, never FAIL). The audit looks at its top-level WHERE conditions and at whether an ORDER BY is present, and it looks for the statement's counterpart in the whole object. It does not report:
+  - a condition or an ORDER BY that one statement lost while another statement on the same table gained the same one;
+  - a changed statement when a new statement elsewhere in the object has exactly the old conditions;
+  - a lost ORDER BY when any statement in the object sorts a table of the new result variable's name;
+  - changes to the ON condition of a join, to HAVING, to UP TO n ROWS, to the columns of ORDER BY or to the client clause;
+  - a removed single-row `MODIFY dbtab FROM wa` or `DELETE dbtab FROM wa` in classic syntax (without `@`), and statements that begin with `WITH`.
+  - a lost ORDER BY on `OPEN CURSOR ... FOR SELECT` or on `DELETE ... ORDER BY ... UP TO n ROWS`: no rule reads the sort order of those statements, whether they moved or stayed in place.
+- When several statements on one table changed at once, such a finding can show the wrong statement as the counterpart, or call a statement removed that was rewritten. The object is REVIEW in either case: compare the whole method.
 - It does not prove that the two archives are the true before and after states. The record holds their hashes. The producer is declared, not verified.
 
 Inputs:
@@ -250,6 +262,7 @@ Decisions carried over to a new run:
 
 - Decisions carry over from one run only: the last run on the work item that was started before the new one and finished with a result. A run that failed or was interrupted in between is skipped, so the decisions of the run before it still carry over. A demo run that finished between two runs on attachments stops the carry-over, since decisions never carry over between a demo run and a run on attachments: the next run on attachments carries nothing, and its REVIEW objects wait for new decisions.
 - A run holds its decisions up to a read budget of about 3 MiB (about 1,400 decisions with comments of 2,000 characters). A new run carries over only the decisions that fit it, in the order of its objects. When the previous run's decisions are near that budget, the rest are not carried over, and a further decision on the new run can be refused with "This run holds too many decisions to record another one. Start a new run." Split such a change into smaller runs.
+- A decision on an object that has files in both archives is carried over when both files and the findings are the same in the two runs. A decision on a new object (in the "after" archive only) or on a deleted object (in the "before" archive only) is carried over too, when the object is new (or deleted) in both runs, its one file is the same, and its findings are the same. The decision is then carried without a person looking at the object again, on the strength of byte-identical files and findings: if you want a new object read again in every run, do not rely on a carried decision there. A row stored before the file hashes existed, or an object whose change kind is not new or deleted in both runs, never carries.
 - The "History" tab, and the agent's object history, list a carried decision once for each run it was carried into, without the "carried over" mark.
 
 The workflow rule:
@@ -303,6 +316,7 @@ The tools for MCP clients:
 - On the development installation, Atlassian Administration hides the Tools tab while app sharing is off, so the tools appear to need a shared installation (see "Use the tools from an MCP client"). They have not been tested end to end yet.
 - `check-object` takes sources of at most 100,000 characters each. A source dominated by renamed FORM routines above about 30,000 characters can exceed the tool's 55-second limit (on the build site, 30,000 such characters took about 32 seconds and 40,000 about 53); check such an object as part of an archive pair.
 - `check-object` is a single-file check for `PROG`, `CLAS` and `INTF`. Other files of the object are not audited.
+- `check-object` cannot audit a new object. With an empty old source its scope note says so; in a run on an archive pair a new object is always REVIEW (rule `DR-OBJ-002`).
 - `check-object`'s answer is at most 20,000 bytes, a conservative bound chosen with a margin below Claude Code's documented limits: it hands a tool answer over as a file above 25,000 tokens (its default) or 50,000 characters. 20,000 bytes are at most 20,000 characters, and at most 20,000 tokens if each token stands for at least one byte of text (an assumption about the tokenizer, which is not documented). An answer with many or long findings therefore lists fewer of them, says "Shown N of M findings", and gives the total. The complete list is in the panel after a run on an archive pair.
 - The work-item tools refuse when the caller's access cannot be verified, for example without the app's consent; they never answer as the app.
 

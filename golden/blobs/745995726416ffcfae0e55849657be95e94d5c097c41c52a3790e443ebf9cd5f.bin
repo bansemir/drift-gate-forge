@@ -1,0 +1,9 @@
+CLASS zcl_t DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    METHODS run.
+ENDCLASS.
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    SELECT * FROM aufk INTO TABLE lt_b WHERE loekz = space AND aufnr = order.
+  ENDMETHOD.
+ENDCLASS.

@@ -35,6 +35,8 @@ export interface SuppressionEntry {
   readonly note_en: string;
   readonly note_de: string;
   readonly community_sourced: boolean;
+  /** A known id that is reported for review and never as a failure (catalog 2026-11-29.1). */
+  readonly review_only: boolean;
 }
 
 export interface PolicyProfile {

@@ -400,7 +400,7 @@ describe("the detector registry does not depend on runAudit", () => {
     expect(registry.DETECTOR_REGISTRY.size).toBe(0);
     const mod = await vi.importActual<typeof import("../../src/engine/engines/checkObjectPair")>("../../src/engine/engines/checkObjectPair");
     const r = mod.checkObjectPair("PROG", "ZDEMO", OLD, NEW);
-    expect(registry.DETECTOR_REGISTRY.size).toBe(12);
+    expect(registry.DETECTOR_REGISTRY.size).toBe(14);
     expect(r.object.findings.length).toBeGreaterThan(0);
     expect(r.object).toEqual(engine.checkObjectPair("PROG", "ZDEMO", OLD, NEW).object);
   });

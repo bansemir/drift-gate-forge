@@ -101,6 +101,16 @@ export const METHOD_NOTE: AgentText = {
   de: "Deterministisches Heuristik-Audit mit REVIEW-Eskalation. Es ist kein Beweis f\u00fcr Korrektheit. Ein PASS bedeutet, dass keine Regel in dieser Datei Drift gefunden hat.",
 };
 
+/**
+ * Added to the scope note when the old source is empty (catalog 2026-11-29.1). In an archive run a new
+ * object is always REVIEW (DR-OBJ-002); here the engine sees a changed file with nothing to compare,
+ * and a PASS would stand for code nobody looked at.
+ */
+export const NEW_OBJECT_NOTE: AgentText = {
+  en: "The old source is empty: this tool compares two sources and cannot audit a new object. In an acceptance run on an archive pair a new object is always REVIEW (rule DR-OBJ-002). Do not report this result as a PASS for new code.",
+  de: "Der alte Quelltext ist leer: Dieses Werkzeug vergleicht zwei Quelltexte und kann ein neues Objekt nicht pr\u00fcfen. In einem Abnahmelauf auf einem Archivpaar ist ein neues Objekt immer REVIEW (Regel DR-OBJ-002). Dieses Ergebnis nicht als PASS f\u00fcr neuen Code melden.",
+};
+
 /** The refusal of a missing name (the brief's text). */
 export const NAME_REQUIRED: AgentText = { en: "objectName is required.", de: "objectName ist erforderlich." };
 
@@ -204,12 +214,15 @@ export function checkObjectTool(input: CheckObjectInput, budget: number = MAX_AN
     throw err;
   }
   const o = check.object;
+  // an empty old source is "no state before the change": the tool says that it cannot audit that
+  const oldEmpty = typeof input.oldSource === "string" && input.oldSource.trim() === "";
+  const scopeNote = (lang === "de" ? check.scope_note_de : check.scope_note_en) + (oldEmpty ? ` ${agentText(NEW_OBJECT_NOTE, lang)}` : "");
   const ordered = failFirst(o.findings);
   const candidates = ordered.slice(0, MAX_TOOL_FINDINGS).map((f) => toolFinding(f, lang));
   const answer = (findings: ToolFinding[], note: string | null): CheckObjectAnswer => ({
     ok: true, object_type: o.obj_type, object_name: o.obj_name, verdict: o.verdict, change: o.change,
     findings, findings_total: ordered.length, findings_shown: findings.length, ...(note === null ? {} : { findings_note: note }),
-    scope_note: lang === "de" ? check.scope_note_de : check.scope_note_en, method_note: agentText(METHOD_NOTE, lang),
+    scope_note: scopeNote, method_note: agentText(METHOD_NOTE, lang),
   });
   // the base reserves the longest note it can carry and the most digits findings_shown can take (as many as
   // MAX_TOOL_FINDINGS), so that an answer showing 10 or more findings is not a byte over the budget

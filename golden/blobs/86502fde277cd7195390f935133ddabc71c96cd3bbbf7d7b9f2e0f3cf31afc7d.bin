@@ -1,0 +1,12 @@
+CLASS zcl_t DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    METHODS run.
+ENDCLASS.
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    ls_row-id = 1.
+    INSERT zpm_log FROM ls_row.
+    ls_row-id = 2.
+    INSERT zpm_log FROM ls_row.
+  ENDMETHOD.
+ENDCLASS.

@@ -200,8 +200,11 @@ describe("one record model under the Markdown record and the page (F1)", () => {
     expect(scenarios).toHaveLength(23);
     const h = createHash("sha256");
     for (const s of scenarios) h.update(`${s.name}\n${buildRecordMarkdown(s.run, s.objects, s.decisions, s.lang, s.options)}\n`);
-    // computed from domain/record.ts at bba8806, before this task changed it
-    expect(h.digest("hex")).toBe("574441dae1ba7f94c14390f6f18244cc9414cedadb7594ccd1a14f3ccf7983a0");
+    // First computed from domain/record.ts at bba8806, before plan 3 Task 2 changed it
+    // (574441da...). Pinned again for catalog 2026-11-29.1 (reference 039ed42): the scenarios' audits
+    // changed (catalog version in the footer, DR-OBJ-002 on the demo's new class), the record code
+    // did not.
+    expect(h.digest("hex")).toBe("0aa7361a23a49d9f5ab50b17861d6fde784a04ca2ae42e8bf68bcbc6f59bde59");
   });
 
   test("the page and the Markdown say the same: every notice, the gate line, the decisions' notes, the honesty boundary and the trademark line", async () => {
