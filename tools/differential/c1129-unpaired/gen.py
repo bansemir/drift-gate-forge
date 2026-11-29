@@ -27,6 +27,11 @@ TARGETS = ["lt_a", "lt_b", "lt_c", "lt_d"]
 CONJUNCTS = ["werks = iv_werks", "lgort = iv_lgort", "matnr = iv_matnr", "lvorm = space",
              "mtart IN s_mtart", "ersda > iv_date"]
 PLAIN = ["lv_x = lv_x + 1.", "COMMIT WORK.", "AUTHORITY-CHECK OBJECT 'Z_OBJ' ID 'ACTVT' FIELD '03'.",
+         # forms `db_key` keys although the head may be an internal table, and their sure twins
+         "MODIFY lt_a FROM ls_row.", "MODIFY lt_a FROM ls_row INDEX sy-tabix TRANSPORTING flag.",
+         "DELETE lt_b FROM 11.", "INSERT LINES OF lt_a FROM 2 TO 3 INTO TABLE lt_b.",
+         "MODIFY zpm_order FROM TABLE lt_c.", "DELETE zpm_order FROM TABLE lt_c.",
+         "INSERT INTO zpm_order VALUES ls_row.", "UPDATE (lv_tab) SET flag = 'X' WHERE id = lv_id.",
          "CALL FUNCTION 'Z_PM_POST' EXCEPTIONS OTHERS = 1.", "CLEAR lv_x.",
          "EXEC SQL.\n      DELETE FROM mara WHERE matnr = 'X'\n    ENDEXEC."]
 MARKS = ["", "", "", " ##SUBRC_OK", " ##FM_SUBRC_OK", " ##NO_HANDLER", " ##NEEDED", " ##MADE_UP"]

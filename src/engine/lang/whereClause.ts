@@ -25,7 +25,7 @@
 // `dbKey` hit as proof that the table exists in the database.
 
 import type { Statement } from "../models/lexcore";
-import { INTO_TARGET_NOISE } from "./lexer";
+import { hasBigram, INTO_TARGET_NOISE } from "./lexer";
 
 const DB_KINDS: ReadonlySet<string> = new Set(["SELECT", "UPDATE", "DELETE", "INSERT", "MODIFY", "OPEN"]);
 
@@ -104,6 +104,35 @@ export function dbKey(stmt: Statement): [string, Set<string>, string] | null {
     return null;
   }
   return [kind, new Set(tables), target(tokens)];
+}
+
+/**
+ * `sure_db_key`: `dbKey`, but null for the forms whose head may just as well be an internal table.
+ *
+ * `dbKey` keys `MODIFY name FROM wa`, `DELETE name FROM x` and `INSERT LINES OF itab FROM n ...`
+ * (the header's "Offline limitation"). For the pair rules that is harmless: they need a WHERE
+ * clause or an ORDER BY. A rule that reports a statement merely for being gone or for existing
+ * (DR-DB-005, DR-OBJ-002) would call the commonest modernisation of legacy code - `LOOP ... MODIFY
+ * itab FROM wa` replaced by a field symbol - a removed database statement. Those forms are left
+ * out here. The price: a single-row `MODIFY dbtab FROM wa` or `DELETE dbtab FROM wa` is not covered.
+ */
+export function sureDbKey(stmt: Statement): [string, Set<string>, string] | null {
+  const key = dbKey(stmt);
+  if (key === null) {
+    return null;
+  }
+  const kind = key[0];
+  const tokens = stmt.tokens;
+  if (kind === "MODIFY" && !hasBigram(tokens, "FROM", "TABLE")) {
+    return null;
+  }
+  if (kind === "DELETE" && tokens[1] !== "FROM" && !hasBigram(tokens, "FROM", "TABLE")) {
+    return null;
+  }
+  if (kind === "INSERT" && tokens[1] === "LINES") {
+    return null;
+  }
+  return key; // SELECT, UPDATE, OPEN CURSOR are Open SQL only
 }
 
 function isTableName(token: string): boolean {

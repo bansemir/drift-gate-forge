@@ -26,9 +26,9 @@ import { STALE_RUN_MS } from "../../src/app/domain/inputs";
 // - makeDeps() instead of makeDeps({demo: {old, new}}): Deps.demo also carries the step-2 archive
 //   (ruling F4a), so {old, new} alone no longer type-checks; makeDeps() bundles all three.
 // - "deciding every review object clears a wave without fails" runs on demo step 2 (DEMO_OLD against
-//   DEMO_FIXED, the recorded extra:wave:demo_fixed: 0 FAIL, 2 REVIEW) and asserts `cleared`
+//   DEMO_FIXED, the recorded extra:wave:demo_fixed: 0 FAIL, 3 REVIEW) and asserts `cleared`
 //   unconditionally (rulings F17 and F4a); a step-1 variant asserts `blocked` with `fails > 0`.
-// The demo wave has both kinds the brief's tests need (step 1: 6 FAIL and 2 REVIEW objects), so no
+// The demo wave has both kinds the brief's tests need (step 1: 6 FAIL and 3 REVIEW objects), so no
 // fixture pair replaces it. The tests after the brief's come from the rulings F1, F2, F3, F25, F26 and
 // F29, the Task 4 and Task 6 carries, and Review Focus 1 and 5 of the plan.
 

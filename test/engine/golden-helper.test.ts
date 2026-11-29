@@ -31,7 +31,8 @@ test("revived dataclasses are plain objects, tuple keys become family keys", () 
 });
 
 test("sets are revived as Set and sorted by code point in canon", () => {
-  const call = loadCalls("db_key")[0]!;
+  // the first recorded call that returned a key: `db_key` is null for a statement that is not Open SQL
+  const call = loadCalls("db_key").find((c) => c.result !== null)!;
   const result = call.result as [string, Set<string>, string];
   expect(result[1]).toBeInstanceOf(Set);
   expect(canon(new Set(["b", "\u00e4", "B"]))).toEqual({ $set: ["B", "b", "\u00e4"] });

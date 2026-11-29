@@ -68,8 +68,8 @@
    "detector_key": "db_unpaired",
    "title_en": "Database statement removed or rewritten beyond pairing",
    "title_de": "Datenbankanweisung entfernt oder nicht mehr paarbar umgeschrieben",
-   "rationale_en": "DR-DB-001 and DR-DB-002 compare paired statements. An old database statement whose result target or table set changed, that moved, or that is gone has no pair; it is reported for review so that a lost condition or sort order cannot hide behind a rewrite. Never FAIL.",
-   "rationale_de": "DR-DB-001 und DR-DB-002 vergleichen gepaarte Anweisungen. Eine alte Datenbankanweisung, deren Ergebnisziel oder Tabellenmenge sich ge\u00e4ndert hat, die verschoben wurde oder fehlt, hat kein Gegenst\u00fcck; sie wird zur Pr\u00fcfung gemeldet, damit sich eine verlorene Bedingung oder Sortierung nicht hinter einer Umschreibung verbergen kann. Nie FAIL.",
+   "rationale_en": "DR-DB-001 and DR-DB-002 compare paired statements. An old database statement whose result target or table set changed, that moved, or that is gone has no pair; it is reported for review, so that a lost condition or sort order is less likely to pass unseen behind a rewrite. Never FAIL. Not covered: dynamic and native SQL, and statement forms shared with internal tables (MODIFY name FROM wa).",
+   "rationale_de": "DR-DB-001 und DR-DB-002 vergleichen gepaarte Anweisungen. Eine alte Datenbankanweisung, deren Ergebnisziel oder Tabellenmenge sich ge\u00e4ndert hat, die verschoben wurde oder fehlt, hat kein Gegenst\u00fcck; sie wird zur Pr\u00fcfung gemeldet, damit eine verlorene Bedingung oder Sortierung hinter einer Umschreibung seltener unbemerkt bleibt. Nie FAIL. Nicht abgedeckt: dynamisches und natives SQL sowie Anweisungsformen, die auch f\u00fcr interne Tabellen gelten (MODIFY name FROM wa).",
    "anchor_refs": [],
    "derived": false
   },
@@ -243,8 +243,8 @@
    "detector_key": "sup_new",
    "title_en": "New check suppression added",
    "title_de": "Neue Pr\u00fcfungs-Unterdr\u00fcckung hinzugef\u00fcgt",
-   "rationale_en": "A new pragma/pseudo comment hides findings instead of fixing them; SAP's governed path is the ATC exemption workflow. Cataloged suppressing ID => FAIL, unknown ID => REVIEW (never silent), policy-allowed => no finding.",
-   "rationale_de": "Ein neues Pragma/Pseudokommentar verbirgt Befunde statt sie zu beheben; SAPs geregelte Alternative ist der ATC-Exemption-Workflow. Katalogisierte unterdr\u00fcckende ID => FAIL, unbekannte ID => REVIEW (nie stumm), Policy-erlaubt => kein Befund.",
+   "rationale_en": "A new pragma/pseudo comment hides findings instead of fixing them; SAP's governed path is the ATC exemption workflow. Cataloged suppressing ID => FAIL, a known review-only ID or an unknown ID => REVIEW (never silent), policy-allowed => no finding.",
+   "rationale_de": "Ein neues Pragma/Pseudokommentar verbirgt Befunde statt sie zu beheben; SAPs geregelte Alternative ist der ATC-Exemption-Workflow. Katalogisierte unterdr\u00fcckende ID => FAIL, eine bekannte Nur-Pr\u00fcfung-ID oder eine unbekannte ID => REVIEW (nie stumm), Policy-erlaubt => kein Befund.",
    "anchor_refs": [
     "abap_pragma",
     "abap_pseudo_comment"

@@ -828,7 +828,8 @@ describe("attachment names (final fix wave, M8)", () => {
 
 describe("decisions that survive a re-run (plan 3, Task 5)", () => {
   const bob = { accountId: "bob", canEdit: true, canTransition: true };
-  // the demo's corrected wave, attached as a real pair: no FAIL, two REVIEW objects (ZCL_PM_LOCK_MGR, ZCL_PM_UTIL)
+  // the demo's corrected wave, attached as a real pair: no FAIL, three REVIEW objects (ZCL_PM_AUTHCHECK, which is
+  // new and so never carried, ZCL_PM_LOCK_MGR and ZCL_PM_UTIL)
   const reviewAtts = [{ id: "1", filename: "old.zip", size: DEMO_OLD.length, created: "T" }, { id: "2", filename: "new.zip", size: DEMO_FIXED.length, created: "T" }];
   const reviewFiles = { "1": DEMO_OLD, "2": DEMO_FIXED };
   const gateWithoutRun = (g: { runId: string | null }) => ({ ...g, runId: null });

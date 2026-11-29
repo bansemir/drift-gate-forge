@@ -166,9 +166,11 @@ cd $REF && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$REF .venv/bin/python $REPO/tool
 NODE_PATH=$REPO/node_modules node $REPO/tools/differential/c1129-unpaired/cmp.cjs $B c.jsonl
 ```
 
-Run on 2026-11-29 with seeds 1129 (3,000 cases) and 7 (5,000 cases): 0 different. The reference gave
-9,987 DR-DB-005 REVIEW and 323 INFO findings and 982 DR-OBJ-002 findings on them, and 54 cases reached
-the limit.
+Run on 2026-11-29 against reference `039ed42` with seeds 1129 (3,000 cases), 7 (5,000 cases) and 39
+(4,000 cases): 0 different. The reference gave 15,866 DR-DB-005 and 1,398 DR-OBJ-002 findings on them;
+52 cases had a doubtful twin, 71 reached the limit, 470 carried the "still present" sentence and 234 a
+statement that only gained conditions. The plain statements include the forms `db_key` keys although
+their head may be an internal table (`MODIFY lt FROM wa`, `DELETE lt FROM 11`, `INSERT LINES OF ...`).
 
 ### `fixwave/` (final fix wave of the branch)
 

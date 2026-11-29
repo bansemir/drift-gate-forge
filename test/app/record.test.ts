@@ -206,7 +206,7 @@ describe("the record's content", () => {
     expect(record).toContain(withoutScopeLine(renderMarkdown({ ...s.run.auditHeader!, objects: s.objects.map((o) => o.audit) }, "en"), "en")!);
   });
 
-  test("demo step 2 with both reviews approved is CLEARED; a record without decisions says so", async () => {
+  test("demo step 2 with every review approved is CLEARED; a record without decisions says so", async () => {
     const { deps, runId } = await demoDone(2);
     const empty = await stored(deps, runId);
     expect(appPart(buildRecordMarkdown(empty.run, empty.objects, empty.decisions, "en", { rules: ALLOWED }))).toContain("No decisions were recorded in this run.");
