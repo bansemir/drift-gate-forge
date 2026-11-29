@@ -1,5 +1,5 @@
 {
- "catalog_version": "2026-08-17.1",
+ "catalog_version": "2026-11-29.1",
  "rules": [
   {
    "rule_id": "DR-DB-001",
@@ -57,6 +57,19 @@
    "title_de": "SELECT-Schleifenform oder Zeilenlimit ge\u00e4ndert",
    "rationale_en": "Loop-form change or lost UP TO n ROWS alters processing semantics.",
    "rationale_de": "Ge\u00e4nderte Schleifenform oder verlorenes UP TO n ROWS \u00e4ndert die Verarbeitungssemantik.",
+   "anchor_refs": [],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-DB-005",
+   "category": "db",
+   "default_severity": "review",
+   "phase": "1",
+   "detector_key": "db_unpaired",
+   "title_en": "Database statement removed or rewritten beyond pairing",
+   "title_de": "Datenbankanweisung entfernt oder nicht mehr paarbar umgeschrieben",
+   "rationale_en": "DR-DB-001 and DR-DB-002 compare paired statements. An old database statement whose result target or table set changed, that moved, or that is gone has no pair; it is reported for review so that a lost condition or sort order cannot hide behind a rewrite. Never FAIL.",
+   "rationale_de": "DR-DB-001 und DR-DB-002 vergleichen gepaarte Anweisungen. Eine alte Datenbankanweisung, deren Ergebnisziel oder Tabellenmenge sich ge\u00e4ndert hat, die verschoben wurde oder fehlt, hat kein Gegenst\u00fcck; sie wird zur Pr\u00fcfung gemeldet, damit sich eine verlorene Bedingung oder Sortierung nicht hinter einer Umschreibung verbergen kann. Nie FAIL.",
    "anchor_refs": [],
    "derived": false
   },
@@ -349,6 +362,19 @@
     "abap_authority_check",
     "abap_sap_lock"
    ],
+   "derived": false
+  },
+  {
+   "rule_id": "DR-OBJ-002",
+   "category": "obj",
+   "default_severity": "review",
+   "phase": "1",
+   "detector_key": "side_new",
+   "title_en": "New object \u2014 no old state to compare",
+   "title_de": "Neues Objekt \u2014 kein Altstand zum Vergleich",
+   "rationale_en": "A new object has no old state, so no two-state rule compared anything in it; it is reviewed as new code instead of passing unseen.",
+   "rationale_de": "Ein neues Objekt hat keinen Altstand, daher hat keine Zwei-St\u00e4nde-Regel darin etwas verglichen; es wird als neuer Code gepr\u00fcft, statt ungesehen zu bestehen.",
+   "anchor_refs": [],
    "derived": false
   },
   {

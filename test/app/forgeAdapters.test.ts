@@ -406,7 +406,7 @@ describe("diag (ruling F28)", () => {
     expect(await runDiag({ check: "queue" }, DEV, e)).toMatchObject({ ok: false, reason: "run_in_progress" });
     await makeRunJob(() => deps)({ body: { kind: "run", runId: started.runId }, queueName: "q", jobId: "j", eventId: "e" });
     expect(await runDiag({ check: "run", runId: started.runId }, DEV, e)).toMatchObject({
-      ok: true, found: true, status: "done", waveVerdict: "fail", objects: 11, verdicts: { fail: 6, review: 2, pass: 3 }, runSeconds: 0,
+      ok: true, found: true, status: "done", waveVerdict: "fail", objects: 11, verdicts: { fail: 6, review: 3, pass: 2 }, runSeconds: 0,
     });
     expect(await runDiag({ check: "run", runId: "nope" }, DEV, e)).toEqual({ ok: true, found: false, runId: "nope" });
     expect(await runDiag({ check: "run" }, DEV, e)).toMatchObject({ ok: false });

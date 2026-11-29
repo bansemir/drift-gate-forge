@@ -85,6 +85,7 @@ const PARITY_ROLES: ReadonlySet<FileRole> = new Set<FileRole>([
  */
 const REMOVAL_CLASS_RULES: ReadonlySet<string> = new Set<string>([
   "DR-AUTH-001", "DR-LCK-001", "DR-HYG-002", "DR-SIG-001",
+  "DR-DB-005",
 ]);
 
 /** Old-side source files whose role the new side no longer carries at all. */

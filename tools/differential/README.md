@@ -150,6 +150,26 @@ to 13 wrote (copied to `src_bins/*.bin`, not kept) into `src_pairs.jsonl`; `src_
 compares `checkObjectPair` with `runAudit` on two one-file archives (no reference run: the single-object
 check has no counterpart in the reference).
 
+### `c1129-unpaired/` (catalog 2026-11-29.1: DR-DB-005, DR-OBJ-002, review-only ids)
+
+- `gen.py <out.jsonl> <count> <seed>` (the reference's interpreter, the reference on `PYTHONPATH`):
+  one class per case with one to four methods of database and other statements; the new side renames
+  result targets, drops and adds conditions and ORDER BY, changes tables, adds joins, moves statements
+  between methods, removes and renames methods, sometimes adds a second class. One case in a hundred
+  is a method with 90 to 115 renamed SELECTs, around the reference's `UNPAIRED_LIMIT` of 100. Each line
+  holds both archives and the reference's `WaveAudit`.
+- `cmp.cjs <build> <out.jsonl>` runs `runAudit` on every case and compares the complete `WaveAudit`
+  (only `footer.app_version` is left out). `<build>` is `npx tsc --outDir <build> --noEmit false`.
+
+```sh
+cd $REF && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$REF .venv/bin/python $REPO/tools/differential/c1129-unpaired/gen.py c.jsonl 3000 1129
+NODE_PATH=$REPO/node_modules node $REPO/tools/differential/c1129-unpaired/cmp.cjs $B c.jsonl
+```
+
+Run on 2026-11-29 with seeds 1129 (3,000 cases) and 7 (5,000 cases): 0 different. The reference gave
+9,987 DR-DB-005 REVIEW and 323 INFO findings and 982 DR-OBJ-002 findings on them, and 54 cases reached
+the limit.
+
 ### `fixwave/` (final fix wave of the branch)
 
 - `build.sh <outdir> <engine-src-dir>`: the build above, for any copy of `src/engine` (the wave built

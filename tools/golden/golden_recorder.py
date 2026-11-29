@@ -69,6 +69,7 @@ DETECTOR_KEYS = frozenset({
     "db_order_by", "db_where_conjunct", "sig_fugr", "auth_count", "lock_count",
     "txn_commit_in_select", "sup_new", "hyg_encoding", "hyg_family", "str_renamed",
     "side_deleted", "met_changed",
+    "db_unpaired", "side_new",          # catalog 2026-11-29.1
 })
 
 

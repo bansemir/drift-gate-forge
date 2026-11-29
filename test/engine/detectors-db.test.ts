@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { alignObject } from "../../src/engine/engines/align";
-import { detectOrderBy, detectWhereConjunct } from "../../src/engine/engines/detectors/dbRules";
+import { detectOrderBy, detectUnpaired, detectWhereConjunct } from "../../src/engine/engines/detectors/dbRules";
 import { DETECTOR_REGISTRY, register, type Detector } from "../../src/engine/engines/detectors/registry";
 import { buildMovedIndex } from "../../src/engine/engines/movedIndex";
 import { matchObjects } from "../../src/engine/engines/objectMatcher";
@@ -10,11 +10,15 @@ import { buildZip, clasFiles, progFiles } from "./helpers/fixtureBuilder";
 
 describe("detector db_order_by", () => replay("detector__db_order_by", detectOrderBy));
 describe("detector db_where_conjunct", () => replay("detector__db_where_conjunct", detectWhereConjunct));
+// DR-DB-005 (catalog 2026-11-29.1). It compares statements by index, never by identity, so the
+// recorded calls replay it completely.
+describe("detector db_unpaired", () => replay("detector__db_unpaired", detectUnpaired));
 
 describe("detector registry", () => {
-  test("the module registers both DB detectors under their catalog keys", () => {
+  test("the module registers the three DB detectors under their catalog keys", () => {
     expect(DETECTOR_REGISTRY.get("db_order_by")).toBe(detectOrderBy);
     expect(DETECTOR_REGISTRY.get("db_where_conjunct")).toBe(detectWhereConjunct);
+    expect(DETECTOR_REGISTRY.get("db_unpaired")).toBe(detectUnpaired);
   });
 
   test("registering a key again replaces its detector and keeps its position, as dict assignment does", () => {

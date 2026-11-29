@@ -25,8 +25,10 @@
 {"id":"3ce1546310597247ef1a984d0159c0202ad70414","tag":"tests/test_moved_index.py::test_index_spans_every_object_of_the_side","args":["zcl_a"],"result":"ZCL_A","raises":null}
 {"id":"b71972ad788edc3a13609337ece3834c6007f989","tag":"tests/test_moved_index.py::test_index_spans_every_object_of_the_side","args":["zcl_b"],"result":"ZCL_B","raises":null}
 {"id":"4ef1b91111f8b4b8eca73612ba5ebaaad4e367da","tag":"tests/test_moved_index.py::test_locals_imp_source_is_indexed_too","args":["zcl_c"],"result":"ZCL_C","raises":null}
+{"id":"33b69da71e5fe4e4f80849817f5163e7b19211d0","tag":"tests/test_new_object.py::test_new_object_is_review_and_names_what_it_does","args":["zcl_new"],"result":"ZCL_NEW","raises":null}
+{"id":"f62483cfd3703b51ebe386eac0032bc8106512ee","tag":"tests/test_new_object.py::test_new_interface_is_review","args":["zif_new"],"result":"ZIF_NEW","raises":null}
+{"id":"37cb678243cb2645d080ea4dda5246810beb795a","tag":"tests/test_new_object.py::test_pipeline_new_object_is_review_and_the_wave_is_not_pass","args":["zcl_base"],"result":"ZCL_BASE","raises":null}
 {"id":"41f03488b68e835e048b19132a8cb3b9c98256d3","tag":"tests/test_object_matcher.py::test_changed_new_deleted_unchanged_and_sort_order","args":["zif_gone"],"result":"ZIF_GONE","raises":null}
-{"id":"f62483cfd3703b51ebe386eac0032bc8106512ee","tag":"tests/test_object_matcher.py::test_changed_new_deleted_unchanged_and_sort_order","args":["zif_new"],"result":"ZIF_NEW","raises":null}
 {"id":"d743557f64e74bbaa73d031b3bf456addf6dcbb7","tag":"tests/test_pipeline_smoke.py::test_undecodable_new_side_source_is_not_audited_never_fail","args":["zcl_degraded"],"result":"ZCL_DEGRADED","raises":null}
 {"id":"fd0aa8855ed24b85eb2d3340a4b23d494b189cc9","tag":"tests/test_pipeline_smoke.py::test_wave_that_deletes_a_plain_class_is_never_silent","args":["zcl_smoke"],"result":"ZCL_SMOKE","raises":null}
 {"id":"2adcae83bc8102389a1a81aa7420e16b7ae3b0ca","tag":"tests/test_pipeline_smoke.py::test_wave_that_deletes_a_plain_class_is_never_silent","args":["zcl_calc"],"result":"ZCL_CALC","raises":null}

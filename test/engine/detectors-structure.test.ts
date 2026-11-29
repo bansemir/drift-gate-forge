@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import { alignObject, type AlignedObject, type WaveContext } from "../../src/engine/engines/align";
-import { detectContainerRestructured, detectDeletedSecurityInventory, detectEncodingDeviation, detectMetadataChanged, detectTestclassesShrunk } from "../../src/engine/engines/detectors/hygieneRules";
+import { detectContainerRestructured, detectDeletedSecurityInventory, detectEncodingDeviation, detectMetadataChanged, detectNewObject, detectTestclassesShrunk } from "../../src/engine/engines/detectors/hygieneRules";
 import { loadAll } from "../../src/engine/engines/detectors/index";
 import { DETECTOR_REGISTRY, type Detector } from "../../src/engine/engines/detectors/registry";
 import { detectFugrSignatureDrift } from "../../src/engine/engines/detectors/signatureRules";
@@ -16,6 +16,7 @@ describe("detector hyg_encoding", () => replay("detector__hyg_encoding", detectE
 describe("detector hyg_family", () => replay("detector__hyg_family", detectTestclassesShrunk));
 describe("detector str_renamed", () => replay("detector__str_renamed", detectContainerRestructured));
 describe("detector side_deleted", () => replay("detector__side_deleted", detectDeletedSecurityInventory));
+describe("detector side_new", () => replay("detector__side_new", detectNewObject));
 describe("detector met_changed", () => replay("detector__met_changed", detectMetadataChanged));
 describe("detector sig_fugr", () => replay("detector__sig_fugr", detectFugrSignatureDrift));
 
@@ -61,12 +62,13 @@ describe("detectors/index loads every detector module", () => {
     expect(before.map(([key]) => key).sort()).toEqual(wanted());
   });
 
-  test("the six detectors are registered under their catalog keys", () => {
+  test("the seven detectors are registered under their catalog keys", () => {
     loadAll();
     expect(DETECTOR_REGISTRY.get("hyg_encoding")).toBe(detectEncodingDeviation);
     expect(DETECTOR_REGISTRY.get("hyg_family")).toBe(detectTestclassesShrunk);
     expect(DETECTOR_REGISTRY.get("str_renamed")).toBe(detectContainerRestructured);
     expect(DETECTOR_REGISTRY.get("side_deleted")).toBe(detectDeletedSecurityInventory);
+    expect(DETECTOR_REGISTRY.get("side_new")).toBe(detectNewObject);
     expect(DETECTOR_REGISTRY.get("met_changed")).toBe(detectMetadataChanged);
     expect(DETECTOR_REGISTRY.get("sig_fugr")).toBe(detectFugrSignatureDrift);
   });
@@ -100,6 +102,7 @@ const STRUCTURE_DETECTORS: readonly (readonly [string, Detector])[] = [
   ["detector__hyg_family", detectTestclassesShrunk],
   ["detector__str_renamed", detectContainerRestructured],
   ["detector__side_deleted", detectDeletedSecurityInventory],
+  ["detector__side_new", detectNewObject],
   ["detector__met_changed", detectMetadataChanged],
   ["detector__sig_fugr", detectFugrSignatureDrift],
 ];

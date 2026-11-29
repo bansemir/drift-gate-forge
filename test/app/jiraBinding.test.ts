@@ -272,7 +272,7 @@ describe("the Rovo actions' Forge wiring (plan 2, Task 12)", () => {
   test("check-object and list-rules make no request, as the user or as the app (plan 3, Task 6)", async () => {
     const h = actionHandlers(forgeActionEnv());
     expect(await h.actCheckObject({ objectType: "PROG", objectName: "Z", oldSource: "REPORT z.\n", newSource: "REPORT z.\nWRITE 1.\n" })).toMatchObject({ ok: true });
-    expect(await h.actListRules({ language: "de" })).toMatchObject({ ok: true, rules_total: 12 });
+    expect(await h.actListRules({ language: "de" })).toMatchObject({ ok: true, rules_total: 14 });
     expect(fake.calls).toEqual([]);
     expect(fake.asUser).not.toHaveBeenCalled();
     expect(fake.asApp).not.toHaveBeenCalled();

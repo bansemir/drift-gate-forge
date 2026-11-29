@@ -757,7 +757,8 @@ describe("decide", () => {
     const review = (await reviewsOf(deps, runId))[0]!;
     deps.jira.mirrorGate = async () => { throw new Error("the property write was refused"); };
     const r = await decide(deps, bob, issue, { runId, objType: review.objType, objName: review.objName, decision: "approved", comment: "" });
-    expect(r).toEqual({ ok: true, gate: { status: "blocked", reason: "reviews_open", runId, waveVerdict: "review", fails: 0, rejected: 0, openReviews: 1 } });
+    // step 2 of the demo has three REVIEW objects; one is decided here
+    expect(r).toEqual({ ok: true, gate: { status: "blocked", reason: "reviews_open", runId, waveVerdict: "review", fails: 0, rejected: 0, openReviews: 2 } });
     expect(await deps.store.listDecisions(runId)).toHaveLength(1);
     expect(deps.log.entries.at(-1)).toMatchObject({ event: "mirror_failed", fields: { issueId: issue.id, issueKey: issue.key, runId, errorMessage: "the property write was refused" } });
   });

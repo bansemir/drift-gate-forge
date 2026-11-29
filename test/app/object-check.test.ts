@@ -39,7 +39,7 @@ test("bad input is refused with a usable message", () => {
 
 test("the rule list contains exactly the active rules", () => {
   const rules = listRulesTool();
-  expect(rules).toHaveLength(12);
+  expect(rules).toHaveLength(14);
   expect(rules.map((r) => r.rule_id)).toContain("DR-SUP-001");
   expect(listRulesTool("de").find((r) => r.rule_id === "DR-SUP-001")!.title).toBe("Neue Pr\u00fcfungs-Unterdr\u00fcckung hinzugef\u00fcgt");
 });
@@ -304,7 +304,7 @@ describe("the rule list", () => {
 
   test("the action's answer: ok, the rules, the total and a note in the asked language", () => {
     for (const lang of ["en", "de"] as const) {
-      expect(rulesAnswer(lang)).toEqual({ ok: true, rules: listRulesTool(lang), rules_total: 12, note: RULES_NOTE[lang] });
+      expect(rulesAnswer(lang)).toEqual({ ok: true, rules: listRulesTool(lang), rules_total: 14, note: RULES_NOTE[lang] });
     }
     expect(RULES_NOTE.en).toContain("deterministic heuristic audit");
     expect(RULES_NOTE.en).toContain("explain-rule");

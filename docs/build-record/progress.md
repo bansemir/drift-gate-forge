@@ -2808,3 +2808,36 @@ The final whole-branch review (`.superpowers/sdd/2026-11-21-drift-gate-cut-b/fin
 - **M5, `docs/SETUP.md` known limits.** New bullet: if the record job is interrupted while it writes the page, the panel can keep saying the page is being written; attaching a new record resolves it. No code change.
 
 Checks: `npm test` 7258 passed (51 files), typecheck, lint and `npx forge lint -e development` clean, byte check empty, `abap-drift-auditor` status empty. Deployed to development as 6.16.0 (`npx forge deploy -e development`, no upgrade). Not merged, not pushed.
+
+## 2026-11-29 — Catalog 2026-11-29.1: the reference changed, and the port follows
+
+Not a task of a plan. A reality check of the reference and of this app (`/Library/Vibes/toolkit/docs/audit/2026-11-29-drift-auditor-reality-check.md`) found three gaps in the engine both share, and the user decided the same day: "ok for the engine to change". That decision overrides, for this change, the design spec's non-goal "Changing anything in `abap-drift-auditor`" and its sentence "Improving the engine is out of scope" (spec 2 and 5.2). `AGENTS.md` is unchanged: the reference stays read-only for work on the port, and it changes only when the user says so. Branch `feat/catalog-2026-11-29` in both repositories; nothing merged, pushed or deployed.
+
+**What changed in the reference** (its branch `feat/catalog-2026-11-29`, commits `aed7a86` and `c8c6c5f`; its own record is `docs/build-record/2026-11-29-catalog-bump.md` there, rulings C-1 to C-9):
+- **DR-DB-005, REVIEW.** An old database statement the aligner could not pair is reported. Before, DR-DB-001 and DR-DB-002 skipped it, so the lost WHERE condition that FAILs on a minimal edit passed without a finding once the same edit renamed the result variable, added a join, replaced the table or moved the SELECT into a new method. The single-object check, the tool a coding agent calls over MCP, had the same blind spot.
+- **DR-OBJ-002, REVIEW.** Every new object is reported, with an inventory of what its source does. Before, a class written from scratch in the wave was PASS, and "a PASS object needs no decision".
+- **Suppression catalog, 7 to 11 identifiers.** `SUBRC_OK` gates like `CI_SUBRC`, `NOTEXT` is allowed like `NO_TEXT`, and `FM_SUBRC_OK` and `NO_HANDLER` are a new class `review_only`: known, explained with their catalog note, never FAIL.
+- Catalog `2026-11-29.1`: 27 rules, 14 with a detector.
+
+**Order of work.** The reference first, test-first (334 to 370 tests). Then the recorder's detector keys (`tools/golden/golden_recorder.py`) and `npm run golden`: two pinned outcomes of `tools/golden/extra_cases.py` changed, both the new class `ZCL_POL_B` of the two policy cases, now REVIEW with DR-OBJ-002; every other pinned outcome of the align, db, rule, structure and pipeline cases is unchanged. On the new corpus 29 tests of this repository failed, as they should. Then the port, until the suite was green.
+
+**The port.**
+- `src/engine/engines/detectors/dbRules.ts`: `detectUnpaired` (`db_unpaired`), `UNPAIRED_LIMIT`, the class `Losses`. `hygieneRules.ts`: `detectNewObject` (`side_new`). `suppressionRules.ts`: `REVIEW_ONLY_IDS`, `ENTRIES_BY_ID`, `knownSuffix`. `pipeline.ts`: DR-DB-005 is a removal-class rule. `rules/catalogs.ts`: `SuppressionEntry.review_only`. The catalog data under `rules/data/` is generated.
+- **Ruling CB-1: the texts are not typed, they are taken from the reference.** The two port scripts read the reference's constants and write them as escaped string literals, so the two engines cannot differ in wording. The detectors compare statements by index, never by identity, so the recorded calls replay them completely.
+- **Ruling CB-2: the carry-over rule is unchanged, and it does not carry a decision on a new object.** `domain/carryOver.ts` requires "both file hashes non-empty and equal". A new object has no old side, so its old-side hash is "", and its decision is made again in every run. That was already true for a deleted object; with DR-OBJ-002 it shows in the demo: `ZCL_PM_AUTHCHECK` is new in the wave, is REVIEW in both demo steps, and its approval from step 1 does not reappear in step 2. Loosening an approval rule belongs to the user, so it was left as it is. **Open with the user:** carry a decision when the side that is absent is absent in both runs and the other side is byte-identical. Until then the guide and the panel's hint say what happens (below).
+- **Ruling CB-3: the pinned digest of the record scenarios was pinned again** (`test/app/record-page.test.ts`). The scenarios' audits changed (catalog version in the footer, DR-OBJ-002 on the demo's new class); `domain/record.ts` and `domain/recordPage.ts` did not.
+- **Ruling CB-4: a bound on DR-DB-005's cost, found by measuring, not by the tests.** Parity was green and 8,000 random cases agreed while the detector was cubic on its worst shape (800 unpaired SELECTs in a 5 KB archive: 3.7 s here, 30 s in the reference). Fixed in the reference first (ruling C-9 there), then here; the figures are in the README, "Measured costs". This is the cost-differential lesson of plan 1 again: equal results say nothing about cost.
+
+**What changed for the user of the app.**
+- The demo: step 1 is 6 FAIL, 3 REVIEW, 2 PASS (was 6, 2, 3); step 2 is 0, 3, 8 (was 0, 2, 9). The third REVIEW object is `ZCL_PM_AUTHCHECK`; its finding names the AUTHORITY-CHECK the class contains, which is where `ZCL_PM_UTIL`'s check moved to. The bundled archives are byte-identical (`npm run build:demo` changed nothing).
+- `docs/SETUP.md`: the two-minute tour (steps 2, 6 and 7), "Try it" (steps 2 to 4) and a new known limit on one-sided objects. `locales/*.json`: `start.demo_step2_hint`. **These texts follow the engine's output; they were not walked on the site.** The rehearsal of plan 4 (Task 1) must use the new figures, and the video script the new step 7.
+- The rule list of the agent and of MCP has 14 rules.
+
+**Evidence.**
+- `npm test`: 7,992 passed in 51 files under Node 26.13.1 and under Node 24.22.3; typecheck and lint clean; the byte check prints nothing; `git -C /Library/Vibes/toolkit/abap-drift-auditor status --short` prints nothing.
+- The corpus: reference commit `c8c6c5f`, 370 reference tests, 5,841 records under 36 names (`detector__db_unpaired` 90, `detector__side_new` 73, `run_audit` 40). It grew from 39 MB to 54 MB; the three reference tests at the limit hold methods of 100 statements.
+- A new differential, `tools/differential/c1129-unpaired/`: 8,000 generated waves through both engines, 0 different.
+- Real code: two releases of the open-source abapGit repository (v1.130.0 and v1.132.0, MIT, 622 objects) gave the same audit in both engines, before and after the change. After it: 212 PASS, 92 REVIEW and 3 FAIL objects (before: 241, 63, 3); 30 DR-OBJ-002 and 3 DR-DB-005 findings.
+- Not re-run: the differentials of plan 1 (`t14-pipeline`, `t15-report`); their generators need base waves that were not kept.
+
+**Not done.** No deploy: development stays at 6.16.0, which runs catalog `2026-08-17.1`. `npx forge lint` was not run (the manifest did not change). The cost table on Forge was not measured again. The reference's branch is not merged, so the corpus is pinned to a commit that is not on its `main` yet.

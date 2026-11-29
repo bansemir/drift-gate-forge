@@ -1,8 +1,8 @@
 // Hygiene, restructuring and side-semantics detectors: DR-HYG-001, DR-HYG-002, DR-STR-001,
-// DR-OBJ-001, the new-object half of DR-SUP-001 and DR-MET-001
+// DR-OBJ-001, DR-OBJ-002, the new-object half of DR-SUP-001 and DR-MET-001
 // (app/engines/detectors/hygiene_rules.py).
 //
-// Five registered keys, none of them statement-pair rules (the reference's module docstring is the
+// Six registered keys, none of them statement-pair rules (the reference's module docstring is the
 // authority; in short):
 // - `hyg_encoding`: abapGit's encoding contract is a *format* property of a file, checked per file
 //   of the object (the new side's family, the old one's for a deleted object);
@@ -13,6 +13,9 @@
 //   deleted object gets a REVIEW, with or without security statements, and the ENQUEUE/DEQUEUE
 //   category deliberately covers `DEQUEUE_` as well; a new object reports the suppressions it
 //   introduces (the new-object half of DR-SUP-001, REVIEW only);
+// - `side_new` (DR-OBJ-002, catalog 2026-11-29.1): a new object has no old state, so no two-state
+//   rule compared anything in it; it is reported for review with an inventory of what its source
+//   does, the mirror image of `side_deleted`;
 // - `met_changed`: structural diff of the children of `<asx:values>` of the metadata XML, except
 //   FUNCTIONS (owned by DR-SIG-001).
 //
@@ -44,6 +47,7 @@
 //   none arrives: validateArchive refuses an archive with a DOCTYPE in any XML file ("xml_doctype").
 
 import { lex } from "../../lang/lexer";
+import { dbKey } from "../../lang/whereClause";
 import { newEvidence, newFinding, type Finding } from "../../models/audit";
 import type { FileRole, FindingSeverity, MatchConfidence } from "../../models/enums";
 import type { Statement } from "../../models/lexcore";
@@ -443,6 +447,85 @@ export function detectDeletedSecurityInventory(obj: AlignedObject): Finding[] {
   return [];
 }
 register("side_deleted", detectDeletedSecurityInventory);
+
+// --- DR-OBJ-002: new object, no old state ---------------------------------------------------
+
+/** Open-SQL statement kinds that change database content. */
+const DB_CHANGE_KINDS: ReadonlySet<string> = new Set(["INSERT", "UPDATE", "MODIFY", "DELETE"]);
+
+/** Inventory category -> German label. The security categories keep their ABAP spelling. */
+const NEW_CATEGORY_DE: ReadonlyMap<string, string> = new Map([["database change", "Datenbank\u00e4nderung"]]);
+
+/**
+ * `_new_object_category`: what a statement of a new object is inventoried as, or null. The three
+ * security categories of the deleted-object inventory, plus Open-SQL statements that change
+ * database content (`dbKey` is null for native SQL and for internal-table statements).
+ */
+function newObjectCategory(stmt: Statement): string | null {
+  const category = securityCategory(stmt);
+  if (category !== null) {
+    return category;
+  }
+  const key = dbKey(stmt);
+  if (key !== null && DB_CHANGE_KINDS.has(key[0])) {
+    return "database change";
+  }
+  return null;
+}
+
+/** DR-OBJ-002 - every new object is reviewed; the inventory is what the finding carries. */
+export function detectNewObject(obj: AlignedObject): Finding[] {
+  if (obj.change !== "new" || obj.family_new === null) {
+    return [];
+  }
+  const matches: [string, Statement, string][] = [];
+  for (const [name, stmt] of lexedStatements(obj.family_new)) {
+    const category = newObjectCategory(stmt);
+    if (category !== null) {
+      matches.push([name, stmt, category]);
+    }
+  }
+  const leadEn =
+    `Object ${obj.obj_name} is new in this wave: it has no old state, so no ` +
+    "drift rule compared anything in it.";
+  const leadDe =
+    `Objekt ${obj.obj_name} ist in dieser Welle neu: es hat keinen Altstand, ` +
+    "daher hat keine Drift-Regel darin etwas verglichen.";
+  if (matches.length === 0) {
+    return [
+      mk("DR-OBJ-002", obj, {
+        detail_en:
+          `${leadEn} None of the statement classes this audit inventories ` +
+          "(database change, COMMIT WORK, AUTHORITY-CHECK, ENQUEUE/DEQUEUE) " +
+          "occur in its source. Review it as new code.",
+        detail_de:
+          `${leadDe} Keine der Anweisungsklassen, die diese Pr\u00fcfung ` +
+          "inventarisiert (Datenbank\u00e4nderung, COMMIT WORK, AUTHORITY-CHECK, " +
+          "ENQUEUE/DEQUEUE), kommt in seinem Quelltext vor. Als neuen Code " +
+          "pr\u00fcfen.",
+      }),
+    ];
+  }
+  const categories = sortedStr(new Set(matches.map(([, , category]) => category)));
+  const categoriesDe = categories.map((category) => NEW_CATEGORY_DE.get(category) ?? category);
+  const [firstFile, firstStmt] = matches[0]!;
+  return [
+    mk("DR-OBJ-002", obj, {
+      detail_en:
+        `${leadEn} Its source contains ${categories.join(", ")} statement(s) ` +
+        `(e.g. ${quoted(firstStmt.raw)} in ${firstFile}). Review it as new ` +
+        "code.",
+      detail_de:
+        `${leadDe} Sein Quelltext enth\u00e4lt ${categoriesDe.join(", ")}` +
+        `-Anweisung(en) (z. B. ${quoted(firstStmt.raw, QUOTES_DE)} in ` +
+        `${firstFile}). Als neuen Code pr\u00fcfen.`,
+      new_ex: firstStmt.raw,
+      file: firstFile,
+      line: firstStmt.line_start,
+    }),
+  ];
+}
+register("side_new", detectNewObject);
 
 // --- DR-MET-001: non-rule-bearing metadata XML differs -------------------------------------
 

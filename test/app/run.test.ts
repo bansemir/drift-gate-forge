@@ -401,7 +401,7 @@ describe("execute", () => {
     ]);
     expect(deps.jira.mirrored.at(-1)!.gate).toMatchObject({ reason: "run_failed" });
   });
-  test("demo step 1 is the default; step 2 audits the corrected wave: no FAIL, two open reviews (ruling F4a)", async () => {
+  test("demo step 1 is the default; step 2 audits the corrected wave: no FAIL, three open reviews (ruling F4a)", async () => {
     const deps = makeDeps();
     const one = (await startDemoRun(deps, alice, issue)) as { runId: string };
     expect(await deps.store.getRun(one.runId)).toMatchObject({ isDemo: true, demoStep: 1, config: defaultWaveConfig(), newAttachmentId: null });
@@ -416,7 +416,7 @@ describe("execute", () => {
       isDemo: true, demoStep: 2, oldAttachmentId: null, newAttachmentId: null, config: defaultWaveConfig(),
       waveVerdict: want.wave_verdict, sha256Old: want.footer.input_sha256_old, sha256New: want.footer.input_sha256_new,
     });
-    expect(deps.jira.mirrored.at(-1)!.gate).toMatchObject({ status: "blocked", reason: "reviews_open", runId: two.runId, fails: 0, openReviews: 2 });
+    expect(deps.jira.mirrored.at(-1)!.gate).toMatchObject({ status: "blocked", reason: "reviews_open", runId: two.runId, fails: 0, openReviews: 3 });
   });
   test("an object over the storage limit in UTF-8 bytes, though not in characters, is stored with shortened excerpts (ruling F8)", async () => {
     const literal = String.fromCharCode(0xe4).repeat(300_000);
@@ -857,11 +857,11 @@ describe("decisions that survive a re-run (plan 3, Task 5)", () => {
   test("a second run on the same two archives leaves the approved REVIEW object approved, carriedFrom set, and the gate equal to the first run's (the brief)", async () => {
     const deps = makeDeps({ jira: fakeJira(reviewAtts, reviewFiles) });
     const first = await runOn(deps);
-    const [lockMgr] = (await deps.store.listObjectRows(first)).filter((o) => o.verdict === "review");
+    const lockMgr = (await deps.store.listObjectRows(first)).find((o) => o.verdict === "review" && o.objName === "ZCL_PM_LOCK_MGR");
     deps.clock.advance(1000);
     expect(await decide(deps, bob, issue, { runId: first, objType: lockMgr!.objType, objName: lockMgr!.objName, decision: "approved", comment: "checked" })).toMatchObject({ ok: true });
     const firstGate = await gateForIssue(deps, issue);
-    expect(firstGate).toMatchObject({ status: "blocked", reason: "reviews_open", openReviews: 1 });
+    expect(firstGate).toMatchObject({ status: "blocked", reason: "reviews_open", openReviews: 2 });
     const firstDecision = (await deps.store.listDecisions(first))[0]!;
 
     const second = await runOn(deps);
@@ -871,39 +871,44 @@ describe("decisions that survive a re-run (plan 3, Task 5)", () => {
     expect((await deps.store.listDecisions(second))[0]!.id).not.toBe(firstDecision.id);
     expect(gateWithoutRun(await gateForIssue(deps, issue))).toEqual(gateWithoutRun(firstGate));
     // the run's first mirror already counts the carried decision: it is appended before the finish
-    expect(deps.jira.mirrored.at(-1)!.gate).toMatchObject({ runId: second, reason: "reviews_open", openReviews: 1 });
+    expect(deps.jira.mirrored.at(-1)!.gate).toMatchObject({ runId: second, reason: "reviews_open", openReviews: 2 });
     const panel = await getPanelState(deps, bob, issue);
     expect(panel.objects.find((o) => o.objName === lockMgr!.objName)).toMatchObject({ decision: "approved", decidedBy: "bob", carriedFrom: first });
-    expect(panel.objects.filter((o) => o.verdict === "review" && o.objName !== lockMgr!.objName)).toMatchObject([{ decision: null, carriedFrom: null }]);
+    expect(panel.objects.filter((o) => o.verdict === "review" && o.objName !== lockMgr!.objName)).toMatchObject([{ decision: null, carriedFrom: null }, { decision: null, carriedFrom: null }]);
     // and on to a third run: the origin stays the run the person decided in
     const third = await runOn(deps);
     expect(await deps.store.listDecisions(third)).toMatchObject([{ runId: third, accountId: "bob", carriedFrom: first, comment: "checked" }]);
     expect(deps.log.entries).toEqual([]);
   });
 
-  test("the demo journey: approvals in step 1 reappear in step 2 marked as carried over, and the gate clears (ruling F13 (a))", async () => {
+  test("the demo journey: approvals in step 1 reappear in step 2 marked as carried over; the new class is decided again, and the gate clears (ruling F13 (a))", async () => {
     const deps = makeDeps();
     const one = await demoOn(deps, 1);
-    expect(await gateForIssue(deps, issue)).toMatchObject({ reason: "fail_objects", fails: 6, openReviews: 2 });
+    expect(await gateForIssue(deps, issue)).toMatchObject({ reason: "fail_objects", fails: 6, openReviews: 3 });
     const approved = await approveReviews(deps, one, alice);
-    expect(approved.sort()).toEqual(["ZCL_PM_LOCK_MGR", "ZCL_PM_UTIL"]);
+    expect(approved.sort()).toEqual(["ZCL_PM_AUTHCHECK", "ZCL_PM_LOCK_MGR", "ZCL_PM_UTIL"]);
     expect(await gateForIssue(deps, issue)).toMatchObject({ reason: "fail_objects", fails: 6, openReviews: 0 });
 
     const two = await demoOn(deps, 2);
     const carried = await deps.store.listDecisions(two);
+    // ZCL_PM_AUTHCHECK is new in the wave (DR-OBJ-002, catalog 2026-11-29.1): it has no old side, so its
+    // old-side file hash is "" and the rule "both file hashes non-empty and equal" never carries its decision
     expect(carried.map((d) => [d.objName, d.decision, d.accountId, d.selfApproval, d.carriedFrom]).sort()).toEqual([
       ["ZCL_PM_LOCK_MGR", "approved", "alice", true, one], ["ZCL_PM_UTIL", "approved", "alice", true, one],
     ]);
+    expect(await gateForIssue(deps, issue)).toMatchObject({ status: "blocked", reason: "reviews_open", runId: two, fails: 0, openReviews: 1 });
+    deps.clock.advance(1000);
+    expect(await decide(deps, alice, issue, { runId: two, objType: "CLAS", objName: "ZCL_PM_AUTHCHECK", decision: "approved", comment: "read again" })).toMatchObject({ ok: true });
     expect(await gateForIssue(deps, issue)).toMatchObject({ status: "cleared", reason: "cleared", runId: two, fails: 0, openReviews: 0 });
     const panel = await getPanelState(deps, alice, issue);
     expect(panel.objects.filter((o) => o.verdict === "review").map((o) => [o.objName, o.decision, o.selfApproval, o.carriedFrom]).sort()).toEqual([
-      ["ZCL_PM_LOCK_MGR", "approved", true, one], ["ZCL_PM_UTIL", "approved", true, one],
+      ["ZCL_PM_AUTHCHECK", "approved", true, null], ["ZCL_PM_LOCK_MGR", "approved", true, one], ["ZCL_PM_UTIL", "approved", true, one],
     ]);
-    // without step-1 decisions, step 2 still waits for two (the tour's other path)
+    // without step-1 decisions, step 2 still waits for three (the tour's other path)
     const fresh = makeDeps();
     await demoOn(fresh, 1);
     await demoOn(fresh, 2);
-    expect(await gateForIssue(fresh, issue)).toMatchObject({ reason: "reviews_open", openReviews: 2 });
+    expect(await gateForIssue(fresh, issue)).toMatchObject({ reason: "reviews_open", openReviews: 3 });
   });
 
   test("never between a demo run and a real run, in either direction (ruling F13)", async () => {
@@ -936,7 +941,8 @@ describe("decisions that survive a re-run (plan 3, Task 5)", () => {
     jira.downloadAttachment = download;
     const third = await runOn(deps);
     expect((await deps.store.listDecisions(third)).map((d) => d.carriedFrom)).toEqual([first, first]);
-    expect(await gateForIssue(deps, issue)).toMatchObject({ status: "cleared" });
+    // the two objects with files on both sides are carried; the new class (no old side) waits for its decision
+    expect(await gateForIssue(deps, issue)).toMatchObject({ status: "blocked", reason: "reviews_open", openReviews: 1 });
   });
 
   test("with independent approval on, the new run's starter's decisions and self-approvals stay behind", async () => {
@@ -946,7 +952,7 @@ describe("decisions that survive a re-run (plan 3, Task 5)", () => {
     // bob starts the next run: his approvals are not carried onto his own run
     const second = await runOn(deps, bob);
     expect(await deps.store.listDecisions(second)).toEqual([]);
-    expect(await gateForIssue(deps, issue)).toMatchObject({ reason: "reviews_open", openReviews: 2 });
+    expect(await gateForIssue(deps, issue)).toMatchObject({ reason: "reviews_open", openReviews: 3 });
     // alice approves bob's run with the rule off (self-approval is not hers: bob started it), then decides her own with the rule off
     await deps.store.updateSettings(issue.projectId, { independentApproval: false });
     const third = await runOn(deps, alice);
@@ -963,12 +969,13 @@ describe("decisions that survive a re-run (plan 3, Task 5)", () => {
     const deps = makeDeps({ jira: fakeJira(reviewAtts, files) });
     const first = await runOn(deps);
     await approveReviews(deps, first, bob);
-    // the next run's after-archive is the original AI change: the two REVIEW objects are the same files, the rest differs
+    // the next run's after-archive is the original AI change: the three REVIEW objects are the same files, the rest differs
     files["2"] = DEMO_NEW;
     const second = await runOn(deps);
     const stillReview = (await deps.store.listObjectRows(second)).filter((o) => o.verdict === "review").map((o) => o.objName).sort();
-    expect(stillReview).toEqual(["ZCL_PM_LOCK_MGR", "ZCL_PM_UTIL"]);
-    expect((await deps.store.listDecisions(second)).map((d) => d.objName).sort()).toEqual(stillReview);
+    expect(stillReview).toEqual(["ZCL_PM_AUTHCHECK", "ZCL_PM_LOCK_MGR", "ZCL_PM_UTIL"]);
+    // the new class has no old side: its decision is never carried (see the demo journey above)
+    expect((await deps.store.listDecisions(second)).map((d) => d.objName).sort()).toEqual(["ZCL_PM_LOCK_MGR", "ZCL_PM_UTIL"]);
     // then ZCL_PM_UTIL's source gains one line: still REVIEW, but its file changed, so only ZCL_PM_LOCK_MGR keeps its decision
     const entries = unzipSync(DEMO_FIXED);
     const util = Object.keys(entries).find((k) => k.endsWith("zcl_pm_util.clas.abap"))!;
@@ -977,7 +984,7 @@ describe("decisions that survive a re-run (plan 3, Task 5)", () => {
     const third = await runOn(deps);
     expect((await deps.store.listObjectRows(third)).find((o) => o.objName === "ZCL_PM_UTIL")).toMatchObject({ verdict: "review" });
     expect((await deps.store.listDecisions(third)).map((d) => d.objName)).toEqual(["ZCL_PM_LOCK_MGR"]);
-    expect(await gateForIssue(deps, issue)).toMatchObject({ reason: "reviews_open", openReviews: 1 });
+    expect(await gateForIssue(deps, issue)).toMatchObject({ reason: "reviews_open", openReviews: 2 });
   });
 
   test("rows stored before the findings hash existed never carry", async () => {
@@ -1032,7 +1039,7 @@ describe("decisions that survive a re-run (plan 3, Task 5)", () => {
     ]);
     expect(JSON.stringify(deps.log.entries)).not.toMatch(/ZCL|looks fine|carried_from/);
     expect(await deps.store.listDecisions(r.runId)).toEqual([]);
-    expect(deps.jira.mirrored.at(-1)!.gate).toMatchObject({ runId: r.runId, reason: "reviews_open", openReviews: 2 });
+    expect(deps.jira.mirrored.at(-1)!.gate).toMatchObject({ runId: r.runId, reason: "reviews_open", openReviews: 3 });
   });
 
   test("an append that fails midway keeps the decisions appended before it; the rest are not carried", async () => {
@@ -1049,6 +1056,6 @@ describe("decisions that survive a re-run (plan 3, Task 5)", () => {
     const second = await runOn(deps);
     expect(await deps.store.listDecisions(second)).toHaveLength(1);
     expect(deps.log.entries.map((e) => e.event)).toEqual(["carry_over_failed"]);
-    expect(await gateForIssue(deps, issue)).toMatchObject({ reason: "reviews_open", openReviews: 1 });
+    expect(await gateForIssue(deps, issue)).toMatchObject({ reason: "reviews_open", openReviews: 2 });
   });
 });

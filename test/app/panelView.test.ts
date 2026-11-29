@@ -94,7 +94,7 @@ describe("the gate line", () => {
     const one = await demoState(1);
     expect(gateLine(one.state.gate, t).text).toBe("Blocked: 6 object(s) failed. Correct the code and run again.");
     const two = await demoState(2);
-    expect(gateLine(two.state.gate, t).text).toBe("Blocked: 2 review(s) waiting for a decision.");
+    expect(gateLine(two.state.gate, t).text).toBe("Blocked: 3 review(s) waiting for a decision.");
     for (const o of two.state.objects.filter((x) => x.verdict === "review")) {
       await decide(two.deps, alice, issue, { runId: two.runId, objType: o.objType, objName: o.objName, decision: "approved", comment: "" });
     }
@@ -127,9 +127,9 @@ describe("the demo actions (ruling F4a)", () => {
 describe("the result", () => {
   test("the demo's tally, summary and run lines", async () => {
     const { state } = await demoState(1);
-    expect(verdictTally(state.objects)).toEqual({ total: 11, fail: 6, review: 2, pass: 3, open: 2 });
+    expect(verdictTally(state.objects)).toEqual({ total: 11, fail: 6, review: 3, pass: 2, open: 3 });
     const lines = summaryLines(state, t);
-    expect(lines[0]).toBe("11 object(s): 6 FAIL \u00b7 2 REVIEW \u00b7 3 PASS");
+    expect(lines[0]).toBe("11 object(s): 6 FAIL \u00b7 3 REVIEW \u00b7 2 PASS");
     expect(lines).toHaveLength(3);
     expect(lines[2]).toMatch(/^Findings: \d+ FAIL \u00b7 \d+ REVIEW \u00b7 \d+ INFO$/);
     const run = runLines(state.run!, t, "en-US");

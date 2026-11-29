@@ -1,0 +1,8 @@
+CLASS zcl_t IMPLEMENTATION.
+  METHOD run.
+    TRY.
+        lv_x = 1 / lv_y.
+      CATCH cx_sy_zerodivide ##NO_HANDLER.
+    ENDTRY.
+  ENDMETHOD.
+ENDCLASS.

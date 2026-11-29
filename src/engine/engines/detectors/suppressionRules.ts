@@ -19,8 +19,11 @@
 // REVIEW beats FAIL). Needs both families.
 //
 // "Cataloged" means `SUPPRESSING_IDS`, which the reference defines in app/rules/suppression_ids.py as
-// `frozenset(e.ident for e in SUPPRESSION_CATALOG if e.suppressing)`; the port's catalog wrapper does
-// not export it, so it is derived here the same way. The entry's `kind` (pragma, pseudo, both) is not
+// `frozenset(e.ident for e in SUPPRESSION_CATALOG if e.suppressing and not e.review_only)`; the
+// port's catalog wrapper does not export it, so it is derived here the same way. Since catalog
+// 2026-11-29.1 a third class exists beside "cataloged" and "unknown": `REVIEW_ONLY_IDS`, known ids
+// that are explained with their catalog note and reported for review, never as a failure. It is
+// tested before the other two. The entry's `kind` (pragma, pseudo, both) is not
 // consulted by the reference at all: an id counts as cataloged whichever way it was written.
 //
 // Python semantics kept on purpose:
@@ -36,7 +39,7 @@
 import { newEvidence, newFinding, type Finding } from "../../models/audit";
 import type { FindingSeverity, MatchConfidence } from "../../models/enums";
 import type { Statement } from "../../models/lexcore";
-import { RULES_BY_ID, SUPPRESSION_CATALOG } from "../../rules/catalogs";
+import { RULES_BY_ID, SUPPRESSION_CATALOG, type SuppressionEntry } from "../../rules/catalogs";
 import { pySplit, pyStrip, sortedStr } from "../../util/pycompat";
 import {
   failCapable,
@@ -48,9 +51,19 @@ import {
 import { movedContains } from "../movedIndex";
 import { register } from "./registry";
 
-/** `SUPPRESSING_IDS = frozenset(e.ident for e in SUPPRESSION_CATALOG if e.suppressing)`. */
+/** `ENTRIES_BY_ID = {e.ident: e for e in SUPPRESSION_CATALOG}`: a later entry of an id wins. */
+const ENTRIES_BY_ID: ReadonlyMap<string, SuppressionEntry> = new Map(
+  SUPPRESSION_CATALOG.map((entry) => [entry.ident, entry]),
+);
+
+/** `SUPPRESSING_IDS`: ids whose new appearance can FAIL (subject to the policy's allow-list). */
 const SUPPRESSING_IDS: ReadonlySet<string> = new Set(
-  SUPPRESSION_CATALOG.filter((entry) => entry.suppressing).map((entry) => entry.ident),
+  SUPPRESSION_CATALOG.filter((entry) => entry.suppressing && !entry.review_only).map((entry) => entry.ident),
+);
+
+/** `REVIEW_ONLY_IDS`: known ids that are reported for review with their catalog note, never as a failure. */
+const REVIEW_ONLY_IDS: ReadonlySet<string> = new Set(
+  SUPPRESSION_CATALOG.filter((entry) => entry.review_only).map((entry) => entry.ident),
 );
 
 // --- Wave-3 finding factory (copied locally per stream, as in the reference) --------
@@ -219,6 +232,13 @@ const UNCATALOGED_EN =
   " The ID is not in the suppression catalog \u2014 unknown IDs are always " + "flagged, never silently dropped.";
 const UNCATALOGED_DE =
   " Die ID steht nicht im Unterdr\u00fcckungskatalog \u2014 unbekannte IDs werden " + "immer markiert, nie stumm verworfen.";
+/** `_KNOWN_EN.format(ident=..., note=...)` and its German twin: each name occurs once. */
+function knownSuffix(ident: string, entry: SuppressionEntry): [string, string] {
+  return [
+    " Catalog note on " + ident + ": " + entry.note_en + ". A known suppression of this kind is reported for review, never as a failure \u2014 decide whether hiding this message is acceptable here.",
+    " Kataloghinweis zu " + ident + ": " + entry.note_de + ". Eine bekannte Unterdr\u00fcckung dieser Art wird zur Pr\u00fcfung gemeldet, nie als Fehlschlag \u2014 entscheiden, ob das Ausblenden dieser Meldung hier vertretbar ist.",
+  ];
+}
 const NOT_FAIL_CAPABLE_EN =
   " The container was paired by similarity only, so this is reported " + "for review instead of as a failure.";
 const NOT_FAIL_CAPABLE_DE =
@@ -312,7 +332,13 @@ function authoredFinding(
   let sev: FindingSeverity | null;
   let suffixEn: string;
   let suffixDe: string;
-  if (!SUPPRESSING_IDS.has(ident)) {
+  if (REVIEW_ONLY_IDS.has(ident)) {
+    // Known, behaviour-relevant, ordinary in hand-written code: explained, never FAIL.
+    // `ENTRIES_BY_ID[ident]`: every review-only id is a catalog entry by construction.
+    rank = RANK_REVIEW;
+    sev = "review";
+    [suffixEn, suffixDe] = knownSuffix(ident, ENTRIES_BY_ID.get(ident)!);
+  } else if (!SUPPRESSING_IDS.has(ident)) {
     rank = RANK_REVIEW;
     sev = "review";
     suffixEn = UNCATALOGED_EN;

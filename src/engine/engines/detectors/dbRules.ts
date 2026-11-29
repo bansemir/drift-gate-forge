@@ -26,6 +26,16 @@
 //   onto `<`); concrete names travel in the evidence, quoted from `Statement.raw`.
 // Phase 1 only: DR-DB-003 and DR-DB-004 are absent, as in the reference.
 //
+// DR-DB-005 (catalog 2026-11-29.1) covers what the two pair rules cannot see. Both skip a statement
+// that has no counterpart, and the aligner pairs a database statement only on an equal `dbKey`
+// (kind, table set, result target). `detectUnpaired` looks at every old database statement the
+// aligner left single-sided: silent when an unpaired new statement of the same kind on the same
+// table set carries every top-level conjunct and no ORDER BY was lost; REVIEW when it lost one;
+// INFO when the identical statement is elsewhere in the new wave; REVIEW otherwise. Never FAIL.
+// Its cost is bounded: an object with more than `UNPAIRED_LIMIT` unpaired database statements on
+// one side gets one finding that says so, and below the limit every reusable result is computed
+// once (`Losses`).
+//
 // Python semantics kept on purpose:
 // - `sorted(set(a) - set(b))` drops duplicates and sorts by code point (`sortedStr`);
 // - the frozensets of tokens are only tested with `<=` (every element of the left one in the right
@@ -51,6 +61,7 @@ import {
   type StatementPair,
   type WaveContext,
 } from "../align";
+import { movedContains } from "../movedIndex";
 import { register } from "./registry";
 
 // --- Wave-3 finding factory (copied locally per stream, as in the reference) --------
@@ -732,3 +743,280 @@ export function detectWhereConjunct(obj: AlignedObject, ctx: WaveContext): Findi
   return findings;
 }
 register("db_where_conjunct", detectWhereConjunct);
+
+// --- DR-DB-005 ----------------------------------------------------------------------
+
+type DbKey = [string, Set<string>, string];
+
+const DB005_REWRITTEN_EN =
+  "The old and the new form of this database statement could not be paired by table set and result target, so DR-DB-001 and DR-DB-002 did not compare them. Compared here with the unpaired new statement on the same table set: ";
+const DB005_REWRITTEN_DE =
+  "Die alte und die neue Form dieser Datenbankanweisung lie\u00dfen sich nicht \u00fcber Tabellenmenge und Ergebnisziel paaren, daher haben DR-DB-001 und DR-DB-002 sie nicht verglichen. Hier verglichen mit der ungepaarten neuen Anweisung auf derselben Tabellenmenge: ";
+const DB005_ORDER_EN =
+  "ORDER BY is no longer present, and nothing in the object sorts the new read target.";
+const DB005_ORDER_DE =
+  "ORDER BY ist nicht mehr vorhanden, und nichts im Objekt sortiert das neue Leseziel.";
+const DB005_REVIEW_EN =
+  " This pairing rests on the table set alone, so it is reported for review, never as a failure \u2014 compare both statements.";
+const DB005_REVIEW_DE =
+  " Diese Paarung st\u00fctzt sich allein auf die Tabellenmenge, daher wird sie zur Pr\u00fcfung gemeldet, nie als Fehlschlag \u2014 beide Anweisungen vergleichen.";
+const DB005_GONE_EN =
+  "This database statement has no counterpart in the new state of the object: no unpaired new statement of the same kind works on the same table set. It was removed, replaced by a statement on other tables, or moved out of the object, so its conditions could not be compared.";
+const DB005_GONE_DE =
+  "Diese Datenbankanweisung hat im Neustand des Objekts kein Gegenst\u00fcck: keine ungepaarte neue Anweisung derselben Art arbeitet auf derselben Tabellenmenge. Sie wurde entfernt, durch eine Anweisung auf anderen Tabellen ersetzt oder aus dem Objekt verschoben; ihre Bedingungen lie\u00dfen sich daher nicht vergleichen.";
+const DB005_NEAREST_EN =
+  " The new statement shown is the nearest unpaired candidate in the object, for a manual comparison.";
+const DB005_NEAREST_DE =
+  " Die gezeigte neue Anweisung ist der n\u00e4chstliegende ungepaarte Kandidat im Objekt, f\u00fcr einen manuellen Vergleich.";
+const DB005_GONE_REVIEW_EN =
+  " Reported for review, never as a failure.";
+const DB005_GONE_REVIEW_DE =
+  " Zur Pr\u00fcfung gemeldet, nie als Fehlschlag.";
+const DB005_MOVED_EN =
+  "This database statement has no counterpart in its object, but the identical statement is present elsewhere in the new export \u2014 it moved, it was not rewritten, so there is nothing to compare. Verify the call path if the move was not intended.";
+const DB005_MOVED_DE =
+  "Diese Datenbankanweisung hat in ihrem Objekt kein Gegenst\u00fcck, die identische Anweisung ist aber an anderer Stelle des neuen Exports vorhanden \u2014 sie wurde verschoben, nicht umgeschrieben; es gibt nichts zu vergleichen. Aufrufpfad pr\u00fcfen, falls die Verschiebung nicht beabsichtigt war.";
+
+/** `_Unpaired`: one database statement the aligner left single-sided, and where it sits. */
+interface Unpaired {
+  readonly stmt: Statement;
+  readonly key: DbKey;
+  readonly containerIndex: number;
+  readonly confidence: MatchConfidence;
+}
+
+/**
+ * `_unpaired(obj, side)`: single-sided database statements of one side, in container order then
+ * pair order. `dbKey` is null for native SQL and for internal-table statements, so neither is ever
+ * looked at here.
+ */
+function unpaired(obj: AlignedObject, side: "old" | "new"): Unpaired[] {
+  const out: Unpaired[] = [];
+  obj.containers.forEach((container, index) => {
+    for (const pair of container.pairs) {
+      const mine = side === "old" ? pair.old : pair.new;
+      const other = side === "old" ? pair.new : pair.old;
+      if (mine === null || other !== null) {
+        continue;
+      }
+      const key = dbKey(mine);
+      if (key !== null) {
+        out.push({ stmt: mine, key, containerIndex: index, confidence: pair.confidence });
+      }
+    }
+  });
+  return out;
+}
+
+/**
+ * `UNPAIRED_LIMIT`: above this many unpaired database statements on one side of an object, the
+ * statements are not paired with each other; one finding says so. Pairing is quadratic in their
+ * number, and the worst shape (nothing matches, every ORDER BY lost) was cubic before this bound.
+ */
+export const UNPAIRED_LIMIT = 100;
+
+/** `_DB005_LIMIT_EN.format(old=..., new=..., limit=...)` and its German twin: each name occurs once. */
+function db005Limit(old: number, neu: number): [string, string] {
+  return [
+    "This object has " + String(old) + " old and " + String(neu) + " new database statements without a counterpart. Above " + String(UNPAIRED_LIMIT) + " on one side they are not paired with each other, so none of them was compared: review the object's database access as a whole. Reported for review, never as a failure.",
+    "Dieses Objekt hat " + String(old) + " alte und " + String(neu) + " neue Datenbankanweisungen ohne Gegenst\u00fcck. \u00dcber " + String(UNPAIRED_LIMIT) + " auf einer Seite werden sie nicht miteinander gepaart, daher wurde keine von ihnen verglichen: den Datenbankzugriff des Objekts insgesamt pr\u00fcfen. Zur Pr\u00fcfung gemeldet, nie als Fehlschlag.",
+  ];
+}
+
+/**
+ * `_Losses`: what an old unpaired statement lost against a new one, with everything reusable
+ * cached. The conjunct set of every statement is computed once (`frozenset(conjuncts(stmt)[0])`),
+ * and whether a read target keeps its sort order without ORDER BY once per target:
+ * `declaredTableKind` and `hasCompensatingSort` both scan the whole new side of the object.
+ */
+class Losses {
+  private readonly oldSets: ReadonlySet<string>[];
+  private readonly newSets: ReadonlySet<string>[];
+  private readonly oldOrder: boolean[];
+  private readonly newOrder: boolean[];
+  private readonly orderKept = new Map<string, boolean>();
+
+  constructor(
+    olds: readonly Unpaired[],
+    private readonly news: readonly Unpaired[],
+    private readonly newSide: readonly Statement[],
+  ) {
+    this.oldSets = olds.map((u) => new Set(conjuncts(u.stmt)[0]));
+    this.newSets = news.map((u) => new Set(conjuncts(u.stmt)[0]));
+    this.oldOrder = olds.map((u) => u.key[0] === "SELECT" && hasBigram(u.stmt.tokens, "ORDER", "BY"));
+    this.newOrder = news.map((u) => hasBigram(u.stmt.tokens, "ORDER", "BY"));
+  }
+
+  /** DR-DB-001's own exemptions: a SORTED or HASHED target, or one sorted in the object. */
+  private keepsOrder(target: string): boolean {
+    let kept = this.orderKept.get(target);
+    if (kept === undefined) {
+      const declared = declaredTableKind(this.newSide, target);
+      kept = declared === "SORTED" || declared === "HASHED" || hasCompensatingSort(this.newSide, target);
+      this.orderKept.set(target, kept);
+    }
+    return kept;
+  }
+
+  /** `of(i, j)`: (conjuncts gone, conjuncts new, ORDER BY lost) of old `i` against new `j`. */
+  of(i: number, j: number): [number, number, boolean] {
+    const oldSet = this.oldSets[i]!;
+    const newSet = this.newSets[j]!;
+    let removed = 0;
+    for (const c of oldSet) if (!newSet.has(c)) removed += 1;
+    let added = 0;
+    for (const c of newSet) if (!oldSet.has(c)) added += 1;
+    const orderLost = this.oldOrder[i]! && !this.newOrder[j]! && !this.keepsOrder(this.news[j]!.key[2]);
+    return [removed, added, orderLost];
+  }
+}
+
+/**
+ * `_same_tables(old, news, taken)`: indices of untaken new statements of the same kind on the same
+ * table set (frozenset equality), same container first, then the rest of the object; source order
+ * inside each group.
+ */
+function sameTables(old: Unpaired, news: readonly Unpaired[], taken: ReadonlySet<number>): number[] {
+  const hits: number[] = [];
+  news.forEach((neu, j) => {
+    if (!taken.has(j) && neu.key[0] === old.key[0] && sameSet(neu.key[1], old.key[1])) {
+      hits.push(j);
+    }
+  });
+  return [
+    ...hits.filter((j) => news[j]!.containerIndex === old.containerIndex),
+    ...hits.filter((j) => news[j]!.containerIndex !== old.containerIndex),
+  ];
+}
+
+/**
+ * `_nearest(old, news, taken)`: a new statement worth showing next to an old one that has no
+ * same-table partner. Display only; it never decides a severity. `new.key[1] & old.key[1]` is
+ * "the two table sets share an element".
+ */
+function nearest(old: Unpaired, news: readonly Unpaired[], taken: ReadonlySet<number>): Statement | null {
+  const sameKind = news.filter((neu, j) => !taken.has(j) && neu.key[0] === old.key[0]);
+  const sharing = sameKind.filter((neu) => {
+    for (const table of neu.key[1]) if (old.key[1].has(table)) return true;
+    return false;
+  });
+  const pools = [
+    sharing.filter((neu) => neu.containerIndex === old.containerIndex),
+    sharing,
+    sameKind.filter((neu) => neu.containerIndex === old.containerIndex),
+  ];
+  for (const pool of pools) {
+    if (pool.length > 0) {
+      return pool[0]!.stmt;
+    }
+  }
+  return null;
+}
+
+/** DR-DB-005 - an old database statement without a counterpart (see the header). */
+export function detectUnpaired(obj: AlignedObject, ctx: WaveContext): Finding[] {
+  if (obj.family_old === null || obj.family_new === null) {
+    return []; // deleted / new objects: DR-OBJ-001 / DR-OBJ-002
+  }
+  const olds = unpaired(obj, "old");
+  if (olds.length === 0) {
+    return [];
+  }
+  const news = unpaired(obj, "new");
+  if (olds.length > UNPAIRED_LIMIT || news.length > UNPAIRED_LIMIT) {
+    const first = olds[0]!;
+    const [detailEn, detailDe] = db005Limit(olds.length, news.length);
+    return [
+      mk("DR-DB-005", obj, {
+        detail_en: detailEn,
+        detail_de: detailDe,
+        old_ex: first.stmt.raw,
+        new_ex: news.length > 0 ? news[0]!.stmt.raw : "",
+        file: obj.containers[first.containerIndex]!.file,
+        line: first.stmt.line_start,
+      }),
+    ];
+  }
+  const losses = new Losses(olds, news, objectNewStatements(obj));
+  const taken = new Set<number>();
+  const partner = new Map<number, number>();
+  // Pass 1: an old statement first takes a same-table partner that lost nothing, so a removed
+  // statement cannot grab the partner of a merely renamed one further down.
+  olds.forEach((old, i) => {
+    for (const j of sameTables(old, news, taken)) {
+      const [removed, , orderLost] = losses.of(i, j);
+      if (removed === 0 && !orderLost) {
+        partner.set(i, j);
+        taken.add(j);
+        break;
+      }
+    }
+  });
+  const silent = new Set(partner.keys());
+  // Pass 2: what is left takes the remaining same-table statements in order.
+  olds.forEach((old, i) => {
+    if (partner.has(i)) {
+      return;
+    }
+    const hits = sameTables(old, news, taken);
+    if (hits.length > 0) {
+      partner.set(i, hits[0]!);
+      taken.add(hits[0]!);
+    }
+  });
+  const findings: Finding[] = [];
+  olds.forEach((old, i) => {
+    if (silent.has(i)) {
+      return;
+    }
+    const file = obj.containers[old.containerIndex]!.file;
+    const j = partner.get(i);
+    if (j !== undefined) {
+      const neu = news[j]!;
+      const [removed, added, orderLost] = losses.of(i, j);
+      const partsEn: string[] = [];
+      const partsDe: string[] = [];
+      if (removed > 0) {
+        const [neutralEn, neutralDe] = db002Neutral(removed, added);
+        partsEn.push(neutralEn);
+        partsDe.push(neutralDe);
+      }
+      if (orderLost) {
+        partsEn.push(DB005_ORDER_EN);
+        partsDe.push(DB005_ORDER_DE);
+      }
+      findings.push(mk("DR-DB-005", obj, {
+        conf: old.confidence,
+        detail_en: DB005_REWRITTEN_EN + partsEn.join(" ") + DB005_REVIEW_EN,
+        detail_de: DB005_REWRITTEN_DE + partsDe.join(" ") + DB005_REVIEW_DE,
+        old_ex: old.stmt.raw,
+        new_ex: neu.stmt.raw,
+        file,
+        line: old.stmt.line_start,
+      }));
+    } else if (movedContains(ctx.moved_index, old.stmt.normalized)) {
+      findings.push(mk("DR-DB-005", obj, {
+        sev: "info",
+        conf: old.confidence,
+        detail_en: DB005_MOVED_EN,
+        detail_de: DB005_MOVED_DE,
+        old_ex: old.stmt.raw,
+        file,
+        line: old.stmt.line_start,
+      }));
+    } else {
+      const candidate = nearest(old, news, taken);
+      findings.push(mk("DR-DB-005", obj, {
+        conf: old.confidence,
+        detail_en: DB005_GONE_EN + (candidate !== null ? DB005_NEAREST_EN : "") + DB005_GONE_REVIEW_EN,
+        detail_de: DB005_GONE_DE + (candidate !== null ? DB005_NEAREST_DE : "") + DB005_GONE_REVIEW_DE,
+        old_ex: old.stmt.raw,
+        new_ex: candidate !== null ? candidate.raw : "",
+        file,
+        line: old.stmt.line_start,
+      }));
+    }
+  });
+  return findings;
+}
+register("db_unpaired", detectUnpaired);
