@@ -2917,3 +2917,20 @@ The user decided on 2026-11-30, answering the open point of ruling CB-2: "go wit
 **Checked by the coordinating session before the commit.** `npx vitest run test/engine`: 8,319 passed; typecheck clean. The reviewer's cursor case (finding F1) is PASS in the reference and identical in the port. The abapGit pair gives the same audit in both engines, and the same audit as before this change (212 PASS, 92 REVIEW, 3 FAIL objects).
 
 **Merged (2026-11-30).** On the user's "go with your recommendations": `feat/catalog-2026-11-29` was merged into `main` in the reference first, then here, both with a merge commit, locally. Neither repository has a remote; nothing was pushed or deployed.
+
+## 2026-11-30 — Deployed to development as 6.17.0, and the changed tour walked on the site
+
+On the user's "yes" to "Deploy to development and walk the changed tour on the site?".
+
+**Before the deploy.** `main` at `a919845`. `npm test` under Node 24.22.3 (the manifest's runtime is `nodejs24.x`): 9,277 passed in 51 files. `npx forge lint -e development`: "No issues found."
+
+**Deploy.** `npx forge deploy -e development --non-interactive` under Node 24.22.3: deployed as **6.17.0**, a minor version (no prompt, no new scope; "eligible for the Runs on Atlassian program"). `npx forge install list`: the installation `399f8f70` on one-atlas-ctzy.atlassian.net, Jira (required) and Confluence, major version 6, "Up-to-date", so no upgrade. The CLI is 15.1.0 and says 16.0.0 exists; not updated.
+
+**The walk.** A subagent on a cheaper model walked `docs/SETUP.md`, "Two-minute tour" and "Try it", in Chrome on the development site, project GEC, on two new work items, and read the panel's texts from the page (not from screenshots alone). It changed no setting.
+- **GEC-9, the tour** (runs `8bac23c0` and `ffc9f5ae`): every quoted text and figure of steps 1 to 4 and 6 to 8 that it read is what the panel shows. Step 2: "11 object(s): 6 FAIL · 3 REVIEW · 2 PASS", "Blocked: 6 object(s) failed. Correct the code and run again." Step 6: "11 object(s): 0 FAIL · 3 REVIEW · 8 PASS", "Blocked: 2 review(s) waiting for a decision.", the row of `ZCL_PM_UTIL` "carried over from run 8bac23c0", `ZCL_PM_AUTHCHECK` open (the tour approves only `ZCL_PM_UTIL` in step 1). Step 7: the DR-OBJ-002 finding names the class's AUTHORITY-CHECK and shows "After" without "Before"; after the third approval "CLEARED" with "Cleared: every object passed or was approved." Step 8: the record `drift-gate-record-ffc9f5ae.md` is attached; because Confluence is connected, the step also wrote the page "Drift Gate record — GEC-9 — wave — ffc9f5ae" in space DGR, which shows "Record version: 1", the digest and "Previous record digest: none, this is the first version", and the note "self-approval; carried over from run" with step 1's full run id on `ZCL_PM_UTIL`.
+- **GEC-10, "Try it"** (step 1 run `e7523f36`): the transition is refused with "Drift Gate: no acceptance run yet. ..." and, after demo step 1, with "Drift Gate: blocked — 6 failed, 0 rejected, 3 open review(s). ..."; after the three approvals and demo step 2 **all three rows read "carried over from run e7523f36"** (the new class's row "CLAS · new · carried over from run e7523f36": ruling CB-10 on the site), the gate is "CLEARED", and the work item moves to Done.
+- **The step-2 hint** reads on the site as `start.demo_step2_hint` was rewritten.
+
+**Three corrections to the guide from the walk** (this commit): the object window has three tabs, "Findings", "History" and "Context" (step 3 named two); step 8's "Record data" lines are in the file, not in the panel (the sentence now says so); with Confluence connected, step 8 also writes the record page.
+
+**Not checked on the site:** tour step 5 (Rovo, optional); the second sentence of the in-progress text of step 8 ("The link appears here when it is ready."); attaching a second record (version 2); the content of the attached file itself (read from the Confluence page instead). The engine changes of catalog `2026-11-29.1` beyond the demo (DR-DB-005 on real archives) were not exercised on the site: the demo wave has no DR-DB-005 finding.

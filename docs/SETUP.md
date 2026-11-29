@@ -49,7 +49,7 @@ The demo runs the same audit on bundled sample archives of a fictional plant-mai
    - The run is marked "DEMO" and "Demo step 1". A notice says "Demo data: bundled sample archives, not your code."
    - The summary reads "11 object(s): 6 FAIL · 3 REVIEW · 2 PASS". The table lists the FAIL objects first.
 3. Open a FAIL object: select "Details" in the row of `ZCL_PM_AUTH`.
-   - Expected: a window titled `ZCL_PM_AUTH` with the verdict "FAIL" and the tabs "Findings" and "History".
+   - Expected: a window titled `ZCL_PM_AUTH` with the verdict "FAIL" and the tabs "Findings", "History" and "Context".
    - The finding shows the rule id `DR-AUTH-001`, its title "AUTHORITY-CHECK removed", the file and line, the removed code under "Before", and links under "Documentation:". A finding about a removed statement has no "After".
    - Under "Decision": "Only REVIEW objects are decided. A FAIL is resolved by a new run with corrected code."
    - Select "Close".
@@ -74,7 +74,8 @@ The demo runs the same audit on bundled sample archives of a fictional plant-mai
 8. Under "Acceptance record", select "Attach the acceptance record".
    - Expected: "The record is being written and attached to this work item. The link appears here when it is ready." Then "The acceptance record is attached to this work item." and "Attached record:" with a file named `drift-gate-record-` and eight characters, ending in `.md`.
    - The file is also in the work item's attachments. It lists the run, the gate status, the decisions with the people who made them, the hashes of both archives and the engine's report. The carried decision's note reads "carried over from run" and step 1's full run id.
-   - Under "Record data" it shows "Record version: 1", its "Record digest (SHA-256)" and "Previous record digest: none, this is the first version". Attaching the record again writes version 2, whose previous record digest is version 1's (see Known limits, "The acceptance record").
+   - In the file, under "Record data", it shows "Record version: 1", its "Record digest (SHA-256)" and "Previous record digest: none, this is the first version". Attaching the record again writes version 2, whose previous record digest is version 1's (see Known limits, "The acceptance record").
+   - If Confluence is connected (see "Connect Confluence"), the same step also writes the record page there, and the section shows "Record page in Confluence:" with a link. The button then reads "Attach a new record".
 
 ## Block a workflow transition
 
