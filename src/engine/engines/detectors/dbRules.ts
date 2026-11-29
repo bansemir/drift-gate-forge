@@ -891,7 +891,9 @@ class Losses {
     this.newSets = this.newLists.map((c) => new Set(c));
     this.oldOr = oldWhere.map((w) => w[1]);
     this.newOr = newWhere.map((w) => w[1]);
-    this.oldOrder = olds.map((u) => hasBigram(u.stmt.tokens, "ORDER", "BY"));
+    // SELECT only, like DR-DB-001: a cursor or a DELETE has no result target whose sort order
+    // `keepsOrder` could look up (the reference's ruling C-23 was withdrawn for that reason).
+    this.oldOrder = olds.map((u) => u.key[0] === "SELECT" && hasBigram(u.stmt.tokens, "ORDER", "BY"));
     this.newOrder = news.map((u) => hasBigram(u.stmt.tokens, "ORDER", "BY"));
     this.oldHead = olds.map((u) => u.stmt.tokens.slice(0, SCORE_TOKENS));
     this.newHead = news.map((u) => u.stmt.tokens.slice(0, SCORE_TOKENS));

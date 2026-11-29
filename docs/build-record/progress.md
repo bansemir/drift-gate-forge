@@ -2897,3 +2897,23 @@ The user decided on 2026-11-30, answering the open point of ruling CB-2: "go wit
 **Cost if wrong.** An approval on a new or a deleted object is carried into a new run without a human looking at it again. It happens only when the object is new (or deleted) in both runs, its one file is byte-identical and its findings are byte-identical, and the usual rules for the starter and for self-approval hold. The person who made the decision is shown, with the run it was made in, as for every carried decision. The known limit in `docs/SETUP.md` says so.
 
 **Checks.** `npm test`: 9,244 passed in 51 files (9,237 before this change, 7 new); typecheck and lint clean; the byte check prints nothing. The pinned record digest in `test/app/record-page.test.ts` did not change (its scenarios have no one-sided REVIEW decisions carried).
+
+## 2026-11-30 — Fourth review of the DR-DB-005 fixes: one ruling withdrawn
+
+**Review.** A read-only reviewer on a cheaper model attacked the third round's fixes with 43 waves of its own through both engines (no difference between the engines) and nine mutants. It found no Critical finding. The WHERE-clause change (C-19) and the twin rank (C-20) held. It named three mutants no test killed.
+
+**Ruling.** The reference's ruling C-23 ("ORDER BY is read on every statement kind") is withdrawn; the reference records the withdrawal as its ruling C-25. `OPEN CURSOR ... FOR SELECT` and `DELETE` have no result target the rule can look up, so a cursor that moved to another method and is sorted after its `FETCH` was reported REVIEW with the untrue sentence "nothing in the object sorts the new read target". DR-DB-001, the pair rule, reads ORDER BY on SELECT only, so the same loss on a statement that stayed in place passed anyway. DR-DB-005 now reads a lost ORDER BY on SELECT only, like DR-DB-001. Two of the three mutants got a test in the reference; the third disappears with the withdrawal.
+
+**What changed in the port.** One line in the constructor of `Losses` (`src/engine/engines/detectors/dbRules.ts`): `oldOrder` is true only for a statement whose key kind is `SELECT` and that holds `ORDER BY`. The pin in `test/engine/golden-manifest.test.ts` moved to the reference commit `743d421` and 441 tests. The corpus was recorded again. `docs/SETUP.md`, "Known limits", lists the lost ORDER BY on `OPEN CURSOR ... FOR SELECT` and on `DELETE ... ORDER BY ... UP TO n ROWS` as a limit.
+
+**Evidence.**
+- Before the change to `dbRules.ts`, with the corpus recorded again: `npx vitest run test/engine` had 4 failing tests (3 replayed cases of the new reference test and the manifest pin). After it: `npm test` passes, 9,277 tests in 51 files (one run had a timeout in `test/app/object-check.test.ts`, "never exceeds the budget", which passes alone and in the next full run); typecheck and lint clean; the byte check prints nothing.
+- The corpus: reference commit `743d421`, 441 reference tests, 7,116 records (`detector__db_unpaired` 172, `detector__side_new` 89, `run_audit` 42, `db_key` 614, `conjuncts` 22, `render_markdown` 607, `parse_zip` 507, `align_object` 297).
+- `tools/differential/c1129-unpaired` against the live reference: seeds 1129 (3,000 cases), 7 (5,000) and 39 (4,000), 12,000 generated waves, 0 different. The reference gave 16,383 DR-DB-005 findings on them, 821 with a lost ORDER BY.
+- `git -C /Library/Vibes/toolkit/abap-drift-auditor status --short` prints nothing.
+
+**Not done.** No deploy: development stays at 6.16.0. The fourth reviewer's own cases were not run through the new build, and the port's mutation run (`tsmut_run.py`) was not repeated.
+
+**Checked by the coordinating session before the commit.** `npx vitest run test/engine`: 8,319 passed; typecheck clean. The reviewer's cursor case (finding F1) is PASS in the reference and identical in the port. The abapGit pair gives the same audit in both engines, and the same audit as before this change (212 PASS, 92 REVIEW, 3 FAIL objects).
+
+**Merged (2026-11-30).** On the user's "go with your recommendations": `feat/catalog-2026-11-29` was merged into `main` in the reference first, then here, both with a merge commit, locally. Neither repository has a remote; nothing was pushed or deployed.

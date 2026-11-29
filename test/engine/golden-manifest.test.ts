@@ -15,9 +15,9 @@ const NAMES = [
 
 test("the golden corpus was recorded from the pinned reference", () => {
   const m = JSON.parse(readFileSync("golden/MANIFEST.json", "utf8"));
-  expect(m.reference_commit.startsWith("619541b")).toBe(true);
+  expect(m.reference_commit.startsWith("743d421")).toBe(true);
   expect(m.catalog_version).toBe("2026-11-29.1");
-  expect(m.reference_tests_passed).toBe(439);
+  expect(m.reference_tests_passed).toBe(441);
   for (const name of NAMES) {
     expect(m.calls[name], name).toBeGreaterThan(0);
     expect(existsSync(`golden/calls/${name}.jsonl`), name).toBe(true);

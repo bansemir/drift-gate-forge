@@ -234,6 +234,7 @@ What the audit is:
   - a lost ORDER BY when any statement in the object sorts a table of the new result variable's name;
   - changes to the ON condition of a join, to HAVING, to UP TO n ROWS, to the columns of ORDER BY or to the client clause;
   - a removed single-row `MODIFY dbtab FROM wa` or `DELETE dbtab FROM wa` in classic syntax (without `@`), and statements that begin with `WITH`.
+  - a lost ORDER BY on `OPEN CURSOR ... FOR SELECT` or on `DELETE ... ORDER BY ... UP TO n ROWS`: no rule reads the sort order of those statements, whether they moved or stayed in place.
 - When several statements on one table changed at once, such a finding can show the wrong statement as the counterpart, or call a statement removed that was rewritten. The object is REVIEW in either case: compare the whole method.
 - It does not prove that the two archives are the true before and after states. The record holds their hashes. The producer is declared, not verified.
 

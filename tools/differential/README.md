@@ -194,6 +194,8 @@ with one changed line each (container rank, shared-token score, OR flag, host va
 identifiers, invalid UTF-8, unterminated literals, two includes, FUGR and PROG) also give the same
 audit in both engines.
 
+Run again on 2026-11-30 against reference 743d421 (ruling C-23 withdrawn: DR-DB-005 reads a lost ORDER BY on SELECT only), same three seeds and counts: 0 different. Summed over the three seeds the reference gave 16,383 DR-DB-005 findings, 821 of them with a lost ORDER BY (`005 order lost`).
+
 ### `fixwave/` (final fix wave of the branch)
 
 - `build.sh <outdir> <engine-src-dir>`: the build above, for any copy of `src/engine` (the wave built
