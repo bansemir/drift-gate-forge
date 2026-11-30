@@ -203,8 +203,10 @@ describe("one record model under the Markdown record and the page (F1)", () => {
     // First computed from domain/record.ts at bba8806, before plan 3 Task 2 changed it
     // (574441da...). Pinned again for catalog 2026-11-29.1 (reference 039ed42): the scenarios' audits
     // changed (catalog version in the footer, DR-OBJ-002 on the demo's new class), the record code
-    // did not.
-    expect(h.digest("hex")).toBe("0aa7361a23a49d9f5ab50b17861d6fde784a04ca2ae42e8bf68bcbc6f59bde59");
+    // did not. Pinned again for reference d4a0ea1: the engine report's two "Verify before acceptance"
+    // lines (vor_abnahme_sap_roadmap, vor_abnahme_onapsis) are worded without third parties; with the
+    // previous pin and the old texts the digest was unchanged by the re-recorded corpus.
+    expect(h.digest("hex")).toBe("aa82a87663a2a0ebc5bf770078f5f745567586afd0b7b730ac56aacc7b357a66");
   });
 
   test("the page and the Markdown say the same: every notice, the gate line, the decisions' notes, the honesty boundary and the trademark line", async () => {
@@ -383,6 +385,8 @@ describe("the page's content", () => {
     for (const t of [p.text, de.text]) {
       expect(t).not.toContain("toolkit app #2");
       expect(t).not.toContain("App #8");
+      expect(t).not.toContain("Scope: this is not a code review");
+      expect(t).not.toContain("Abgrenzung: Dies ist kein Code-Review");
     }
   });
 

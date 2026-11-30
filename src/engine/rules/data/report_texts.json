@@ -6,8 +6,8 @@
  },
  {
   "key": "report_intro",
-  "text_en": "Scope (SAP toolkit app #2 vs. app #8): #2 reviews one artifact and yields findings for developers; #8 compares two states and yields an acceptance verdict for QS/transport owners. This report is an app-#8 acceptance audit of one AI-remediation wave.",
-  "text_de": "Abgrenzung (SAP-Toolkit-App #2 vs. App #8): #2 pr\u00fcft ein einzelnes Artefakt und liefert Befunde f\u00fcr Entwickler; #8 vergleicht zwei St\u00e4nde und liefert ein Abnahme-Verdikt f\u00fcr QS-/Transport-Verantwortliche. Dieser Report ist ein Abnahme-Audit der App #8 f\u00fcr eine KI-Remediierungs-Welle."
+  "text_en": "Scope: this is not a code review of a single artifact, which yields findings for developers. It compares two states of the code and yields an acceptance verdict for QA and transport owners. This report is an acceptance audit of one AI-remediation wave.",
+  "text_de": "Abgrenzung: Dies ist kein Code-Review eines einzelnen Artefakts, das Befunde f\u00fcr Entwickler liefert. Der Audit vergleicht zwei St\u00e4nde und liefert ein Abnahme-Verdikt f\u00fcr QS-/Transport-Verantwortliche. Dieser Report ist ein Abnahme-Audit einer KI-Remediierungs-Welle."
  },
  {
   "key": "exec_summary",
@@ -361,13 +361,13 @@
  },
  {
   "key": "vor_abnahme_sap_roadmap",
-  "text_en": "SAP CCM-agent side-by-side approval UI announced \u2014 recheck at acceptance time whether this changes the risk classification of remediated changes.",
-  "text_de": "SAP-CCM-Agent Side-by-Side-Freigabe-UI angek\u00fcndigt \u2014 bei Abnahme erneut pr\u00fcfen, ob dies die Risikoeinstufung remediierter \u00c4nderungen ver\u00e4ndert."
+  "text_en": "Approval tooling for AI-made code changes is changing quickly \u2014 recheck at acceptance time whether tooling that has become available since changes the risk classification of remediated changes.",
+  "text_de": "Freigabewerkzeuge f\u00fcr KI-erzeugte Code\u00e4nderungen entwickeln sich schnell \u2014 bei Abnahme erneut pr\u00fcfen, ob inzwischen verf\u00fcgbare Werkzeuge die Risikoeinstufung remediierter \u00c4nderungen ver\u00e4ndern."
  },
  {
   "key": "vor_abnahme_onapsis",
-  "text_en": "Onapsis AI-code claims (accuracy, coverage) \u2014 recheck against current vendor documentation before relying on them for this wave.",
-  "text_de": "Onapsis-Aussagen zu KI-Code (Genauigkeit, Abdeckung) \u2014 gegen die aktuelle Herstellerdokumentation pr\u00fcfen, bevor man sich bei dieser Welle darauf verl\u00e4sst."
+  "text_en": "Vendor claims about AI-generated code (accuracy, coverage) \u2014 recheck against the vendor's current documentation before relying on them for this wave.",
+  "text_de": "Herstelleraussagen zu KI-erzeugtem Code (Genauigkeit, Abdeckung) \u2014 gegen die aktuelle Herstellerdokumentation pr\u00fcfen, bevor man sich bei dieser Welle darauf verl\u00e4sst."
  },
  {
   "key": "disclaimer_heuristic",

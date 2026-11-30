@@ -1,0 +1,6 @@
+CLASS zcl_scope IMPLEMENTATION.
+  METHOD read.
+    SELECT matnr FROM mara INTO @ls WHERE matnr = @lv.
+  ENDMETHOD.
+ENDCLASS.
+" touched
