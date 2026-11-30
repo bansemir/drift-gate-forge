@@ -2959,3 +2959,19 @@ On the user's "yes" to "Deploy to development and walk the changed tour on the s
 - `git -C /Library/Vibes/toolkit/abap-drift-auditor status --short` prints nothing.
 
 **Not done.** No deploy; development still runs 6.17.0 with the old texts until the next deploy.
+
+## 2026-11-30 — Deployed to development as 6.18.0; the new report wording checked on the site
+
+On the user's "go with all" to "Deploy the new version to development?".
+
+**Before the deploy.** `main` at `a4cba53`. `npm test` under Node 24.22.3: 14,372 of 14,373 passed in the full run; the one failure was `test/app/object-check.test.ts`, "the answer never exceeds the budget ..." (6.4 s against its 5 s limit, while another job loaded the machine); run alone the file passed, 27 of 27. This is the test the record has named as timing-sensitive since 2026-11-29. `npx forge lint -e development`: "No issues found."
+
+**Deploy.** `npx forge deploy -e development --non-interactive` under Node 24.22.3: **6.18.0**, a minor version (no prompt, no new scope). `npx forge install list`: the installation on one-atlas-ctzy.atlassian.net, major version 6, "Up-to-date".
+
+**Checked on the site** by a subagent on a cheaper model, in Chrome, on a new work item GEC-11 (demo step 1, run `b29c69c1`, record attached, Confluence page "Drift Gate record — GEC-11 — wave — b29c69c1" in space DGR):
+- the two lines under "Verify before acceptance" are the reference's new texts, character for character;
+- `Onapsis`, `CCM-agent`, `CCM agent`, `app #2`, `App #8` and `toolkit app` do not occur on the page (the run declared no producer);
+- no sentence beginning "Scope:" is on the page: the record still strips the engine report's scope paragraph, now under its new wording;
+- the panel shows "Rule catalog 2026-11-29.1 · engine 0.1.0"; demo step 1 is 6 FAIL, 3 REVIEW, 2 PASS as before.
+
+This closes finding H2 of the reality check (third-party names on the record page) on the development installation. **Not checked:** the attached Markdown file itself (only the page), and the German record.
