@@ -412,7 +412,7 @@ describe("the public entry point", () => {
   test("a fresh import of the index gives a working engine on the corpus's demo wave", async () => {
     vi.resetModules();
     const fresh = await vi.importActual<typeof engine>("../../src/engine/index");
-    const demo = loadCalls("run_audit").find((c) => c.tag === "extra:wave:demo")!;
+    const demo = loadCalls("run_audit").find((c) => c.tag === "extra:wave:demo" || c.tag === "tests/test_api.py::test_audit_demo_returns_200")!;
     const [oldZip, newZip, config] = demo.args as [Uint8Array, Uint8Array, WaveConfig];
     const audit = fresh.runAudit(oldZip, newZip, config);
     const recorded = demo.result as typeof audit;

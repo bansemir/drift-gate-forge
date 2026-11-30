@@ -99,15 +99,15 @@ export const ENGINE_REPORT_START: Readonly<Record<Language, { title: string; sco
   en: {
     title: "# SAP ABAP AI-Remediation Drift Audit",
     scope:
-      "_Scope (SAP toolkit app #2 vs. app #8): #2 reviews one artifact and yields findings for developers; #8 compares two states and yields " +
-      "an acceptance verdict for QS/transport owners. This report is an app-#8 acceptance audit of one AI-remediation wave._",
+      "_Scope: this is not a code review of a single artifact, which yields findings for developers. It compares two states of the code and " +
+      "yields an acceptance verdict for QA and transport owners. This report is an acceptance audit of one AI-remediation wave._",
   },
   de: {
     title: "# SAP ABAP KI-Remediierungs-Drift-Audit",
     scope:
-      "_Abgrenzung (SAP-Toolkit-App #2 vs. App #8): #2 pr\u00fcft ein einzelnes Artefakt und liefert Befunde f\u00fcr Entwickler; #8 vergleicht " +
-      "zwei St\u00e4nde und liefert ein Abnahme-Verdikt f\u00fcr QS-/Transport-Verantwortliche. Dieser Report ist ein Abnahme-Audit der App #8 " +
-      "f\u00fcr eine KI-Remediierungs-Welle._",
+      "_Abgrenzung: Dies ist kein Code-Review eines einzelnen Artefakts, das Befunde f\u00fcr Entwickler liefert. Der Audit vergleicht zwei " +
+      "St\u00e4nde und liefert ein Abnahme-Verdikt f\u00fcr QS-/Transport-Verantwortliche. Dieser Report ist ein Abnahme-Audit einer " +
+      "KI-Remediierungs-Welle._",
   },
 };
 

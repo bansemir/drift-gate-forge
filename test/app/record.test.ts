@@ -471,8 +471,8 @@ describe("the engine report without its scope line (the user's decision of 2026-
       expect(withoutScopeLine(report, lang)).toBe(`${title}\n\n${report.slice(title.length + 2 + scope.length + 2)}`);
       expect(withoutScopeLine(report, lang)!.length).toBe(report.length - scope.length - 2);
     }
-    expect(ENGINE_REPORT_START.en.scope).toMatch(/^_Scope \(SAP toolkit app #2 vs\. app #8\)/);
-    expect(ENGINE_REPORT_START.de.scope).toMatch(/^_Abgrenzung \(SAP-Toolkit-App #2 vs\. App #8\)/);
+    expect(ENGINE_REPORT_START.en.scope).toMatch(/^_Scope: this is not a code review of a single artifact/);
+    expect(ENGINE_REPORT_START.de.scope).toMatch(/^_Abgrenzung: Dies ist kein Code-Review eines einzelnen Artefakts/);
   });
 
   test("removal is by position: a report that does not start exactly so is left whole", () => {
@@ -492,6 +492,7 @@ describe("the engine report without its scope line (the user's decision of 2026-
       expect(record).toContain(`${RECORD_ENGINE_LINE[lang]}\n\n${ENGINE_REPORT_START[lang].title}\n\n`);
       expect(record).not.toContain("toolkit app #2");
       expect(record).not.toContain("App #8");
+      expect(record).not.toContain(lang === "en" ? "Scope: this is not a code review" : "Abgrenzung: Dies ist kein Code-Review");
     }
     expect(RECORD_ENGINE_LINE.en).toBe("The engine report below is reproduced verbatim, without its opening scope line, and quotes text from the archives.");
     expect(RECORD_ENGINE_LINE.de).toBe(
