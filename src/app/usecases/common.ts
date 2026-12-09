@@ -2,10 +2,11 @@
 // store has it, its best-effort mirror on the issue property, the end of a stale run, and the fields
 // an error is logged with. No Forge import (test/app/layering.test.ts).
 import { computeGate, effectiveRun, staleRunCode } from "../domain/gate";
+import type { GateRules } from "../domain/gate";
 import { staleBefore } from "../domain/inputs";
 import { RUN_ERROR_ACTIONS } from "../domain/messages";
 import type { RunErrorCode } from "../domain/messages";
-import type { AuditHeader, Decision, GateState, IssueRef, ObjectRow, Run } from "../domain/types";
+import type { AuditHeader, Decision, GateState, IssueRef, ObjectRow, Run, Settings } from "../domain/types";
 import type { Clock, Deps, FailPatch, Store } from "../ports";
 
 /** A string that is a bare token (letters, digits, `_ . : -`, at most 64 characters), else "": a value of this shape quotes no text. */
@@ -49,14 +50,36 @@ export function errorFields(err: unknown): { errorName: string; errorMessage: st
  * The work item's current run as the gate and the panel see it (readCurrentRun): the run, its rows
  * and decisions, the one gate computed over them, and the run's header when it was asked for.
  */
-export interface CurrentRun { run: Run | null; rows: ObjectRow[]; decisions: Decision[]; gate: GateState; header: AuditHeader | null }
+export interface CurrentRun { run: Run | null; rows: ObjectRow[]; decisions: Decision[]; gate: GateState; header: AuditHeader | null; rules: GateRules }
 
 /**
  * The work item a reader asks about: its id, and its project when the reader knows it (from the Forge
  * context, the access check as the user, or the validator's key lookup). Without it, the project the
  * run was started in stands in (a queue consumer knows only the run).
+ *
+ * Two different cases lack a project id, and they are told apart by `projectUnknown` (fix round 2 of 2026-12):
+ * - not given (the default: no `projectId`, `projectUnknown` absent): the caller simply has none, as a queue
+ *   consumer or the record job; the run's project stands in, for every setting.
+ * - asked and unknown (`projectUnknown: true`, no `projectId`): the caller asked Jira for the work item's
+ *   project and the answer did not carry it (the workflow validator); the work item may have been moved, so
+ *   independent approval counts as on, and the run's project stands in for the other settings.
+ * A `projectId` that is present always wins.
  */
-export interface IssueScope { id: string; projectId?: string | null }
+export interface IssueScope { id: string; projectId?: string | null; projectUnknown?: boolean }
+
+/** Which project the settings of a gate come from: the work item's own, the run's (not given), or the run's with independent approval on (asked and unknown). */
+export type ProjectBasis = "work_item" | "run" | "asked_unknown";
+
+/** The basis of `issue`'s settings (see IssueScope). */
+export function projectBasisOf(issue: Pick<IssueScope, "projectId" | "projectUnknown">): ProjectBasis {
+  if (typeof issue.projectId === "string" && issue.projectId !== "") return "work_item";
+  return issue.projectUnknown === true ? "asked_unknown" : "run";
+}
+
+/** The project whose settings apply to `issue`'s run `run`. */
+export function settingsProjectOf(issue: Pick<IssueScope, "projectId" | "projectUnknown">, run: Pick<Run, "projectId">): string {
+  return projectBasisOf(issue) === "work_item" ? (issue.projectId as string) : run.projectId;
+}
 
 /** What readCurrentRun reads: the store's reads it needs, and the clock. */
 export type CurrentRunDeps = { store: Pick<Store, "latestRunForIssue" | "listObjectRows" | "listDecisions" | "getSettings" | "getRunHeader">; clock: Clock };
@@ -66,9 +89,11 @@ export type CurrentRunDeps = { store: Pick<Store, "latestRunForIssue" | "listObj
  * counts as failed, ruling F2), with that run's object rows and decisions, and the gate over them
  * (computeGate). The rows and decisions are read only for a done run and are empty otherwise: the
  * gate of any other run does not depend on them, and the rows that a run failed meanwhile may still
- * hold are never shown (ruling F23). For a done demo run the project's settings are read too (final
- * fix wave, I1, ruling P23: while "Allow demo runs" is off, a demo run never clears the gate): the
- * work item's project when `issue` names it, else the run's. `options.header` reads the done run's
+ * hold are never shown (ruling F23). For a done run the project's settings are read too: "Allow demo
+ * runs" (final fix wave, I1, ruling P23: while it is off, a demo run never clears the gate) and
+ * "Independent approval" (fix round of 2026-12: while it is on, an approval by the person who started
+ * the run does not count, whenever it was made): the work item's project when `issue` names it, else
+ * the run's. The rules the gate was computed under are part of the answer (`rules`). `options.header` reads the done run's
  * header as well (the panel shows its statistics and warnings); it is never needed for the gate. The
  * one reader of the current run for gateForIssue (the validator, the mirror, decisions), the panel and
  * the agent's actions, so that all of them show the same gate.
@@ -80,19 +105,32 @@ export async function readCurrentRun(
   options: { header?: boolean } = {},
 ): Promise<CurrentRun> {
   const run = effectiveRun(await deps.store.latestRunForIssue(issue.id), nowIso);
-  if (!run || run.status !== "done") return { run, rows: [], decisions: [], gate: computeGate(run, [], [], ALL_ALLOWED), header: null };
-  const projectId = issue.projectId || run.projectId;
+  if (!run || run.status !== "done") return { run, rows: [], decisions: [], gate: computeGate(run, [], [], ALL_ALLOWED), header: null, rules: ALL_ALLOWED };
+  const basis = projectBasisOf(issue);
+  const projectId = settingsProjectOf(issue, run);
   const [rows, decisions, settings, header] = await Promise.all([
     deps.store.listObjectRows(run.id), deps.store.listDecisions(run.id),
-    run.isDemo ? deps.store.getSettings(projectId) : null,
+    deps.store.getSettings(projectId),
     options.header === true ? deps.store.getRunHeader(run.id) : null,
   ]);
-  const gate = computeGate(run, rows, decisions, { demoRunsAllowed: settings === null || settings.allowDemoRuns === true });
-  return { run, rows, decisions, gate, header };
+  const rules = gateRulesOf(settings, basis);
+  const gate = computeGate(run, rows, decisions, rules);
+  return { run, rows, decisions, gate, header, rules };
 }
 
-/** The rules of a gate that does not depend on the settings (no run, or a run that is not done). */
-const ALL_ALLOWED = { demoRunsAllowed: true } as const;
+/**
+ * The gate rules under a project's settings, the one place that makes them (readCurrentRun, the object
+ * dialog and the record job use it, so that the mirror, the validator, the panel and the record cannot
+ * differ). `basis` says whose settings these are: "work_item" and "run" apply them as they are;
+ * "asked_unknown" (the validator asked for the project and Jira did not answer) counts independent
+ * approval as on whatever the settings of the run's project say.
+ */
+export function gateRulesOf(settings: Pick<Settings, "allowDemoRuns" | "independentApproval">, basis: ProjectBasis): GateRules {
+  return { demoRunsAllowed: settings.allowDemoRuns === true, independentApproval: basis === "asked_unknown" || settings.independentApproval !== false };
+}
+
+/** The rules of a gate that does not depend on the settings (no run, or a run that is not done); independent approval is on, as the default. */
+const ALL_ALLOWED: GateRules = { demoRunsAllowed: true, independentApproval: true };
 
 /**
  * The gate of the work item as the store has it at the clock's time: readCurrentRun's. Plan 2, Task

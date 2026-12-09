@@ -36,7 +36,7 @@ function queuedRun(deps: Deps, over: Partial<Run> = {}): Run {
     id: "cost-0001", issueId: "cost-0001", issueKey: "COST-1", projectId: "cost-project", status: "queued", isDemo: true, demoStep: 1,
     startedBy: "acct-dev", startedAt: deps.clock.now(), claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
     oldAttachmentId: null, newAttachmentId: null, oldName: "o.zip", newName: "n.zip", sha256Old: "", sha256New: "", identicalInputs: false,
-    catalogVersion: "c", engineVersion: "e", waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "",
+    catalogVersion: "c", engineVersion: "e", waveVerdict: null, auditHeader: null, objectsTotal: null, readerWarnings: null, errorCode: null, errorEn: "", errorDe: "",
     recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "", ...over,
   };
 }
@@ -302,7 +302,7 @@ describe("diag (ruling F28)", () => {
       id: "r7", issueId: "10001", issueKey: "CCR-1", projectId: "10000", status: "done", isDemo: false, demoStep: null, startedBy: "a",
       startedAt: "2026-12-01T10:00:00.000Z", claimedAt: null, finishedAt: "2026-12-01T10:01:00.000Z", config: defaultWaveConfig(),
       oldAttachmentId: null, newAttachmentId: null, oldName: "o.zip", newName: "n.zip", sha256Old: "a", sha256New: "b", identicalInputs: false,
-      catalogVersion: "c", engineVersion: "e", waveVerdict: "review", auditHeader: null, objectsTotal: 0, errorCode: null, errorEn: "", errorDe: "",
+      catalogVersion: "c", engineVersion: "e", waveVerdict: "review", auditHeader: null, objectsTotal: 0, readerWarnings: null, errorCode: null, errorEn: "", errorDe: "",
       recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "",
     };
     await deps.store.createRun(run);

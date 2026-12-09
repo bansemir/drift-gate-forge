@@ -86,7 +86,7 @@ function queued(c: Ctx, issueId: string, over: Partial<Run> = {}): Run {
     startedBy: "acct-alice", startedAt: at(0), claimedAt: null, finishedAt: null, config: { ...CONFIG },
     oldAttachmentId: "10100", newAttachmentId: "10101", oldName: "before.zip", newName: "after.zip",
     sha256Old: "", sha256New: "", identicalInputs: false, catalogVersion: "2026-08-17.1", engineVersion: "0.1.0",
-    waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
+    waveVerdict: null, auditHeader: null, objectsTotal: null, readerWarnings: null, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null,
     recordPageUrl: null, recordNotice: "", ...over,
   };
 }
@@ -169,14 +169,14 @@ function entry(run: Run, verdict: ObjectVerdict, d: Decision | null): HistoryEnt
 function donePatch(): FinishPatch {
   return {
     status: "done", finishedAt: at(2), sha256Old: sha("a"), sha256New: sha("a"), identicalInputs: true, waveVerdict: "review",
-    auditHeader: header(), objectsTotal: 3, errorCode: null, errorEn: "", errorDe: "",
+    auditHeader: header(), objectsTotal: 3, readerWarnings: 1, errorCode: null, errorEn: "", errorDe: "",
   };
 }
 
 function brokenPatch(): FinishPatch {
   return {
     status: "failed", finishedAt: at(2), sha256Old: sha("c"), sha256New: sha("d"), identicalInputs: false, waveVerdict: null,
-    auditHeader: null, objectsTotal: null, errorCode: "invalid_zip",
+    auditHeader: null, objectsTotal: null, readerWarnings: null, errorCode: "invalid_zip",
     errorEn: `The archive 'old' is not a valid ZIP file. ${TRICKY}`, errorDe: `Das Archiv 'old' ist keine gueltige ZIP-Datei. ${TRICKY}`,
   };
 }
@@ -259,6 +259,7 @@ const CHECKS: readonly (readonly [name: string, check: Check])[] = [
     eq((await c.s.getRun(run.id))?.auditHeader, null, "getRun's header");
     eq((await c.s.latestRunForIssue(issue))?.auditHeader, null, "latestRunForIssue's header");
     eq((await c.s.getRun(run.id))?.objectsTotal, 3, "the stored object count");
+    eq((await c.s.getRun(run.id))?.readerWarnings, 1, "the stored count of the archive reader's warnings");
     const got = await c.s.getRunHeader(run.id);
     eq(got, header(), "getRunHeader");
     // a header handed out cannot change the stored one

@@ -14,10 +14,13 @@ import type {
   SettingsPatch,
 } from "./domain/types";
 
-/** What finishRun writes over a running run; `objectsTotal` is the engine's object count of a done run (final fix wave, M16), else null. */
+/**
+ * What finishRun writes over a running run; `objectsTotal` is the engine's object count of a done run (final fix wave, M16), else null;
+ * `readerWarnings` the count of the archive reader's own warnings of a done run (domain/types.ts Run.readerWarnings), else null.
+ */
 export interface FinishPatch {
   status: "done" | "failed"; finishedAt: string; sha256Old: string; sha256New: string; identicalInputs: boolean;
-  waveVerdict: ObjectVerdict | null; auditHeader: AuditHeader | null; objectsTotal: number | null; errorCode: string | null; errorEn: string; errorDe: string;
+  waveVerdict: ObjectVerdict | null; auditHeader: AuditHeader | null; objectsTotal: number | null; readerWarnings: number | null; errorCode: string | null; errorEn: string; errorDe: string;
 }
 
 /** What failStaleRun writes over a stale run, which becomes `failed`. */

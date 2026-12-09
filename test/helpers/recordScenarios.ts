@@ -29,7 +29,7 @@ export interface RecordScenario {
 const issue = { id: "10001", key: "SAP-1", projectId: "10000" };
 const alice = { accountId: "alice", canEdit: true, canTransition: true };
 const bob = { accountId: "bob", canEdit: true, canTransition: true };
-const ALLOWED = { demoRunsAllowed: true } as const;
+const ALLOWED = { demoRunsAllowed: true, independentApproval: true } as const;
 const LANGS = ["en", "de"] as const;
 
 /** The stored run with its header, its object results in seq order and its decisions, as exportRecord reads them. */
@@ -61,7 +61,7 @@ export function plainRun(over: Partial<Run> = {}): Run {
       policy_result: { profile_name: "default", dropped: [] },
       footer: { app_version: "e", rule_catalog_version: "c", input_sha256_old: "a".repeat(64), input_sha256_new: "a".repeat(64), timestamp_utc: "t", serializer_warnings_en: [], serializer_warnings_de: [] },
     },
-    objectsTotal: 1, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "", ...over,
+    objectsTotal: 1, readerWarnings: null, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "", ...over,
   };
 }
 
@@ -94,7 +94,7 @@ export async function recordScenarios(): Promise<RecordScenario[]> {
   await decide(one.deps, bob, issue, { runId: one.runId, objType: reviews[0]!.objType, objName: reviews[0]!.objName, decision: "rejected", comment: "on second thought" });
   const s1 = await storedRun(one.deps, one.runId);
   add("demo step 1, decided", s1, { rules: ALLOWED, writtenAt: one.deps.clock.now() });
-  add("demo step 1, superseded, demo runs off", s1, { rules: { demoRunsAllowed: false }, superseded: true });
+  add("demo step 1, superseded, demo runs off", s1, { rules: { demoRunsAllowed: false, independentApproval: true }, superseded: true });
 
   // demo step 2 without decisions
   const two = await demoRun(2);

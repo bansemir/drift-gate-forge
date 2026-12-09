@@ -22,7 +22,7 @@ import type { ObjectContext } from "../../app/usecases/objectContext";
 import type { Call, ContextAnswer, DecideAnswer, ObjectAnswer } from "./api";
 import {
   browsePath, carriedText, COMMENT_MAX, contextView, decideArea, inputValue, DECISION_STATES, findingDocs, locationText, matchKey, objectSubline, refusalKey,
-  selfApprovalText, severityAppearance, severityKey, siteLink, type T, verdictAppearance, verdictKey,
+  historyDecisionNote, selfApprovalText, severityAppearance, severityKey, siteLink, type T, verdictAppearance, verdictKey,
 } from "./view";
 
 const card = xcss({
@@ -164,7 +164,7 @@ export function ObjectModal({ run, object, call, t, locale, lang, onClose, onDec
  * it was made in: selfApprovalText), and (plan 3, Task 5, ruling F14) the mark of a decision carried
  * over from an earlier run.
  */
-export function DecisionLine({ d, t, locale }: { d: Pick<Decision, "decision" | "accountId" | "decidedAt" | "comment" | "selfApproval" | "carriedFrom">; t: T; locale: string }) {
+export function DecisionLine({ d, t, locale, notCounted = false }: { d: Pick<Decision, "decision" | "accountId" | "decidedAt" | "comment" | "selfApproval" | "carriedFrom">; t: T; locale: string; notCounted?: boolean }) {
   const carried = carriedText(d.carriedFrom, t);
   const self = selfApprovalText(d, t);
   return (
@@ -176,6 +176,7 @@ export function DecisionLine({ d, t, locale }: { d: Pick<Decision, "decision" | 
         {self !== null && <Text size="small" color="color.text.subtle">{self}</Text>}
         {carried !== null && <Text size="small" color="color.text.subtle">{carried}</Text>}
       </Inline>
+      {notCounted && <Text size="small" color="color.text.warning">{t("decision.not_counted")}</Text>}
       {d.comment !== "" && <Text size="small">{d.comment}</Text>}
     </Stack>
   );
@@ -200,7 +201,7 @@ function DecisionBox({ detail, t, locale, setComment, busy, problem, decide }: D
         {detail.decisions.length > 0 && (
           <Stack space="space.100">
             <Text size="small" weight="medium">{t("detail.decisions_heading")}</Text>
-            {detail.decisions.map((d) => <DecisionLine key={d.id} d={d} t={t} locale={locale} />)}
+            {detail.decisions.map((d) => <DecisionLine key={d.id} d={d} t={t} locale={locale} notCounted={detail.notCounted.includes(d.id)} />)}
           </Stack>
         )}
         {area.kind === "pass" && <Text>{t("detail.pass_no_decision")}</Text>}
@@ -329,7 +330,15 @@ function History({ detail, t, locale }: { detail: ObjectDetail; t: T; locale: st
         ),
       },
       { key: "verdict", content: <Lozenge appearance={verdictAppearance(h.verdict)}>{t(verdictKey(h.verdict))}</Lozenge> },
-      { key: "decision", content: h.decision ? <Lozenge appearance={DECISION_STATES[h.decision] ?? "neutral"}>{t(`decision.${h.decision}`)}</Lozenge> : "" },
+      {
+        key: "decision",
+        content: h.decision ? (
+          <Stack space="space.025">
+            <Lozenge appearance={DECISION_STATES[h.decision] ?? "neutral"}>{t(`decision.${h.decision}`)}</Lozenge>
+            {historyDecisionNote(h, t) !== null && <Text size="small" color="color.text.subtle">{historyDecisionNote(h, t)}</Text>}
+          </Stack>
+        ) : "",
+      },
       { key: "by", content: h.decidedBy ? <User accountId={h.decidedBy} /> : "" },
       { key: "finished", content: <Text size="small">{formatTime(h.finishedAt, locale)}</Text> },
     ],

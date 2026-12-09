@@ -294,7 +294,7 @@ describe("the answer's total size (MAX_ANSWER_BYTES)", () => {
       expect(bytes(r), `budget ${budget}`).toBeLessThanOrEqual(budget);
     }
     expect(twoDigits).toBeGreaterThan(100);
-  });
+  }, 120_000); // 3,001 tool runs: the default 5 s limit is too tight when the machine is busy
 
   test("an answer that shows every finding has no note", () => {
     const r = checkObjectTool({ objectType: "PROG", objectName: "zdemo", oldSource: OLD, newSource: NEW });

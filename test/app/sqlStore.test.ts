@@ -66,7 +66,7 @@ function run(over: Partial<Run> = {}): Run {
     id: "r1", issueId: "10001", issueKey: "SAP-1", projectId: "10000", status: "queued", isDemo: false, demoStep: null,
     startedBy: "acct-a", startedAt: "2026-12-01T10:00:00.000Z", claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
     oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip", sha256Old: "", sha256New: "", identicalInputs: false,
-    catalogVersion: "c", engineVersion: "e", waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "",
+    catalogVersion: "c", engineVersion: "e", waveVerdict: null, auditHeader: null, objectsTotal: null, readerWarnings: null, errorCode: null, errorEn: "", errorDe: "",
     recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "", ...over,
   };
 }
@@ -114,7 +114,7 @@ describe("statements", () => {
     await s.latestRunForIssue("10001");
     await s.getRunHeader("r1");
     await s.claimRun("r1", "t");
-    await s.finishRun("r1", { status: "done", finishedAt: "t", sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "pass", auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "" });
+    await s.finishRun("r1", { status: "done", finishedAt: "t", sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "pass", auditHeader: null, objectsTotal: null, readerWarnings: null, errorCode: null, errorEn: "", errorDe: "" });
     await s.failStaleRun("r1", "t", { finishedAt: "t", errorCode: "run_interrupted", errorEn: "e", errorDe: "d" });
     await s.setRunRecord("r1", { recordAttachmentId: "9" });
     await s.setRunRecord("r1", { recordPageId: "65538", recordPageUrl: "https://x.atlassian.net/wiki/spaces/QA/pages/65538/T", recordNotice: "" });
@@ -153,7 +153,7 @@ describe("statements", () => {
     const sql = new FakeSql();
     const s = store(sql);
     await s.claimRun("r1", "t");
-    await s.finishRun("r1", { status: "failed", finishedAt: "t", sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: "x", errorEn: "", errorDe: "" });
+    await s.finishRun("r1", { status: "failed", finishedAt: "t", sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null, objectsTotal: null, readerWarnings: null, errorCode: "x", errorEn: "", errorDe: "" });
     await s.failStaleRun("r1", "limit", { finishedAt: "t", errorCode: "run_not_started", errorEn: "e", errorDe: "d" });
     const [claim, finish, fail] = sql.calls.map((c) => c.statement);
     expect(claim).toMatch(/WHERE run_id = \? AND status = 'queued'$/);
@@ -263,7 +263,7 @@ describe("rows", () => {
       id: "r1", issueId: "10001", issueKey: "SAP-1", projectId: "10000", status: "done", isDemo: true, demoStep: 2, startedBy: "a",
       startedAt: "t0", claimedAt: "t1", finishedAt: "t2", config: defaultWaveConfig(), oldAttachmentId: null, newAttachmentId: null,
       oldName: "o", newName: "n", sha256Old: "a", sha256New: "a", identicalInputs: true, catalogVersion: "c", engineVersion: "e",
-      waveVerdict: "review", auditHeader: null, objectsTotal: 11, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: "7", recordPageId: "65538",
+      waveVerdict: "review", auditHeader: null, objectsTotal: 11, readerWarnings: null, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: "7", recordPageId: "65538",
       recordPageUrl: "https://x.atlassian.net/wiki/spaces/QA/pages/65538/T", recordNotice: "link_failed",
     });
     // a run stored before plan 3, Task 3's migrations reads with no page link and no notice
@@ -271,6 +271,11 @@ describe("rows", () => {
       .toMatchObject({ recordPageUrl: null, recordNotice: "" });
     expect(await store(new FakeSql()).getRun("r1")).toBeNull();
     expect(await store(new FakeSql().on(/FROM runs WHERE run_id/, [{ ...row, objects_total: null }])).getRun("r1")).toMatchObject({ objectsTotal: null });
+    // the archive reader's warning count (fix round of 2026-12, migration v016): a number as the driver gives it (a string too), NULL or no column at all (a run stored before) reads as null
+    expect(await store(new FakeSql().on(/FROM runs WHERE run_id/, [{ ...row, reader_warnings: 4 }])).getRun("r1")).toMatchObject({ readerWarnings: 4 });
+    expect(await store(new FakeSql().on(/FROM runs WHERE run_id/, [{ ...row, reader_warnings: "2" }])).getRun("r1")).toMatchObject({ readerWarnings: 2 });
+    expect(await store(new FakeSql().on(/FROM runs WHERE run_id/, [{ ...row, reader_warnings: null }])).getRun("r1")).toMatchObject({ readerWarnings: null });
+    expect(await store(new FakeSql().on(/FROM runs WHERE run_id/, [row])).getRun("r1")).toMatchObject({ readerWarnings: null });
     // the header is never read with a run (final fix wave, I2): neither getRun nor latestRunForIssue names the column
     await s.latestRunForIssue("10001");
     expect(sql.calls.map((c) => c.statement).filter((t) => t.includes("audit_header"))).toEqual([]);
@@ -284,7 +289,7 @@ describe("rows", () => {
       "SELECT r.run_id, r.issue_id, r.issue_key, r.project_id, r.status, r.is_demo, r.demo_step, r.started_by, r.started_at, r.claimed_at, " +
         "r.finished_at, r.config, r.old_attachment_id, r.new_attachment_id, r.old_name, r.new_name, r.sha256_old, r.sha256_new, " +
         "r.identical_inputs, r.catalog_version, r.engine_version, r.wave_verdict, r.objects_total, r.error_code, r.error_en, r.error_de, " +
-        "r.record_attachment_id, r.record_page_id, r.record_page_url, r.record_notice FROM runs r JOIN runs b ON b.run_id = ? AND b.issue_id = r.issue_id " +
+        "r.record_attachment_id, r.record_page_id, r.record_page_url, r.record_notice, r.reader_warnings FROM runs r JOIN runs b ON b.run_id = ? AND b.issue_id = r.issue_id " +
         "WHERE r.issue_id = ? AND r.status = 'done' AND (r.started_at < b.started_at OR (r.started_at = b.started_at AND r.run_id < b.run_id)) " +
         "ORDER BY r.started_at DESC, r.run_id DESC LIMIT 1",
     );
@@ -444,7 +449,7 @@ describe("errors", () => {
     const won = new FakeSql().on(/^UPDATE runs SET status = 'failed'/, conflict()).on(/^UPDATE runs SET status = 'failed'/, 1);
     expect(await store(won).failStaleRun("r1", "t", { finishedAt: "t", errorCode: "x", errorEn: "", errorDe: "" })).toBe(true);
     const always = new FakeSql().on(/^UPDATE runs SET status = \?/, conflict(), true);
-    expect(await store(always).finishRun("r1", { status: "done", finishedAt: "t", sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: "pass", auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "" })).toBe(false);
+    expect(await store(always).finishRun("r1", { status: "done", finishedAt: "t", sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: "pass", auditHeader: null, objectsTotal: null, readerWarnings: null, errorCode: null, errorEn: "", errorDe: "" })).toBe(false);
     // any other error is not a race: it is passed on
     await expect(store(new FakeSql().on(/^UPDATE/, missing())).claimRun("r1", "t")).rejects.toThrow(/Failed to execute/);
   });
@@ -466,16 +471,16 @@ describe("ready and the migrations", () => {
     };
     expect(await store(new FakeSql(), migrate).ready()).toBe(true);
     expect(migrated).toBe(0);
-    expect(READY_PROBE).toBe("SELECT run_id FROM record_versions LIMIT 1");
-    const sql = new FakeSql().on(/^SELECT run_id FROM record_versions LIMIT 1$/, missing());
+    expect(READY_PROBE).toBe("SELECT reader_warnings FROM runs LIMIT 1");
+    const sql = new FakeSql().on(/^SELECT reader_warnings FROM runs LIMIT 1$/, missing());
     expect(await store(sql, migrate).ready()).toBe(true);
     expect(migrated).toBe(1);
     expect(sql.calls.map((c) => c.statement)).toEqual([READY_PROBE, READY_PROBE]);
     // plan 2, Task 13: an installation whose schema predates the last migration has the tables but not the column
-    const older = new FakeSql().on(/^SELECT run_id FROM record_versions/, missingColumn());
+    const older = new FakeSql().on(/^SELECT reader_warnings FROM runs/, missingColumn());
     expect(await store(older, migrate).ready()).toBe(true);
     expect(migrated).toBe(2);
-    const still = new FakeSql().on(/^SELECT run_id FROM record_versions/, missingColumn(), true);
+    const still = new FakeSql().on(/^SELECT reader_warnings FROM runs/, missingColumn(), true);
     expect(await store(still, migrate).ready()).toBe(false);
   });
 
@@ -483,8 +488,8 @@ describe("ready and the migrations", () => {
     const failing = async () => {
       throw new Error("DDL limit");
     };
-    expect(await store(new FakeSql().on(/^SELECT run_id FROM record_versions/, missing(), true), failing).ready()).toBe(false);
-    await expect(store(new FakeSql().on(/^SELECT run_id FROM record_versions/, conflict())).ready()).rejects.toThrow();
+    expect(await store(new FakeSql().on(/^SELECT reader_warnings FROM runs/, missing(), true), failing).ready()).toBe(false);
+    await expect(store(new FakeSql().on(/^SELECT reader_warnings FROM runs/, conflict())).ready()).rejects.toThrow();
   });
 
   test("a missing column is read from its number, its code or its text", () => {
@@ -495,11 +500,11 @@ describe("ready and the migrations", () => {
     expect(isMissingColumn(conflict())).toBe(false);
   });
 
-  test("the migrations: the plan's names in order, each statement idempotent and single, record_versions last (ready() probes it)", () => {
+  test("the migrations: the plan's names in order, each statement idempotent and single, reader_warnings last (ready() probes it)", () => {
     expect(MIGRATIONS.map(([n]) => n)).toEqual([
       "v001_runs", "v002_runs_issue_idx", "v003_object_results", "v004_object_results_key_idx", "v005_decisions", "v006_decisions_run_idx", "v007_settings",
       "v008_runs_record_job", "v009_settings_allow_demo", "v010_runs_objects_total", "v011_runs_record_notice", "v012_runs_record_page_url",
-      "v013_decisions_carried_from", "v014_object_results_findings_hash", "v015_record_versions",
+      "v013_decisions_carried_from", "v014_object_results_findings_hash", "v015_record_versions", "v016_runs_reader_warnings",
     ]);
     for (const [name, statement] of MIGRATIONS) {
       expect(statement, name).toMatch(/^(CREATE (TABLE|INDEX) IF NOT EXISTS |ALTER TABLE \w+ ADD COLUMN IF NOT EXISTS )/);
@@ -523,7 +528,8 @@ describe("ready and the migrations", () => {
       "CREATE TABLE IF NOT EXISTS record_versions (\n  run_id VARCHAR(32) NOT NULL, version INT NOT NULL, digest VARCHAR(64) NOT NULL, " +
         "prev_digest VARCHAR(64) NOT NULL, created_at VARCHAR(32) NOT NULL,\n  PRIMARY KEY (run_id, version))",
     );
-    expect(READY_PROBE).toContain("FROM record_versions");
+    expect(MIGRATIONS[15]![1]).toBe("ALTER TABLE runs ADD COLUMN IF NOT EXISTS reader_warnings INT NULL");
+    expect(READY_PROBE).toContain("reader_warnings FROM runs");
     const runs = MIGRATIONS[0]![1];
     expect(runs).toMatch(/demo_step TINYINT NULL/);
     expect(runs).toMatch(/active_issue_id VARCHAR\(32\) NULL, UNIQUE KEY uq_runs_active \(active_issue_id\)/);
@@ -546,7 +552,7 @@ function rowOfRun(r: Run): Record<string, unknown> {
 }
 
 describe("a request lost in transport (ruling P17)", () => {
-  const done = { status: "done" as const, finishedAt: "t9", sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "fail" as const, auditHeader: null, objectsTotal: null, errorCode: null, errorEn: "", errorDe: "" };
+  const done = { status: "done" as const, finishedAt: "t9", sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "fail" as const, auditHeader: null, objectsTotal: null, readerWarnings: null, errorCode: null, errorEn: "", errorDe: "" };
 
   test("only the runtime's lost requests count: fetch failed, or a socket error as the cause", () => {
     expect(isTransportFailure(fetchFailed())).toBe(true);

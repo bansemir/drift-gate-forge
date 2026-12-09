@@ -30,14 +30,14 @@ export const MAX_POLLS = 540;
 
 /** Every gate reason; the text is `gate.<reason>`. */
 export const GATE_REASONS: Readonly<Record<GateReason, true>> = {
-  no_run: true, run_in_progress: true, run_failed: true, run_inconsistent: true, demo_disabled: true, nothing_audited: true, fail_objects: true,
+  no_run: true, run_in_progress: true, run_failed: true, run_inconsistent: true, demo_disabled: true, nothing_audited: true, reader_warnings: true, fail_objects: true,
   review_rejected: true, reviews_open: true, cleared: true,
 };
 /** Every gate status; the lozenge's word is `gate.status.<status>`. */
 export const GATE_STATUSES: Readonly<Record<GateStatus, "neutral" | "danger" | "success">> = { none: "neutral", blocked: "danger", cleared: "success" };
 /** Every notice of the panel state; the text is `notice.<notice>`. */
 export const NOTICES: Readonly<Record<Notice, true>> = {
-  demo_data: true, identical_inputs: true, setting_up: true, nothing_audited: true, serializer_warnings: true, attachments_unavailable: true,
+  demo_data: true, identical_inputs: true, setting_up: true, nothing_audited: true, reader_warnings: true, serializer_warnings: true, attachments_unavailable: true,
 };
 /**
  * What a resolver can refuse with: the start rules (the demo's own since the final fix wave), the decide
@@ -192,9 +192,11 @@ export function summaryLines(state: Pick<PanelState, "objects" | "stats">, t: T)
 }
 
 /** What the decision column shows for an object: its latest decision when REVIEW, else why none is needed. */
-export function decisionState(o: Pick<ObjectView, "verdict" | "decision">): DecisionState {
+export function decisionState(o: Pick<ObjectView, "verdict" | "decision"> & Partial<Pick<ObjectView, "approvalNotCounted">>): DecisionState {
   if (o.verdict === "pass") return "not_needed";
   if (o.verdict !== "review") return "new_run";
+  // an approval the gate does not count (independent approval) leaves the object open
+  if (o.decision === "approved" && o.approvalNotCounted === true) return "open";
   return o.decision ?? "open";
 }
 
@@ -252,8 +254,30 @@ export const objectSubline = (o: Pick<ObjectView, "objType" | "change"> & Partia
 export function independentApprovalLine(state: Pick<PanelState, "independentApproval" | "can" | "run" | "objects">): boolean {
   const run = state.run;
   if (!state.independentApproval || state.can.decide || run === null || run.status !== "done" || run.isDemo) return false;
-  return state.objects.some((o) => o.verdict === "review" && o.decision !== "approved");
+  return state.objects.some((o) => o.verdict === "review" && (o.decision !== "approved" || o.approvalNotCounted));
 }
+
+/** The look of the acknowledgement notice: information once the run is acknowledged (either kind), a warning before. */
+export const acknowledgedAppearance = (notice: string): "information" | "warning" =>
+  notice === "notice.acknowledged" || notice === "notice.acknowledged_reader_warnings" ? "information" : "warning";
+
+/**
+ * The line under the objects that says how many approvals the gate does not count (independent approval; fix
+ * round of 2026-12, G2): the REVIEW rows whose approval does not count, and the acknowledgement when its approval
+ * does not. Null when none, so that nothing is shown.
+ */
+export function notCountedLine(state: { objects: readonly Pick<ObjectView, "verdict" | "approvalNotCounted">[]; waveAck: { approvalNotCounted: boolean } | null }, t: T): string | null {
+  const n = state.objects.filter((o) => o.verdict === "review" && o.approvalNotCounted).length + (state.waveAck?.approvalNotCounted === true ? 1 : 0);
+  return n === 0 ? null : fmt(t("notice.approvals_not_counted"), { n });
+}
+
+/**
+ * The mark under a history entry's decision: an approval that was a self-approval (the person who started that
+ * run approved it). Whether the gate of that work item counted it depends on its project's setting at that
+ * time, which the history does not know, so only the fact is shown.
+ */
+export const historyDecisionNote = (h: { decision: DecisionKind | null; selfApproval: boolean }, t: T): string | null =>
+  h.decision === "approved" && h.selfApproval ? t("decision.self") : null;
 
 // ---- The wave-level acknowledgement (ruling F1) ----
 
@@ -267,19 +291,29 @@ export function waveAckPayload(runId: string, comment: string): { runId: string;
 }
 
 /**
- * What the acknowledgement area of a run that audited nothing shows (final fix wave, M2): before the
- * approval, the notice with its call to action, the controls when the reader may acknowledge, else
- * the refusal; after it, a short "acknowledged" notice in place of the call to action, and the line
- * of the decision (who and when) whenever a decision is recorded.
+ * What the acknowledgement area shows (final fix wave, M2; for a run that audited nothing or whose archive
+ * reader reported warnings, `kind`, which defaults to nothing audited): before the approval, the notice with
+ * its call to action, the controls when the reader may acknowledge, else the refusal; after it, a short
+ * "acknowledged" notice in place of the call to action, and the line of the decision (who and when)
+ * whenever a decision is recorded. An approval that the gate does not count (`approvalNotCounted`, fix round
+ * of 2026-12) is no acknowledgement: the call to action stays, and `notCounted` says why.
  */
-export function waveAckArea(ack: Pick<NonNullable<PanelState["waveAck"]>, "decision" | "decide">):
-  { notice: "notice.nothing_audited" | "notice.acknowledged"; decisionLine: boolean; controls: boolean; refusal: string | null } {
-  const acknowledged = ack.decision === "approved";
+export function waveAckArea(ack: Pick<NonNullable<PanelState["waveAck"]>, "decision" | "decide"> & Partial<Pick<NonNullable<PanelState["waveAck"]>, "kind" | "approvalNotCounted">>):
+  {
+    notice: "notice.nothing_audited" | "notice.acknowledged" | "notice.reader_warnings" | "notice.acknowledged_reader_warnings";
+    decisionLine: boolean; controls: boolean; refusal: string | null; notCounted: boolean;
+  } {
+  const notCounted = ack.decision === "approved" && ack.approvalNotCounted === true;
+  const acknowledged = ack.decision === "approved" && !notCounted;
+  const readerWarnings = ack.kind === "reader_warnings";
   return {
-    notice: acknowledged ? "notice.acknowledged" : "notice.nothing_audited",
+    notice: acknowledged
+      ? (readerWarnings ? "notice.acknowledged_reader_warnings" : "notice.acknowledged")
+      : (readerWarnings ? "notice.reader_warnings" : "notice.nothing_audited"),
     decisionLine: ack.decision !== null,
     controls: !acknowledged && ack.decide.ok,
     refusal: !acknowledged && !ack.decide.ok ? refusalKey(ack.decide.reason) : null,
+    notCounted,
   };
 }
 

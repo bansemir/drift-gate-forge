@@ -5,7 +5,7 @@
 import type { Producer, WaveAudit } from "../../engine";
 import { checkDecide, waveAckTarget } from "../domain/decisions";
 import type { DecideRefusal, WaveAckTarget } from "../domain/decisions";
-import { auditedSomething, computeGate, latestDecisions, objectKey, WAVE_ACK_KEY } from "../domain/gate";
+import { approvalNotCounted, auditedSomething, computeGate, hasReaderWarnings, latestDecisions, objectKey, WAVE_ACK_KEY } from "../domain/gate";
 import { checkMayStart, isZipName } from "../domain/inputs";
 import { checkRecord } from "../domain/record";
 import type { Actor, AttachmentInfo, Decision, DecisionKind, GateState, IssueRef, ObjectRow, Run, Settings } from "../domain/types";
@@ -16,31 +16,42 @@ import { errorFields, readCurrentRun } from "./common";
  * One object of the current run with its latest decision in that run; the nulls and false when it has
  * none. `carriedFrom` (plan 3, Task 5, ruling F14): the run the latest decision was made in when it was
  * carried over into this run, else null, so that the panel never shows a carried decision as one made
- * in this run.
+ * in this run. `approvalNotCounted` (fix round of 2026-12, G2): the latest decision is an approval that the
+ * gate does not count, because independent approval is on in the work item's project now and the person
+ * who started the run made it; the object is an open review again.
  */
 export interface ObjectView extends ObjectRow {
   decision: DecisionKind | null; decidedBy: string | null; decidedAt: string | null; selfApproval: boolean; carriedFrom: string | null;
+  approvalNotCounted: boolean;
 }
 
 /**
  * What the panel tells the reader besides the gate. `nothing_audited`: the done run audited no object
  * (ruling F1); the panel shows `serializerWarnings` with it, which are then the archive reader's own.
- * `serializer_warnings`: a done run that audited something has serializer warnings (the reader's and
- * the format-drift notes); not given together with `nothing_audited`, which shows the same list.
+ * `reader_warnings` (fix round of 2026-12, G1): a done run that audited something has warnings of the
+ * archive reader itself (files left out or unreadable), which need the wave acknowledgement; the panel
+ * shows the list with it, as with `nothing_audited`. `serializer_warnings`: a done run that audited
+ * something has serializer warnings and no reader warning (so only format-drift notes); not given together
+ * with `nothing_audited` or `reader_warnings`, which show the same list.
  * `attachments_unavailable` (plan 2, Task 10, the Task 9 review's carry): the app could not read the
  * work item's attachments, so the panel offers none; everything else is shown as usual, and a demo
  * run, which reads no attachment, may still be started.
  */
-export type Notice = "demo_data" | "identical_inputs" | "setting_up" | "nothing_audited" | "serializer_warnings" | "attachments_unavailable";
+export type Notice = "demo_data" | "identical_inputs" | "setting_up" | "nothing_audited" | "reader_warnings" | "serializer_warnings" | "attachments_unavailable";
 
 /** Whether the reader may decide, and if not why (the refusal the panel shows). */
 export type DecideCheck = { ok: true } | { ok: false; reason: DecideRefusal };
 
 /**
- * The wave-level acknowledgement of a done run that audited nothing (ruling F1): its latest decision,
- * and whether the reader may decide it. The panel offers it in place of the objects' decisions.
+ * The wave-level acknowledgement of a done run that audited nothing (ruling F1) or whose archive reader
+ * reported warnings (`kind`; fix round of 2026-12, G1): its latest decision, whether that is an approval the
+ * gate does not count (`approvalNotCounted`, as for an object), and whether the reader may decide it. The
+ * panel offers it in place of the objects' decisions.
  */
-export interface WaveAckView { decision: DecisionKind | null; decidedBy: string | null; decidedAt: string | null; selfApproval: boolean; decide: DecideCheck }
+export interface WaveAckView {
+  kind: "nothing_audited" | "reader_warnings"; decision: DecisionKind | null; decidedBy: string | null; decidedAt: string | null; selfApproval: boolean;
+  approvalNotCounted: boolean; decide: DecideCheck;
+}
 
 /**
  * The run fields the panel shows. `demoStep` beyond the brief: the panel offers demo step 2 after step 1 (ruling F4a).
@@ -66,7 +77,7 @@ export interface PanelState {
   objects: ObjectView[];
   /** The work item's attachments whose names say ZIP: what the before and after selects offer; empty when they could not be read. */
   attachments: AttachmentInfo[];
-  /** The acknowledgement when the current run is done and audited nothing, else null. */
+  /** The acknowledgement when the current run is done and audited nothing or its reader reported warnings, else null. */
   waveAck: WaveAckView | null;
   /** The done run's serializer warnings in both languages, as stored (a cut list ends with its count line); empty otherwise. */
   serializerWarnings: { en: string[]; de: string[] };
@@ -106,7 +117,7 @@ export type ConfluenceState = "connected" | "not_connected";
 const VERDICT_RANK: Readonly<Record<string, number>> = { fail: 0, review: 1, pass: 2 };
 const rank = (o: ObjectRow): number => (Object.hasOwn(VERDICT_RANK, o.verdict) ? VERDICT_RANK[o.verdict]! : 0);
 
-const NO_GATE: GateState = computeGate(null, [], [], { demoRunsAllowed: true });
+const NO_GATE: GateState = computeGate(null, [], [], { demoRunsAllowed: true, independentApproval: true });
 
 /**
  * The panel's state for `actor` on `issue`. When the store's schema is not there, only that is read:
@@ -125,11 +136,13 @@ export async function getPanelState(deps: Deps, actor: Actor, issue: IssueRef): 
   const [current, settings, attachments] = await Promise.all([
     readCurrentRun(deps, issue, now, { header: true }), deps.store.getSettings(issue.projectId), readAttachments(deps, issue),
   ]);
-  const { run, rows, decisions, gate } = current;
+  const { run, rows, decisions, gate, rules } = current;
   const done = run !== null && run.status === "done" ? run : null;
   const latest = latestDecisions(decisions);
   const nothingAudited = done !== null && !auditedSomething(rows);
-  const ackTarget = done && nothingAudited ? waveAckTarget(done.id, rows) : null;
+  const readerWarnings = done !== null && hasReaderWarnings(done);
+  const ackTarget = done && (nothingAudited || readerWarnings) ? waveAckTarget(done, rows) : null;
+  const notCounted = (d: Decision | undefined): boolean => done !== null && approvalNotCounted(done, d, rules);
   const header = done ? current.header : null;
   const serializerWarnings = { en: [...(header?.footer.serializer_warnings_en ?? [])], de: [...(header?.footer.serializer_warnings_de ?? [])] };
 
@@ -137,6 +150,7 @@ export async function getPanelState(deps: Deps, actor: Actor, issue: IssueRef): 
   if (run?.isDemo) notices.push("demo_data");
   if (done?.identicalInputs) notices.push("identical_inputs");
   if (nothingAudited) notices.push("nothing_audited");
+  else if (readerWarnings) notices.push("reader_warnings");
   else if (serializerWarnings.en.length > 0 || serializerWarnings.de.length > 0) notices.push("serializer_warnings");
   if (attachments === null) notices.push("attachments_unavailable");
 
@@ -145,9 +159,11 @@ export async function getPanelState(deps: Deps, actor: Actor, issue: IssueRef): 
     gate,
     run: run ? panelRun(run) : null,
     stats: header ? { ...header.stats } : null,
-    objects: rows.map((r) => objectView(r, latest.get(objectKey(r.objType, r.objName)))).sort((a, b) => rank(a) - rank(b) || a.seq - b.seq),
+    objects: rows.map((r) => { const d = latest.get(objectKey(r.objType, r.objName)); return objectView(r, d, notCounted(d)); }).sort((a, b) => rank(a) - rank(b) || a.seq - b.seq),
     attachments: (attachments ?? []).filter((a) => isZipName(a.filename)),
-    waveAck: done && ackTarget ? waveAckView(latest.get(WAVE_ACK_KEY), check(actor, done, ackTarget, settings)) : null,
+    waveAck: done && ackTarget
+      ? waveAckView(nothingAudited ? "nothing_audited" : "reader_warnings", latest.get(WAVE_ACK_KEY), notCounted(latest.get(WAVE_ACK_KEY)), check(actor, done, ackTarget, settings))
+      : null,
     serializerWarnings,
     can: {
       start: checkMayStart(actor, run, now).ok,
@@ -193,15 +209,18 @@ function panelRun(run: Run): PanelRun {
   };
 }
 
-function objectView(row: ObjectRow, d: Decision | undefined): ObjectView {
+function objectView(row: ObjectRow, d: Decision | undefined, notCounted: boolean): ObjectView {
   return {
     ...row, decision: d?.decision ?? null, decidedBy: d?.accountId ?? null, decidedAt: d?.decidedAt ?? null, selfApproval: d?.selfApproval ?? false,
-    carriedFrom: d?.carriedFrom ?? null,
+    carriedFrom: d?.carriedFrom ?? null, approvalNotCounted: notCounted,
   };
 }
 
-function waveAckView(d: Decision | undefined, decide: DecideCheck): WaveAckView {
-  return { decision: d?.decision ?? null, decidedBy: d?.accountId ?? null, decidedAt: d?.decidedAt ?? null, selfApproval: d?.selfApproval ?? false, decide };
+function waveAckView(kind: WaveAckView["kind"], d: Decision | undefined, notCounted: boolean, decide: DecideCheck): WaveAckView {
+  return {
+    kind, decision: d?.decision ?? null, decidedBy: d?.accountId ?? null, decidedAt: d?.decidedAt ?? null, selfApproval: d?.selfApproval ?? false,
+    approvalNotCounted: notCounted, decide,
+  };
 }
 
 /** checkDecide in the current run, which is the latest run by construction, without the self-approval flag. */

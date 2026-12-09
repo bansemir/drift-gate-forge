@@ -100,6 +100,7 @@ export class MemoryStore implements Store {
     run.waveVerdict = p.waveVerdict;
     run.auditHeader = p.auditHeader;
     run.objectsTotal = p.objectsTotal;
+    run.readerWarnings = p.readerWarnings;
     run.errorCode = p.errorCode;
     run.errorEn = p.errorEn;
     run.errorDe = p.errorDe;

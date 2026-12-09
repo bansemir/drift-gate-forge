@@ -150,6 +150,8 @@ interface RunRow {
   record_attachment_id: string | null; record_page_id: string | null;
   /** Since plan 3, Task 3's migrations; a row read before them carries neither (undefined, mapped as null and ""). */
   record_page_url?: string | null; record_notice?: string | null;
+  /** Since the fix round of 2026-12 (migration v016); NULL for a run stored before it (and for a row read before it: undefined, mapped as null). */
+  reader_warnings?: number | string | null;
 }
 interface ObjectRowRow {
   run_id: string; seq: number | string; obj_type: string; obj_name: string; change_kind: string; verdict: string;
@@ -177,7 +179,7 @@ const RUN_READ_COLUMNS = [
   "run_id", "issue_id", "issue_key", "project_id", "status", "is_demo", "demo_step", "started_by", "started_at", "claimed_at",
   "finished_at", "config", "old_attachment_id", "new_attachment_id", "old_name", "new_name", "sha256_old", "sha256_new",
   "identical_inputs", "catalog_version", "engine_version", "wave_verdict", "objects_total", "error_code", "error_en", "error_de",
-  "record_attachment_id", "record_page_id", "record_page_url", "record_notice",
+  "record_attachment_id", "record_page_id", "record_page_url", "record_notice", "reader_warnings",
 ] as const;
 /** The columns createRun writes: those read, and the header. */
 const RUN_COLUMNS = [...RUN_READ_COLUMNS, "audit_header"] as const;
@@ -196,8 +198,8 @@ export const PREVIOUS_DONE_RUN_SQL =
   "WHERE r.issue_id = ? AND r.status = 'done' AND (r.started_at < b.started_at OR (r.started_at = b.started_at AND r.run_id < b.run_id)) " +
   "ORDER BY r.started_at DESC, r.run_id DESC LIMIT 1";
 
-/** ready()'s probe: the table of the last migration (migrations.ts v015_record_versions, plan 3, Task 7). */
-export const READY_PROBE = "SELECT run_id FROM record_versions LIMIT 1";
+/** ready()'s probe: the column of the last migration (migrations.ts v016_runs_reader_warnings). */
+export const READY_PROBE = "SELECT reader_warnings FROM runs LIMIT 1";
 
 const flag = (v: number | string): boolean => Number(v) !== 0;
 /** A project without saved settings: both toggles on, no Confluence space. */
@@ -229,6 +231,7 @@ function runOf(r: RunRow): Run {
     catalogVersion: r.catalog_version, engineVersion: r.engine_version,
     waveVerdict: r.wave_verdict as ObjectVerdict | null, auditHeader: null,
     objectsTotal: r.objects_total === null || r.objects_total === undefined ? null : Number(r.objects_total),
+    readerWarnings: r.reader_warnings === null || r.reader_warnings === undefined ? null : Number(r.reader_warnings),
     errorCode: r.error_code, errorEn: r.error_en, errorDe: r.error_de,
     recordAttachmentId: r.record_attachment_id, recordPageId: r.record_page_id, recordPageUrl: r.record_page_url ?? null,
     recordNotice: (r.record_notice ?? "") as RecordPageNotice,
@@ -382,8 +385,8 @@ export class SqlStore implements Store {
   }
 
   /**
-   * True when the schema is there: what the last migration creates (READY_PROBE; the table
-   * `record_versions` since plan 3, Task 7) can be read, and the runner applies the migrations in
+   * True when the schema is there: what the last migration creates (READY_PROBE; the column
+   * `runs.reader_warnings` since the fix round of 2026-12) can be read, and the runner applies the migrations in
    * order, so every earlier one is there too. When it cannot ("table doesn't exist", or "unknown
    * column" on an installation whose last migration is not applied yet), the migrations are applied
    * once (idempotent by name, at most one run at a time in this process) and the answer is whether
@@ -406,7 +409,7 @@ export class SqlStore implements Store {
       run.id, run.issueId, run.issueKey, run.projectId, run.status, bit(run.isDemo), run.demoStep, run.startedBy, run.startedAt,
       run.claimedAt, run.finishedAt, JSON.stringify(run.config), run.oldAttachmentId, run.newAttachmentId, run.oldName, run.newName,
       run.sha256Old, run.sha256New, bit(run.identicalInputs), run.catalogVersion, run.engineVersion, run.waveVerdict,
-      run.objectsTotal, run.errorCode, run.errorEn, run.errorDe, run.recordAttachmentId, run.recordPageId, run.recordPageUrl, run.recordNotice,
+      run.objectsTotal, run.errorCode, run.errorEn, run.errorDe, run.recordAttachmentId, run.recordPageId, run.recordPageUrl, run.recordNotice, run.readerWarnings,
       run.auditHeader === null ? null : JSON.stringify(run.auditHeader), isActive(run.status) ? run.issueId : null,
     ];
     const statement = `INSERT INTO runs (${RUN_COLUMNS.join(", ")}, active_issue_id) VALUES (${values.map(() => "?").join(", ")})`;
@@ -451,10 +454,10 @@ export class SqlStore implements Store {
   async finishRun(id: string, patch: FinishPatch): Promise<boolean> {
     return this.guarded(
       "UPDATE runs SET status = ?, finished_at = ?, sha256_old = ?, sha256_new = ?, identical_inputs = ?, wave_verdict = ?, audit_header = ?, " +
-        "objects_total = ?, error_code = ?, error_en = ?, error_de = ?, active_issue_id = NULL WHERE run_id = ? AND status = 'running'",
+        "objects_total = ?, reader_warnings = ?, error_code = ?, error_en = ?, error_de = ?, active_issue_id = NULL WHERE run_id = ? AND status = 'running'",
       [
         patch.status, patch.finishedAt, patch.sha256Old, patch.sha256New, bit(patch.identicalInputs), patch.waveVerdict,
-        patch.auditHeader === null ? null : JSON.stringify(patch.auditHeader), patch.objectsTotal, patch.errorCode, patch.errorEn, patch.errorDe, id,
+        patch.auditHeader === null ? null : JSON.stringify(patch.auditHeader), patch.objectsTotal, patch.readerWarnings, patch.errorCode, patch.errorEn, patch.errorDe, id,
       ],
       async () => {
         const run = await this.getRun(id);

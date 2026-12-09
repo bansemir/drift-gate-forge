@@ -104,7 +104,7 @@ export function probeRecord(input: RenderProbeInput, padding = ""): { run: Run; 
     id, issueId: "probe", issueKey: input.issueKey, projectId: "probe", status: "done", isDemo: false, demoStep: null,
     startedBy: input.accountId, startedAt: input.now, claimedAt: input.now, finishedAt: input.now, config,
     oldAttachmentId: null, newAttachmentId: null, oldName: "probe-before.zip", newName: "probe-after.zip", sha256Old: "a".repeat(64), sha256New: "b".repeat(64),
-    identicalInputs: false, catalogVersion: "probe", engineVersion: "probe", waveVerdict: "fail", auditHeader: header, objectsTotal: 4,
+    identicalInputs: false, catalogVersion: "probe", engineVersion: "probe", waveVerdict: "fail", auditHeader: header, objectsTotal: 4, readerWarnings: 0,
     errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "",
   };
   const decision = (n: number, objName: string, kind: Decision["decision"], comment: string): Decision => ({
@@ -129,13 +129,13 @@ function paddingOf(chars: number): string {
 export function probePage(input: RenderProbeInput): { title: string; body: string; level: string; requestBytes: number } {
   if (input.targetBytes === null) {
     const r = probeRecord(input);
-    const page = buildRecordPage(r.run, r.objects, r.decisions, "en", { rules: { demoRunsAllowed: true }, writtenAt: input.now }, input.style);
+    const page = buildRecordPage(r.run, r.objects, r.decisions, "en", { rules: { demoRunsAllowed: true, independentApproval: true }, writtenAt: input.now }, input.style);
     if (!page.ok) throw new Error("the probe's record does not fit the budget");
     return { title: page.title, body: page.body, level: page.level, requestBytes: pageRequestBytes(page.title, page.body) };
   }
   const render = (padding: string) => {
     const r = probeRecord(input, padding);
-    const page = renderRecordPageAt(r.run, r.objects, r.decisions, "en", { rules: { demoRunsAllowed: true }, writtenAt: input.now }, "full", input.style);
+    const page = renderRecordPageAt(r.run, r.objects, r.decisions, "en", { rules: { demoRunsAllowed: true, independentApproval: true }, writtenAt: input.now }, "full", input.style);
     return { ...page, requestBytes: pageRequestBytes(page.title, page.body) };
   };
   // two passes: the page without padding, then with the padding that the rest needs (101 request bytes per 100 characters)

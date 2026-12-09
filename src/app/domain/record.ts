@@ -35,7 +35,7 @@
 import { renderMarkdown } from "../../engine";
 import type { Finding, FindingSeverity, Language, ObjectVerdict, Producer, WaveAudit } from "../../engine";
 import type { AgentChange } from "./agentViews";
-import { auditedSomething, computeGate, latestDecisions, objectKey, WAVE_ACK_OBJ_NAME, WAVE_ACK_OBJ_TYPE } from "./gate";
+import { approvalNotCounted, auditedSomething, computeGate, hasReaderWarnings, latestDecisions, objectKey, WAVE_ACK_OBJ_NAME, WAVE_ACK_OBJ_TYPE } from "./gate";
 import type { GateRules } from "./gate";
 import type { Actor, Decision, DecisionKind, GateReason, GateState, GateStatus, ObjectResult, RecordVersion, Run } from "./types";
 
@@ -147,12 +147,12 @@ export interface RecordPageTexts {
 /** Every text of the record in one language: the Markdown record's and the page's, and in `page` what only the page says. No markup. */
 export interface RecordTexts {
   title: string; intro: string;
-  demo: NoticeText; superseded: NoticeText; identical: NoticeText; nothingAudited: NoticeText; truncated: NoticeText; notDone: NoticeText;
+  demo: NoticeText; superseded: NoticeText; identical: NoticeText; nothingAudited: NoticeText; readerWarnings: NoticeText; truncated: NoticeText; notDone: NoticeText;
   runHeading: string; workItem: string; run: string; demoStep: string; wave: string; before: string; after: string;
   started: string; finished: string; versions: string; written: string;
   gateHeading: string; status: Record<GateStatus, string>; reasons: Record<GateReason, string>; counts: string;
   decisionsHeading: string; decisionsNote: string; columns: string[]; decision: Record<DecisionKind, string>;
-  waveAck: string; selfApproval: string; replaced: string; noDecisions: string;
+  waveAck: string; selfApproval: string; approvalNotCounted: string; replaced: string; noDecisions: string;
   /** The note of a decision carried over from an earlier run (plan 3, Task 5, ruling F14); `{id}` is that run's id. */
   carried: string;
   hashesHeading: string; hashColumns: string[]; trademark: string; noReport: string;
@@ -189,6 +189,12 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
         "The archives hold no class, interface, program or function group that the engine audits. " +
         "The gate stays blocked until a person who may decide acknowledges the run.",
     },
+    readerWarnings: {
+      lead: "The archive reader reported warnings.",
+      text:
+        "It left files out or could not read them, so the objects in them were not audited (see the serializer warnings below). " +
+        "The gate stays blocked until a person who may decide acknowledges the run.",
+    },
     truncated: {
       lead: "Shortened for storage:",
       text: "long code excerpts of these objects were shortened or left out when the run was stored; verdicts and locations are complete:",
@@ -206,6 +212,7 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
       run_inconsistent: "The stored result of the run is incomplete; it is not accepted. Start a new run.",
       demo_disabled: "The run is a demo run, and demo runs are switched off for this project. Start a run on your own archives.",
       nothing_audited: "The run audited no object and has not been acknowledged.",
+      reader_warnings: "The archive reader left files out or could not read them, and the run has not been acknowledged.",
       fail_objects: "FAIL objects remain. A FAIL is resolved by a new run with corrected code.",
       review_rejected: "A REVIEW object was rejected.",
       reviews_open: "REVIEW objects wait for a decision.",
@@ -216,8 +223,9 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
     decisionsNote: "Only REVIEW objects are decided. Decisions are kept as they were made; the latest decision of an object counts.",
     columns: ["Object", "Decision", "Person (account id)", "Time (UTC)", "Comment", "Note"],
     decision: { approved: "APPROVED", rejected: "REJECTED" },
-    waveAck: "Run acknowledged (nothing audited)",
+    waveAck: "Run acknowledged (nothing audited, or archive reader warnings)",
     selfApproval: "self-approval",
+    approvalNotCounted: "approval not counted: independent approval is on and this person started the run",
     replaced: "replaced by a later decision",
     noDecisions: "No decisions were recorded in this run.",
     carried: "carried over from run {id}",
@@ -305,6 +313,12 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
         "Die Archive enthalten keine Klasse, kein Interface, kein Programm und keine Funktionsgruppe, " +
         "die die Engine pr\u00fcft. Das Gate bleibt gesperrt, bis eine entscheidungsberechtigte Person den Lauf best\u00e4tigt.",
     },
+    readerWarnings: {
+      lead: "Der Archivleser hat Warnungen gemeldet.",
+      text:
+        "Er hat Dateien ausgelassen oder konnte sie nicht lesen, daher wurden die Objekte darin nicht gepr\u00fcft (siehe die Serializer-Warnungen unten). " +
+        "Das Gate bleibt gesperrt, bis eine entscheidungsberechtigte Person den Lauf best\u00e4tigt.",
+    },
     truncated: {
       lead: "F\u00fcr die Speicherung gek\u00fcrzt:",
       text:
@@ -324,6 +338,7 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
       run_inconsistent: "Das gespeicherte Ergebnis des Laufs ist unvollst\u00e4ndig; er gilt nicht als abgenommen. Starte einen neuen Lauf.",
       demo_disabled: "Der Lauf ist ein Demolauf, und Demol\u00e4ufe sind f\u00fcr dieses Projekt ausgeschaltet. Starte einen Lauf mit deinen eigenen Archiven.",
       nothing_audited: "Der Lauf hat kein Objekt gepr\u00fcft und ist nicht best\u00e4tigt.",
+      reader_warnings: "Der Archivleser hat Dateien ausgelassen oder nicht lesen k\u00f6nnen, und der Lauf ist nicht best\u00e4tigt.",
       fail_objects: "Es gibt FAIL-Objekte. Ein FAIL wird durch einen neuen Lauf mit korrigiertem Code aufgel\u00f6st.",
       review_rejected: "Ein REVIEW-Objekt wurde abgelehnt.",
       reviews_open: "REVIEW-Objekte warten auf eine Entscheidung.",
@@ -336,8 +351,9 @@ const TEXTS: Readonly<Record<Language, RecordTexts>> = {
       "letzte Entscheidung eines Objekts.",
     columns: ["Objekt", "Entscheidung", "Person (Konto-ID)", "Zeit (UTC)", "Kommentar", "Hinweis"],
     decision: { approved: "FREIGEGEBEN", rejected: "ABGELEHNT" },
-    waveAck: "Lauf best\u00e4tigt (nichts gepr\u00fcft)",
+    waveAck: "Lauf best\u00e4tigt (nichts gepr\u00fcft, oder Warnungen des Archivlesers)",
     selfApproval: "Selbstfreigabe",
+    approvalNotCounted: "Freigabe nicht gewertet: Unabh\u00e4ngige Freigabe ist an, und diese Person hat den Lauf gestartet",
     replaced: "durch eine sp\u00e4tere Entscheidung ersetzt",
     noDecisions: "In diesem Lauf wurden keine Entscheidungen festgehalten.",
     carried: "\u00fcbernommen aus Lauf {id}",
@@ -498,6 +514,7 @@ export function buildRecordModel(run: Run, objects: readonly ObjectResult[], dec
   }
   if (done && run.identicalInputs) notices.push(notice(x.identical));
   if (done && !auditedSomething(ordered)) notices.push(notice(x.nothingAudited));
+  else if (done && hasReaderWarnings(run)) notices.push(notice(x.readerWarnings));
   const shortened = ordered.filter((o) => o.truncated);
   if (shortened.length > 0) notices.push(notice(x.truncated, "", shortened.map((o) => `${o.objType} ${o.objName}`)));
 
@@ -526,6 +543,7 @@ export function buildRecordModel(run: Run, objects: readonly ObjectResult[], dec
       const ack = d.objType === WAVE_ACK_OBJ_TYPE && d.objName === WAVE_ACK_OBJ_NAME;
       const notes: string[] = [];
       if (d.selfApproval) notes.push(x.selfApproval);
+      if (approvalNotCounted(run, d, options.rules)) notes.push(x.approvalNotCounted);
       // a carried decision is never shown as one made in this run (plan 3, Task 5, ruling F14)
       if (d.carriedFrom !== null && d.carriedFrom !== "") notes.push(fillTemplate(x.carried, { id: d.carriedFrom }));
       if (latest.get(objectKey(d.objType, d.objName)) !== d) notes.push(x.replaced);

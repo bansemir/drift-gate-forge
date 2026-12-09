@@ -15,7 +15,7 @@ Jira's navigation calls a project a "space". The app's own texts say "project". 
 - To block a workflow transition: permission to edit that space's workflow. In a company-managed space this is usually a Jira admin. In a team-managed space it is a space admin.
 - To change the app's settings: permission to administer the space (a project admin or a Jira admin).
 - For the agent (optional): Rovo on the site.
-- For MCP clients (optional): an installation from the app's installation link (a shared app) and an organization admin who turns the tools on.
+- For MCP clients (optional): an installation from the app's installation link (a shared app) and a site or organization admin who turns the tools on.
 - For the demo: nothing else. No SAP system is needed; the app brings its own sample archives.
 - For your own run: two ZIP exports of the same ABAP package made with abapGit, one from before the AI change and one from after it. Each file may be at most 20 MiB.
 
@@ -93,10 +93,10 @@ The rule "Drift Gate: acceptance cleared" refuses a transition until the work it
 
 ### Add the rule (team-managed space)
 
-1. Go to Space settings > Work types, choose a work type and select "Edit workflow". One workflow serves all work types of the space.
+1. Go to Space settings > Work types, choose a work type and select "Edit workflow". In a team-managed space the workflows can differ per work type: a workflow applies to one work type or to several. Repeat these steps for the workflow of every work type whose work items the gate is to guard.
 2. Select the transition, then in "Rules" select the plus next to "Validate details".
 3. Choose "Drift Gate: acceptance cleared". The dialog may also list the app under "MARKETPLACE RULES" in its left column.
-4. Select "Add", then "Update workflow". When Jira asks, choose "Save workflow for selected work types", keep all work types selected and select "Save".
+4. Select "Add", then "Update workflow". When Jira asks, choose "Save workflow for selected work types", keep the work types selected that Jira proposes for this workflow and select "Save".
    - Expected: "Workflow updated".
 
 ### Try it
@@ -130,6 +130,7 @@ The validator's message is in English. It always names the counts of failed obje
    - FAIL: correct the code, export the package again, attach it and start a new run. A FAIL cannot be approved.
    - REVIEW: a person checks the change and selects "Approve" or "Reject" in "Details".
    - With "Independent approval" on (the default), the person who started the run cannot decide on its REVIEW objects. Another person who may edit and transition the work item decides.
+   - The gate applies the setting of the work item's project each time it is computed, not only when a decision is made. While "Independent approval" is on, an approval by the person who started the run does not count, whenever it was made: while the setting was off, or in another project that the work item was moved to and back. The object is an open review again, the row says "Approval not counted: independent approval is on, and this person started the run. Another person has to approve.", and the record marks the decision "approval not counted". The stored decision is not changed. The demo run is exempt. With the setting off, nothing changes.
    - Testing alone? Switch "Independent approval" off under Space settings > Apps > "Drift Gate". Your decisions are then marked "self-approval" in the panel and in the record.
    - A new run on the work item keeps the decisions on REVIEW objects that did not change: same files, same findings, REVIEW in both runs. Such a decision is marked "carried over from run" and the run it was made in. With "Independent approval" on, a decision by the person who starts the new run, and a self-approval, do not carry over. Decisions never carry over between a demo run and a run on attachments.
 7. When the gate is "CLEARED", attach the acceptance record as in the tour (step 8).
@@ -137,7 +138,8 @@ The validator's message is in English. It always names the counts of failed obje
 What the panel tells you about your pair:
 
 - Two identical archives: "The before and after archives are identical. Nothing was changed between them."
-- No audited object in the pair: "This run audited no object". Check the archives. If that is what you expect, a person who may decide selects "Acknowledge: nothing was audited".
+- No audited object in the pair: "This run audited no object". Check the archives. If that is what you expect, a person who may decide selects "Acknowledge the run".
+- The archive reader reported warnings that are not format-drift notes (it left files out, for example programs outside the starting folder, or could not read a file or `.abapgit.xml`), although objects were audited: the gate is "BLOCKED" with "the archive reader left files out or could not read them" and the panel lists the warnings. Code in those files was not audited. Check the archives and the warnings. If that is expected, a person who may decide selects "Acknowledge the run"; the person who started the run cannot while "Independent approval" is on, and an acknowledgement by that person does not count. FAIL and REVIEW objects still need their own handling. Serializer format-drift notes alone do not block the gate. A run stored before the app counted reader warnings is gated as before.
 - An archive the app cannot use (not a .zip file, larger than 20 MiB, or unreadable): the panel refuses the start, or the run fails, and the panel says what to do.
 - Files of types the audit does not cover are listed with the type "UNKNOWN" and "not audited". They need no decision.
 
@@ -176,10 +178,10 @@ Without Confluence the app works with Jira alone:
 
 Drift Gate offers its seven read-only tools to AI clients outside Atlassian that speak the Model Context Protocol (MCP), such as Claude Code, through Atlassian's `rovo:mcp` module (in Preview). Inside Jira, the Rovo agent answers questions about the results without any of this.
 
-**Not tested end to end yet.** On the development installation used to build the app, Atlassian Administration hides the Tools tab while app sharing is off ("Enable app sharing to see all details … sharing is disabled"), so the tools appear to need a shared installation, that is, one from the app's installation link out of the production environment. The client's sign-in offers no site to choose there. The live test follows with the shared version of the app. The steps below follow Atlassian's documentation for an app's tools, except where a step says otherwise.
+**Not tested end to end yet.** Observed on the development installation used to build the app: Atlassian Administration hides the Tools tab while app sharing is off ("Enable app sharing to see all details … sharing is disabled"), and the client's sign-in offers no site to choose there. Atlassian's documentation does not say that an app's tools need a shared installation; its own tutorial uses a development installation. A reported Atlassian bug may be the cause: tools of an app connected to both Jira and Confluence can fail with "App … is not allowed to expose its tools over the external MCP endpoint on this site" (Atlassian Developer Community, thread 103670, 2026-11-03; Atlassian staff announced a fix, which was not confirmed as shipped when this was written). The workaround named there is to turn the tools on while only Jira is connected and to connect Confluence afterwards. The live test follows with the production installation. The steps below follow Atlassian's documentation for an app's tools, except where a step says otherwise.
 
-1. **Turn the tools on** (an organization admin, once per site). In Atlassian Administration open Apps > Sites > your site > "Connected apps", choose "Drift Gate", then "View app details" and the tab "Tools" ("Tools selection"). Turn the tools on.
-   - External access is off by default and is set per site. During the Preview all seven tools are turned on together.
+1. **Turn the tools on** (a site or organization admin, once per site). In Atlassian Administration open Apps > Sites > your site > "Connected apps", choose "Drift Gate", then "View app details" and the tab "Tools" ("Tools selection"). Turn the tools on.
+   - External access is off by default and is set per site. Atlassian's documentation has you turn on the tools you want to expose. Turn on all seven that the app offers to follow the steps below.
 2. **Add the server to your client.** In Claude Code:
    `claude mcp add --transport http drift-gate https://mcp.atlassian.com/forge/27292065-3eeb-4fe6-b8ef-c22818f9ccb4`
    - The last part of the address is the app's id (`app.id` in `manifest.yml`, without its `ari:cloud:ecosystem::app/` prefix). Add `--scope user` to use the server in every project.
@@ -243,21 +245,22 @@ Inputs:
 
 - Each archive: at most 20 MiB (20,971,520 bytes), at most 100 MiB unpacked, at most 5,000 files. The panel's messages call the first limit "20 MB".
 - Attachment names longer than 255 characters are refused before a run. Rename the file and attach it again.
-- Object names and file paths longer than 1,024 characters end the run with an error.
+- An object name longer than 1,024 characters, or the file path of an unknown file (a file of a type the audit does not cover) longer than that, ends the run with an error. The path of an object's file, for example in a deeply nested folder, may be longer: it does not end the run.
 
 Runs on Forge:
 
 - A run has at most 15 minutes and 1,024 MB of memory. A package near the upload limit (4,000 programs, about 100 MB of source) took about four minutes. Some shapes exceed the limits, for example a single statement of 20 million characters, or hundreds of thousands of identical statements in one object. The platform then ends the run, and the run is not accepted.
 - A run the platform ended shows "The audit is running." until it is 17 minutes old. Then the panel shows it as interrupted ("The run did not finish."). The gate stays blocked, and a new run can start.
-- Every finished run must stay readable. A run fails with "The result is too large to store." when its object list would exceed about 3 MiB, or its panel answer about 4 MB. With short names that is about 5,300 objects, more than the 5,000 files an archive may hold; very long names or paths reach it sooner. One object with very many findings can reach it too.
+- Every finished run must stay readable. A run fails with "The result is too large to store." when its object list would exceed about 3 MiB, or its panel answer about 4 MB. With short names that is about 5,400 objects (the panel answer is the first limit; the object list alone holds about 7,400). A run holds the objects of both archives together, so two archives of nearly 5,000 files each with different objects can exceed it, and the run then fails: two archives of 4,999 different programs each end with "The result is too large to store." A usual before and after pair, in which most objects are in both archives, is far below it. Very long names or paths reach the limit sooner. One object with very many findings can reach it too.
 
 Demo runs and identical archives:
 
 - A demo run can clear the gate. The demo is exempt from independent approval, so one person can approve its REVIEW objects.
-- A run on two identical archives can clear the gate too: nothing changed, so every object passes without a decision.
+- A run on two identical archives can clear the gate too when the reader left nothing out: nothing changed, so every object passes without a decision. If the reader left a file out (an excluded file, for example) or could not read one, the gate is "BLOCKED" with `reader_warnings` until the wave is acknowledged (see "Try your own archives").
 - The record and the `aiGate` property mark both (`isDemo`, `identicalInputs`).
 - A project admin can switch demo runs off per project with "Allow demo runs". Then no demo run, old or new, clears the gate in that project. Switch it off in a project with real changes.
 - Switching "Allow demo runs" does not rewrite the `aiGate` property of existing work items until their gate is written again. Filter JQL on `aiGateDemo = "false"` when it matters. The validator, the panel and the agent apply the setting at once.
+- The same holds for "Independent approval": switching it does not rewrite the stored `aiGate` property. The property is written only when a run is started or finishes on the work item, or when a decision is made on it; opening the panel and saving the settings do not write it, and no scheduled job does. So a JQL filter on `aiGateStatus = "cleared"` can still show a work item as cleared while the validator blocks its transition (the starter's approvals do not count), until a new run or a decision on that work item writes the property again. Do not use `aiGateStatus` alone to decide whether a transition is allowed; the validator is the authority.
 
 Decisions carried over to a new run:
 
@@ -268,7 +271,7 @@ Decisions carried over to a new run:
 
 The workflow rule:
 
-- Its message is in English only. Jira gives the rule neither the user nor the user's language.
+- Its message is in English only. Jira passes the rule the account id of the user making the transition (Atlassian's documentation, updated 2026-12-01), but not that user's language.
 - It looks up the work item as the app. A work item the app may not see (for example through a security level) blocks every transition that has the rule.
 - It has no time limit of its own; the platform's applies. It makes one extra request to Jira per transition.
 - Do not add the rule to the Create transition. A new work item has no key yet, so the rule blocks its creation.
@@ -293,7 +296,7 @@ The record page in Confluence:
 - The page belongs to the space: its editors can change it. Its page history is the record's trail; every new record of the run is a new version of the same page.
 - Writing or updating a record page notifies the people it names. The page mentions each person who decided and the person who started the run, and Confluence sends each of them "mentioned you on a page" when the page is created and again when a new record updates it (Confluence groups repeated notifications).
 - A record that does not fit a page of Confluence's size limit is written shortened, without the code excerpts or with the findings as rule, severity and location only. The panel says which. If even that does not fit, no page is written.
-- In code excerpts on the page, an invisible bidirectional control character is shown as a visible marker such as `<U+202E>`, so that it cannot make code read differently from how it runs. Elsewhere on the page such characters are left out.
+- In code excerpts on the page, an invisible bidirectional embedding, override or isolate control (U+202A to U+202E and U+2066 to U+2069) is shown as a visible marker such as `<U+202E>`, so that it cannot make code read differently from how it runs. Elsewhere on the page these characters are left out. The three bidirectional marks U+200E, U+200F and U+061C are not handled: they pass unchanged, in code excerpts and elsewhere.
 - Changing the project's space does not move pages already written. The next record of a run that has a page updates that page where it is, in the space where it was first written.
 - The app restores nothing in Confluence. If it can no longer edit a run's page (for example because its permission in the old space was removed), or the page is in the trash or archived and Confluence keeps its title, no page can be written for that run: every new record of it says "The Confluence page could not be written.", and the Markdown file is still attached. Restore the page in Confluence, or give the app its permission again, then attach the record again. The app's log names this case (`record_page_unreachable`, with the page id and the reason).
 - The space list holds at most the first 1,000 spaces a person may view. A space beyond them cannot be chosen.
@@ -314,7 +317,7 @@ The Rovo agent:
 
 The tools for MCP clients:
 
-- On the development installation, Atlassian Administration hides the Tools tab while app sharing is off, so the tools appear to need a shared installation (see "Use the tools from an MCP client"). They have not been tested end to end yet.
+- On the development installation, Atlassian Administration hid the Tools tab while app sharing was off (see "Use the tools from an MCP client" for what is known and what is not). They have not been tested end to end yet.
 - `check-object` takes sources of at most 100,000 characters each. A source dominated by renamed FORM routines above about 30,000 characters can exceed the tool's 55-second limit (on the build site, 30,000 such characters took about 32 seconds and 40,000 about 53); check such an object as part of an archive pair.
 - `check-object` is a single-file check for `PROG`, `CLAS` and `INTF`. Other files of the object are not audited.
 - `check-object` cannot audit a new object. With an empty old source its scope note says so; in a run on an archive pair a new object is always REVIEW (rule `DR-OBJ-002`).

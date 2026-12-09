@@ -20,7 +20,7 @@ import { DevControls } from "./DevControls";
 import { DecisionLine, ObjectModal } from "./ObjectModal";
 import { StartControls } from "./StartControls";
 import {
-  attachmentPath, COMMENT_MAX, decisionState, DECISION_STATES, demoSteps, findingCounts, gateLine, independentApprovalLine, isActive, MAX_POLLS,
+  attachmentPath, COMMENT_MAX, decisionState, DECISION_STATES, demoSteps, findingCounts, gateLine, independentApprovalLine, isActive, notCountedLine, acknowledgedAppearance, MAX_POLLS,
   noticeKey, objectSubline, phaseOf, POLL_MS, inputValue, readOnPress, recordConfluenceKey, recordFileName, recordNoticeIsWarning, recordNoticeKey, recordPageLink,
   recordRefusalKey, type RecordWait, recordWaitStep,
   refusalKey, rowKey,
@@ -258,6 +258,7 @@ const App = () => {
             ))}
           </Stack>
           <ObjectsTable objects={panel.objects} t={t} onOpen={setOpened} />
+          {notCountedLine(panel, t) !== null && <Text size="small" color="color.text.warning">{notCountedLine(panel, t)}</Text>}
           {independentApprovalLine(panel) && <Text size="small" color="color.text.subtle">{t("notice.independent_approval")}</Text>}
           <RecordSection run={run} panel={panel} t={t} busy={recordBusy || recordWait !== null} onRecord={askRecord} />
           {demoSteps(panel).includes(2) && !newRun && startControls(false)}
@@ -305,13 +306,13 @@ function RunInfo({ run, t, locale }: { run: PanelRun; t: T; locale: string }) {
 
 const NOTICE_LOOK: Readonly<Record<Notice, "information" | "warning">> = {
   demo_data: "information", identical_inputs: "warning", setting_up: "information", nothing_audited: "warning",
-  serializer_warnings: "warning", attachments_unavailable: "warning",
+  reader_warnings: "warning", serializer_warnings: "warning", attachments_unavailable: "warning",
 };
 
 function Notices({ panel, t, lang }: { panel: Panel; t: T; lang: Lang }) {
   const warnings = lang === "de" && panel.serializerWarnings.de.length > 0 ? panel.serializerWarnings.de : panel.serializerWarnings.en;
-  // nothing_audited is shown with its acknowledgement (WaveAck)
-  const notices = shownNotices(panel).filter((n) => n !== "nothing_audited");
+  // nothing_audited and reader_warnings are shown with their acknowledgement (WaveAck)
+  const notices = shownNotices(panel).filter((n) => n !== "nothing_audited" && n !== "reader_warnings");
   if (notices.length === 0) return null;
   return (
     <Stack space="space.100">
@@ -377,7 +378,8 @@ function RecordSection({ run, panel, t, busy, onRecord }: RecordSectionProps) {
 interface WaveAckProps { panel: Panel; run: PanelRun; t: T; locale: string; lang: Lang; busy: boolean; onAcknowledge: (runId: string, comment: string) => void }
 
 /**
- * A done run that audited nothing (ruling F1): the notice with the reader's warnings and one wave-level
+ * A done run that audited nothing (ruling F1) or whose archive reader reported warnings (fix round of
+ * 2026-12, G1): the notice with the reader's warnings and one wave-level
  * acknowledgement; once acknowledged, a short notice in place of the call to action, and the decision's
  * line with the person and the time (view.ts waveAckArea; final fix wave, M2).
  */
@@ -389,13 +391,14 @@ function WaveAck({ panel, run, t, locale, lang, busy, onAcknowledge }: WaveAckPr
   const warnings = lang === "de" && panel.serializerWarnings.de.length > 0 ? panel.serializerWarnings.de : panel.serializerWarnings.en;
   return (
     <Stack space="space.150">
-      <SectionMessage appearance={area.notice === "notice.acknowledged" ? "information" : "warning"}>
+      <SectionMessage appearance={acknowledgedAppearance(area.notice)}>
         <Stack space="space.050">
           <Text>{t(area.notice)}</Text>
           {warnings.length > 0 && <Text size="small" weight="medium">{t("notice.nothing_audited_warnings")}</Text>}
           {warnings.map((w, i) => <Text key={`w-${i}`} size="small">{w}</Text>)}
         </Stack>
       </SectionMessage>
+      {area.notCounted && <Text size="small" color="color.text.subtle">{t("decision.not_counted")}</Text>}
       {area.decisionLine && ack.decision !== null && ack.decidedBy !== null && ack.decidedAt !== null && (
         <DecisionLine d={{ decision: ack.decision, accountId: ack.decidedBy, decidedAt: ack.decidedAt, comment: "", selfApproval: ack.selfApproval, carriedFrom: null }} t={t} locale={locale} />
       )}
@@ -453,6 +456,7 @@ function ObjectsTable({ objects, t, onOpen }: { objects: ObjectView[]; t: T; onO
             <Stack space="space.025">
               <Lozenge appearance={look}>{t(`decision.${state}`)}</Lozenge>
               {o.selfApproval && <Text size="small" color="color.text.subtle">{t("decision.self")}</Text>}
+              {o.approvalNotCounted && <Text size="small" color="color.text.subtle">{t("decision.not_counted")}</Text>}
             </Stack>
           ) : (
             <Text size="small" color="color.text.subtle">{t(`decision.${state}`)}</Text>

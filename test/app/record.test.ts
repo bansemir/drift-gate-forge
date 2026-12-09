@@ -24,7 +24,7 @@ import { recordFileName } from "../../src/frontend/panel/view";
 
 const issue = { id: "10001", key: "SAP-1", projectId: "10000" };
 /** The gate rules of a project that allows demo runs (the default). */
-const ALLOWED = { demoRunsAllowed: true } as const;
+const ALLOWED = { demoRunsAllowed: true, independentApproval: true } as const;
 const alice = { accountId: "alice", canEdit: true, canTransition: true };
 
 test("the record contains the engine report, the decisions and the demo marker, in both languages", async () => {
@@ -152,7 +152,7 @@ describe("the record's order and escaping (ruling F9)", () => {
     expect(app).toContain("**Before and after are identical.**");
     expect(app).toContain("**Nothing was audited.**");
     expect(app).toContain("- UNKNOWN src/readme\\|\\`x\\`.txt");
-    expect(app).toContain("| Run acknowledged (nothing audited) | APPROVED | bob |");
+    expect(app).toContain("| Run acknowledged (nothing audited, or archive reader warnings) | APPROVED | bob |");
     expect(app).toContain("**CLEARED.**");
 
     const failed = baseRun({ status: "failed", auditHeader: null, errorCode: "result_too_large", errorEn: "Too large. Object: CLAS <Z|X>\nnext", errorDe: "Zu gro\u00df. Objekt: CLAS <Z|X>" });
@@ -441,7 +441,7 @@ function baseRun(over: Partial<Run> = {}): Run {
       policy_result: { profile_name: "default", dropped: [] },
       footer: { app_version: "e", rule_catalog_version: "c", input_sha256_old: "a".repeat(64), input_sha256_new: "a".repeat(64), timestamp_utc: "t", serializer_warnings_en: [], serializer_warnings_de: [] },
     },
-    objectsTotal: 1, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "", ...over,
+    objectsTotal: 1, readerWarnings: null, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "", ...over,
   };
 }
 

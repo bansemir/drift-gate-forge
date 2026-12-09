@@ -11,7 +11,9 @@ export type GateStatus = "none" | "blocked" | "cleared";
  * Why the gate is in its state. computeGate gives the first reason that applies, in this order.
  * `run_inconsistent` (final fix wave, M16): a done run whose stored rows do not agree with its own
  * figures. `demo_disabled` (final fix wave, I1, ruling P23): a done demo run while the project does not
- * allow demo runs.
+ * allow demo runs. `reader_warnings` (fix round after the reality check of 2026-12-09, handoff 8.2 rule 1): a done
+ * run that audited something but whose archive reader left files out or could not read them stays blocked
+ * until the wave-level acknowledgement is approved, as for `nothing_audited`.
  */
 export type GateReason =
   | "no_run"
@@ -20,6 +22,7 @@ export type GateReason =
   | "run_inconsistent"
   | "demo_disabled"
   | "nothing_audited"
+  | "reader_warnings"
   | "fail_objects"
   | "review_rejected"
   | "reviews_open"
@@ -49,6 +52,15 @@ export interface Run {
    * before the run is done (and for a run stored before the column existed).
    */
   objectsTotal: number | null;
+  /**
+   * How many of the run's serializer warnings are the archive reader's own (files it left out or could not
+   * read, a missing or unreadable .abapgit.xml), that is all but the format-drift notes: the engine lists
+   * the reader's warnings first and then one note per entry of each object's `format_drift`, so the app
+   * counts the notes from the objects and keeps the rest. Stored in its own column so that the gate needs
+   * no header. null for a run stored before the column existed and while the run is not done; the gate
+   * treats null as none (that run was gated by the rules of its time).
+   */
+  readerWarnings: number | null;
   /** A RunErrorCode (domain/messages.ts) when the run failed; the two texts are what the panel shows. */
   errorCode: string | null; errorEn: string; errorDe: string;
   /**

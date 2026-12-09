@@ -90,7 +90,7 @@ async function createQueued(
     id: deps.ids.next(), issueId: issue.id, issueKey: issue.key, projectId: issue.projectId, status: "queued",
     ...fields,
     startedAt: now, claimedAt: null, finishedAt: null, sha256Old: "", sha256New: "", identicalInputs: false,
-    catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null, objectsTotal: null,
+    catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null, objectsTotal: null, readerWarnings: null,
     errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "",
   };
   const created = await deps.store.createRun(run);

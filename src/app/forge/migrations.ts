@@ -3,7 +3,8 @@
 // pushes one event, and `runMigration` (its 900-second consumer) runs the migration runner, which
 // applies each name once per installation, in this order (storage-reference/sql-api-schema). Every
 // statement is idempotent, as the documentation demands. The store's ready() probes what the LAST
-// migration creates (sqlStore.ts READY_PROBE: since plan 3, Task 7 the table record_versions),
+// migration creates (sqlStore.ts READY_PROBE: since the fix round of 2026-12 the column
+// runs.reader_warnings),
 // so a new migration must move the probe.
 //
 // Changes to the plan's schema (build record, plan 2, Task 8): `runs` carries `demo_step` (ruling
@@ -27,7 +28,9 @@
 // as v010 to v014 were taken: one row per version of a run, its primary key `(run_id, version)`; a
 // run id as in the other tables (32 characters), each digest 64 hex characters (TiDB counts a VARCHAR
 // in characters and would cut a longer value silently; prev_digest is '' for version 1) and the time
-// as the other times (32).
+// as the other times (32). The fix round of 2026-12 adds `runs.reader_warnings` (v016: how many of a done
+// run's serializer warnings are the archive reader's own, for the gate; NULL for a run stored before it,
+// which the gate treats as none), in the form of v010.
 import { Queue } from "@forge/events";
 import { migrationRunner } from "@forge/sql";
 
@@ -72,6 +75,7 @@ export const MIGRATIONS: readonly (readonly [name: string, statement: string])[]
   ["v015_record_versions", `CREATE TABLE IF NOT EXISTS record_versions (
   run_id VARCHAR(32) NOT NULL, version INT NOT NULL, digest VARCHAR(64) NOT NULL, prev_digest VARCHAR(64) NOT NULL, created_at VARCHAR(32) NOT NULL,
   PRIMARY KEY (run_id, version))`],
+  ["v016_runs_reader_warnings", "ALTER TABLE runs ADD COLUMN IF NOT EXISTS reader_warnings INT NULL"],
 ];
 
 /** The one migration runner chain of the app (enqueue ignores a name it already holds). */

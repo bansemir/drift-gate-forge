@@ -295,7 +295,7 @@ describe("panel state", () => {
     };
     await deps.store.replaceObjectResults(runId, [left]);
     expect(await deps.store.finishRun(runId, {
-      status: "failed", finishedAt: deps.clock.now(), sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null, objectsTotal: null,
+      status: "failed", finishedAt: deps.clock.now(), sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null, objectsTotal: null, readerWarnings: null,
       errorCode: "internal_error", errorEn: RUN_ERROR_ACTIONS.internal_error.en, errorDe: RUN_ERROR_ACTIONS.internal_error.de,
     })).toBe(true);
     expect(await getPanelState(deps, alice, issue)).toMatchObject({ run: { status: "failed" }, gate: { reason: "run_failed" }, objects: [], stats: null, waveAck: null });
@@ -310,14 +310,16 @@ describe("panel state", () => {
     expect(await getPanelState(deps, alice, issue)).toMatchObject({ gate: { status: "cleared" }, notices: ["identical_inputs"], waveAck: null });
   });
 
-  test("serializer warnings carry their notice and their texts in both languages (ruling F26)", async () => {
+  test("serializer warnings carry their notice and their texts in both languages (ruling F26); the reader's own need the acknowledgement (fix round of 2026-12, G1)", async () => {
     const { deps } = await pairDone(MIXED_OLD, MIXED_NEW);
     const footer = runAudit(MIXED_OLD, MIXED_NEW, defaultWaveConfig()).footer;
     expect(footer.serializer_warnings_en.length).toBeGreaterThan(0);
     const p = await getPanelState(deps, alice, issue);
-    expect(p.notices).toEqual(["serializer_warnings"]);
+    // something was audited, and the reader left a program out: the warnings are the reader's, so the run is blocked until acknowledged
+    expect(p.notices).toEqual(["reader_warnings"]);
     expect(p.serializerWarnings).toEqual({ en: footer.serializer_warnings_en, de: footer.serializer_warnings_de });
-    expect(p.gate).toMatchObject({ status: "cleared" });
+    expect(p.gate).toMatchObject({ status: "blocked", reason: "reader_warnings" });
+    expect(p.waveAck).toMatchObject({ kind: "reader_warnings", decision: null });
     // a run without warnings shows none
     const demo = await getPanelState((await demoDone()).deps, alice, issue);
     expect(demo.serializerWarnings).toEqual({ en: [], de: [] });
@@ -343,7 +345,8 @@ describe("panel state", () => {
     expect(forAlice.objects.every((o) => o.objType === "UNKNOWN" && o.notAudited)).toBe(true);
     // independent approval is on and this is no demo run: the person who started it may not acknowledge it
     expect(forAlice.waveAck).toEqual({
-      decision: null, decidedBy: null, decidedAt: null, selfApproval: false, decide: { ok: false, reason: "independent_approval_required" },
+      kind: "nothing_audited", decision: null, decidedBy: null, decidedAt: null, selfApproval: false, approvalNotCounted: false,
+      decide: { ok: false, reason: "independent_approval_required" },
     });
     expect(forAlice.can.decide).toBe(false);
     const forBob = await getPanelState(deps, bob, issue);

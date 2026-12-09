@@ -35,7 +35,7 @@ import { nextRecordVersion } from "../domain/recordChain";
 import { buildRecordPage } from "../domain/recordPage";
 import type { Actor, Decision, IssueRef, ObjectResult, RecordPageNotice, RecordVersion, Run } from "../domain/types";
 import type { Deps, PageRef } from "../ports";
-import { errorFields, safeErrorFields } from "./common";
+import { errorFields, gateRulesOf, projectBasisOf, safeErrorFields, settingsProjectOf } from "./common";
 
 export { buildRecordMarkdown, recordFilename } from "../domain/record";
 
@@ -115,8 +115,11 @@ export async function exportRecord(
     if (!o) throw new Error(`the run ${run.id} lists an object whose result cannot be read`);
     objects.push(o);
   }
-  const settings = await deps.store.getSettings(projectId !== null && projectId !== "" ? projectId : run.projectId);
-  const demoRunsAllowed = !run.isDemo || settings.allowDemoRuns === true;
+  // the same settings and rules as the gate's (gateRulesOf): the project the caller has, else the run's ("not given")
+  const scope = { projectId };
+  const settings = await deps.store.getSettings(settingsProjectOf(scope, run));
+  const rules = gateRulesOf(settings, projectBasisOf(scope));
+  const demoRunsAllowed = !run.isDemo || rules.demoRunsAllowed;
   const latest = await deps.store.latestRunForIssue(run.issueId);
   const superseded = latest !== null && latest.id !== run.id;
   // the page goes to the project's space, and only while Confluence is connected (the Jira-only app writes the Markdown file alone)
@@ -137,7 +140,7 @@ export async function exportRecord(
     return "failed";
   }
   const { decisions, version } = reserved;
-  const job: RecordJob = { run, objects, decisions, lang, rules: { demoRunsAllowed }, superseded, spaceId, jobId };
+  const job: RecordJob = { run, objects, decisions, lang, rules: { demoRunsAllowed, independentApproval: rules.independentApproval }, superseded, spaceId, jobId };
   const written = await writeRecord(deps, job, version);
   // the version is reserved and stays (append-only): without any copy, say so
   if (!written.attached) deps.log.error("record_version_unwritten", { ...at, version: String(version.version) });

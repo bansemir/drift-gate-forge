@@ -118,7 +118,7 @@ describe("translation keys (ruling F26)", () => {
       expect(Object.hasOwn(REFUSALS, r), r).toBe(true);
     }
     expect(Object.keys(NOTICES).sort()).toEqual(
-      ["attachments_unavailable", "demo_data", "identical_inputs", "nothing_audited", "serializer_warnings", "setting_up"],
+      ["attachments_unavailable", "demo_data", "identical_inputs", "nothing_audited", "reader_warnings", "serializer_warnings", "setting_up"],
     );
   });
 
@@ -291,7 +291,7 @@ describe("the brief's texts (plan 2, Task 10)", () => {
     ["action.demo", "Run the demo (step 1: the AI change)", "Demo ausf\u00fchren (Schritt 1: die KI-\u00c4nderung)"],
     ["action.demo_step2", "Run the demo (step 2: corrected code)", "Demo ausf\u00fchren (Schritt 2: korrigierter Code)"],
     // ruling F1's acknowledgement
-    ["action.acknowledge", "Acknowledge: nothing was audited", "Best\u00e4tigen: Es wurde nichts gepr\u00fcft"],
+    ["action.acknowledge", "Acknowledge the run", "Den Lauf best\u00e4tigen"],
   ];
   test.each(BRIEF)("%s", (key, wantEn, wantDe) => {
     expect(en[key]).toBe(wantEn);

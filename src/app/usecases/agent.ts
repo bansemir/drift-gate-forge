@@ -34,7 +34,8 @@ import {
   UNUSUAL_NAME,
 } from "../domain/agentViews";
 import type { AgentObject, AgentRefusal, AgentRule } from "../domain/agentViews";
-import { latestDecisions, objectKey } from "../domain/gate";
+import { approvalNotCounted, latestDecisions, objectKey } from "../domain/gate";
+import type { GateRules } from "../domain/gate";
 import { MAX_OBJ_NAME } from "../domain/inputs";
 import { RUN_ERROR_ACTIONS } from "../domain/messages";
 import type { RunErrorCode } from "../domain/messages";
@@ -95,7 +96,8 @@ export interface AgentRunView {
 }
 /** An object in a list: `unusual_name` is present (true) only when `name` is agentName's placeholder. */
 export interface AgentObjectRef { type: ObjType; name: string; verdict: ObjectVerdict; unusual_name?: true }
-export interface AgentAttention extends AgentObjectRef { decision: DecisionKind | null }
+/** `approval_not_counted` (true) only for an approval the gate does not count (independent approval, fix round of 2026-12, G2): the object is open. */
+export interface AgentAttention extends AgentObjectRef { decision: DecisionKind | null; approval_not_counted?: true }
 export interface AgentRunMark { is_demo: boolean; demo_step: Run["demoStep"] }
 
 export type GateStatusAnswer =
@@ -109,7 +111,7 @@ export type ObjectFindingsAnswer =
   | AgentRefused;
 export type OpenReviewsAnswer =
   | {
-    ok: true; issue_key: string; run: AgentRunMark; gate: AgentGateView; reviews: { type: ObjType; name: string; decision: "rejected" | null; unusual_name?: true }[];
+    ok: true; issue_key: string; run: AgentRunMark; gate: AgentGateView; reviews: { type: ObjType; name: string; decision: "rejected" | null; unusual_name?: true; approval_not_counted?: true }[];
     reviews_total: number; fail_object_count: number; wave_acknowledgement_needed: boolean; note: string;
   }
   | (AgentRefused & { reason: "no_finished_run"; issue_key: string; gate: Pick<AgentGateView, "status" | "reason" | "explanation"> })
@@ -199,12 +201,15 @@ function runView(run: Run, rows: readonly ObjectRow[], lang: Language): AgentRun
 const isFail = (v: ObjectVerdict): boolean => v !== "pass" && v !== "review";
 
 /** The objects that hold the gate: FAIL objects, then REVIEW objects whose latest decision is not an approval, each in the engine's order. */
-function attention(rows: readonly ObjectRow[], latest: ReturnType<typeof latestDecisions>, lang: Language): AgentAttention[] {
-  const decisionOf = (r: ObjectRow) => latest.get(objectKey(r.objType, r.objName))?.decision ?? null;
+function attention(run: Run | null, rows: readonly ObjectRow[], latest: ReturnType<typeof latestDecisions>, rules: GateRules, lang: Language): AgentAttention[] {
+  const latestOf = (r: ObjectRow) => latest.get(objectKey(r.objType, r.objName));
+  const decisionOf = (r: ObjectRow) => latestOf(r)?.decision ?? null;
+  // an approval the gate does not count (independent approval, G2) leaves the object open; the answer says so
+  const uncounted = (r: ObjectRow): boolean => run !== null && approvalNotCounted(run, latestOf(r), rules);
   const fails = rows.filter((r) => isFail(r.verdict)).map((r) => ({ ...objectRef(r, lang), decision: null }));
   const reviews = rows
-    .filter((r) => r.verdict === "review" && decisionOf(r) !== "approved")
-    .map((r) => ({ ...objectRef(r, lang), decision: decisionOf(r) }));
+    .filter((r) => r.verdict === "review" && (decisionOf(r) !== "approved" || uncounted(r)))
+    .map((r) => ({ ...objectRef(r, lang), decision: decisionOf(r), ...(uncounted(r) ? { approval_not_counted: true as const } : {}) }));
   return [...fails, ...reviews];
 }
 
@@ -220,8 +225,8 @@ export async function agentGateStatus(deps: AgentDeps, q: AgentIssueQuery, lang:
   const checked = await checkedIssue(deps, q, lang);
   if (!checked.ok) return checked.answer;
   return guarded(deps, "gate-status", { issueKey: checked.key }, lang, async () => {
-    const { run, rows, decisions, gate } = await readCurrentRun(deps, checked.issue);
-    const all = attention(rows, latestDecisions(decisions.filter((d) => d.runId === run?.id)), lang);
+    const { run, rows, decisions, gate, rules } = await readCurrentRun(deps, checked.issue);
+    const all = attention(run, rows, latestDecisions(decisions.filter((d) => d.runId === run?.id)), rules, lang);
     return {
       ok: true as const, issue_key: checked.key, gate: gateView(gate, lang), run: run ? runView(run, rows, lang) : null,
       attention: all.slice(0, MAX_AGENT_OBJECTS), attention_total: all.length, note: agentText(AGENT_NOTE, lang),
@@ -276,7 +281,7 @@ export async function agentObjectFindings(
   const checked = await checkedIssue(deps, q, lang);
   if (!checked.ok) return checked.answer;
   return guarded(deps, "object-findings", { issueKey: checked.key }, lang, async (): Promise<ObjectFindingsAnswer> => {
-    const { run, rows, decisions, gate } = await readCurrentRun(deps, checked.issue);
+    const { run, rows, decisions, gate, rules } = await readCurrentRun(deps, checked.issue);
     if (!run || run.status !== "done") return noFinishedRun(checked.key, gate, lang);
     const ofType = rows.filter((r) => type === null || r.objType === type);
     let matches = ofType.filter((r) => r.objName === name);
@@ -291,7 +296,7 @@ export async function agentObjectFindings(
     const result = await deps.store.getObjectResult(run.id, row.objType, row.objName);
     if (!result) return unknownObject(checked.key, rows, lang);
     const latest = latestDecisions(decisions.filter((d) => d.runId === run.id)).get(objectKey(row.objType, row.objName)) ?? null;
-    const view = toAgentObject(result, latest, lang);
+    const view = toAgentObject(result, latest, lang, approvalNotCounted(run, latest, rules));
     const ordered = failFirst(view.findings);
     const shown = ordered.slice(0, MAX_AGENT_FINDINGS);
     return {
@@ -306,16 +311,17 @@ export async function agentOpenReviews(deps: AgentDeps, q: AgentIssueQuery, lang
   const checked = await checkedIssue(deps, q, lang);
   if (!checked.ok) return checked.answer;
   return guarded(deps, "open-reviews", { issueKey: checked.key }, lang, async (): Promise<OpenReviewsAnswer> => {
-    const { run, rows, decisions, gate } = await readCurrentRun(deps, checked.issue);
+    const { run, rows, decisions, gate, rules } = await readCurrentRun(deps, checked.issue);
     if (!run || run.status !== "done") return noFinishedRun(checked.key, gate, lang);
-    const all = attention(rows, latestDecisions(decisions.filter((d) => d.runId === run.id)), lang)
+    const all = attention(run, rows, latestDecisions(decisions.filter((d) => d.runId === run.id)), rules, lang)
       .filter((o) => o.verdict === "review")
       .map((o) => ({
         type: o.type, name: o.name, decision: o.decision === "rejected" ? ("rejected" as const) : null, ...(o.unusual_name ? { unusual_name: o.unusual_name } : {}),
+        ...(o.approval_not_counted ? { approval_not_counted: true as const } : {}),
       }));
     return {
       ok: true, issue_key: checked.key, run: runMark(run), gate: gateView(gate, lang), reviews: all.slice(0, MAX_AGENT_OBJECTS), reviews_total: all.length,
-      fail_object_count: rows.filter((r) => isFail(r.verdict)).length, wave_acknowledgement_needed: gate.reason === "nothing_audited",
+      fail_object_count: rows.filter((r) => isFail(r.verdict)).length, wave_acknowledgement_needed: gate.reason === "nothing_audited" || gate.reason === "reader_warnings",
       note: agentText(AGENT_NOTE, lang),
     };
   });

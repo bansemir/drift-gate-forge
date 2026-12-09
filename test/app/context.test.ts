@@ -28,7 +28,7 @@ async function storeRun(deps: TestDeps, id: string, of: IssueRef, startedAt: str
     id, issueId: of.id, issueKey: of.key, projectId: of.projectId, status: "done", isDemo: true, demoStep: 1, startedBy: "acct-a", startedAt,
     claimedAt: startedAt, finishedAt: startedAt, config: defaultWaveConfig(), oldAttachmentId: null, newAttachmentId: null, oldName: "", newName: "",
     sha256Old: "", sha256New: "", identicalInputs: false, catalogVersion: "c", engineVersion: "e", waveVerdict: "review", auditHeader: null,
-    objectsTotal: 0, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId, recordPageUrl: null, recordNotice: "",
+    objectsTotal: 0, readerWarnings: null, errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId, recordPageUrl: null, recordNotice: "",
   };
   expect(await deps.store.createRun(run)).toEqual({ ok: true });
 }

@@ -7,7 +7,8 @@
 import type { GateReason } from "../domain/types";
 import { validatorMessage, VALIDATOR_NO_ISSUE_MESSAGE, VALIDATOR_UNREADABLE_MESSAGE } from "../domain/messages";
 import type { Deps } from "../ports";
-import { errorFields, gateForIssue } from "./common";
+import { countUncountedApprovals } from "../domain/gate";
+import { errorFields, readCurrentRun } from "./common";
 
 /** Why the answer is what it is: the gate's reason, or one of the two ways the gate could not be read. */
 export type TransitionReason = GateReason | "no_issue" | "unreadable";
@@ -29,7 +30,7 @@ function logSafely(deps: Deps, event: string, fields: Record<string, string>): v
  * cleared gate. `issueKey` is for the log only. `projectId` is the work item's project now, when the
  * caller knows it (the validator reads it with the key): its "Allow demo runs" decides for a demo run
  * (final fix wave, I1), so that moving a work item out of a project does not take a demo run's
- * clearance into one that switched demo runs off; without it, the run's project decides.
+ * clearance into one that switched demo runs off; without it (Jira's answer carried none, or the caller gave none: this is the validator's path, which always asks), the run's project decides the other settings and independent approval counts as on.
  */
 export async function transitionCheck(deps: Deps, issueId: string | null, issueKey = "", projectId: string | null = null): Promise<TransitionCheck> {
   if (issueId === null || issueId === "") {
@@ -37,8 +38,8 @@ export async function transitionCheck(deps: Deps, issueId: string | null, issueK
     return { result: false, errorMessage: VALIDATOR_NO_ISSUE_MESSAGE, reason: "no_issue" };
   }
   try {
-    const gate = await gateForIssue(deps, { id: issueId, projectId });
-    const message = validatorMessage(gate);
+    const { gate, run, rows, decisions, rules } = await readCurrentRun(deps, projectId !== null && projectId !== "" ? { id: issueId, projectId } : { id: issueId, projectUnknown: true });
+    const message = validatorMessage(gate, run === null ? 0 : countUncountedApprovals(run, rows, decisions, rules));
     return message === null ? { result: true, reason: gate.reason } : { result: false, errorMessage: message, reason: gate.reason };
   } catch (err) {
     logSafely(deps, "transition_check_failed", { issueId, issueKey, ...errorFields(err) });

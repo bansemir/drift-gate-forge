@@ -116,7 +116,7 @@ async function carryDecisions(deps: Deps, run: Run, results: readonly ObjectResu
 function failedFinish(code: RunErrorCode, finishedAt: string, en?: string, de?: string): FinishPatch {
   const p = failPatch(code, finishedAt);
   return {
-    status: "failed", finishedAt, sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null, objectsTotal: null,
+    status: "failed", finishedAt, sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null, objectsTotal: null, readerWarnings: null,
     errorCode: p.errorCode, errorEn: en ?? p.errorEn, errorDe: de ?? p.errorDe,
   };
 }
@@ -194,6 +194,17 @@ function nameTooLong(o: ObjectAudit, finishedAt: string): FinishPatch {
   );
 }
 
+/**
+ * How many of the wave's serializer warnings are the archive reader's own (the fix round of 2026-12,
+ * handoff 8.2 rule 1). The engine builds the list as the reader's warnings of both sides first and then one
+ * note per entry of each object's `format_drift` (pipeline.ts), so the count is the list's length less those
+ * notes: by structure, not by the wording of a warning.
+ */
+export function readerWarningCount(wave: Pick<WaveAudit, "objects" | "footer">): number {
+  const notes = wave.objects.reduce((sum, o) => sum + o.format_drift.length, 0);
+  return Math.max(0, wave.footer.serializer_warnings_en.length - notes);
+}
+
 /** The audit of a claimed run. Throws only for what is not an input error (the caller's internal_error). */
 async function auditClaimed(deps: Deps, run: Run): Promise<Outcome> {
   const archives = await obtainArchives(deps, run);
@@ -233,7 +244,7 @@ async function auditClaimed(deps: Deps, run: Run): Promise<Outcome> {
   return {
     patch: {
       status: "done", finishedAt, sha256Old, sha256New, identicalInputs: sha256Old === sha256New, waveVerdict: wave.wave_verdict,
-      auditHeader: header.header, objectsTotal: wave.stats.objects_total, errorCode: null, errorEn: "", errorDe: "",
+      auditHeader: header.header, objectsTotal: wave.stats.objects_total, readerWarnings: readerWarningCount(wave), errorCode: null, errorEn: "", errorDe: "",
     },
     results,
   };

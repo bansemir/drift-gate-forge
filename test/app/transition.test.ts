@@ -59,7 +59,7 @@ describe("transitionCheck", () => {
     const d = (await startDemoRun(done, alice, issue)) as { runId: string };
     await done.store.claimRun(d.runId, done.clock.now());
     await done.store.finishRun(d.runId, {
-      status: "failed", finishedAt: done.clock.now(), sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null, objectsTotal: null,
+      status: "failed", finishedAt: done.clock.now(), sha256Old: "", sha256New: "", identicalInputs: false, waveVerdict: null, auditHeader: null, objectsTotal: null, readerWarnings: null,
       errorCode: "invalid_zip", errorEn: "x", errorDe: "x",
     });
     expect(await transitionCheck(done, issue.id)).toEqual(blockedWith(failed, "run_failed"));
@@ -70,7 +70,7 @@ describe("transitionCheck", () => {
     const r = (await startDemoRun(deps, alice, issue)) as { runId: string };
     await deps.store.claimRun(r.runId, deps.clock.now());
     await deps.store.finishRun(r.runId, {
-      status: "done", finishedAt: deps.clock.now(), sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "pass", auditHeader: null, objectsTotal: 0,
+      status: "done", finishedAt: deps.clock.now(), sha256Old: "a", sha256New: "b", identicalInputs: false, waveVerdict: "pass", auditHeader: null, objectsTotal: 0, readerWarnings: null,
       errorCode: null, errorEn: "", errorDe: "",
     });
     const check = await transitionCheck(deps, issue.id);

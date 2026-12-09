@@ -14,7 +14,7 @@ import type { Finding } from "../../src/engine";
 import {
   attachmentLabel, attachmentPath, browsePath, decideArea, inputValue, sizeList, decisionState, demoSteps, errorKey, findingCounts, findingDocs, gateLine, isActive,
   independentApprovalLine, locationText, notCompared, objectSubline, phaseOf, RECORD_MAX_POLLS, recordRefusalKey, recordWaitStep, refusalKey, runErrorText,
-  readOnPress, recordConfluenceKey, runLines, shownNotices, startOnPress, startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally, waveAckArea,
+  readOnPress, recordConfluenceKey, runLines, shownNotices, startOnPress, startPayload, summaryLines, verdictAppearance, verdictKey, verdictTally, waveAckArea, notCountedLine, historyDecisionNote, acknowledgedAppearance,
   RECORD_NOTICES, recordNoticeKey, recordPageLink, contextView, CONTEXT_TEXTS, siteLink, carriedText, recordFileName, shortRunId, selfApprovalText,
 } from "../../src/frontend/panel/view";
 import { fakeConfluence, fakeSearch } from "../../src/app/testing/fakes";
@@ -595,19 +595,56 @@ describe("the independent-approval line under the objects (final fix wave, M9)",
   });
 });
 
+describe("approvals that do not count (fix round of 2026-12, G2)", () => {
+  const objs = (flags: boolean[]) => flags.map((f, i) => ({ objName: `Z${i}`, verdict: "review" as const, decision: "approved", approvalNotCounted: f }));
+  test("the line under the table counts the rows and the acknowledgement, in both languages, and is absent without any", () => {
+    expect(notCountedLine({ objects: objs([false, false]), waveAck: null }, t)).toBeNull();
+    expect(notCountedLine({ objects: objs([true, false, true]), waveAck: null }, t))
+      .toBe("2 approval(s) by the person who started the run do not count while independent approval is on.");
+    expect(notCountedLine({ objects: objs([true]), waveAck: { approvalNotCounted: true } }, tde)).toMatch(/^2 Freigabe\(n\)/);
+    expect(notCountedLine({ objects: [], waveAck: { approvalNotCounted: true } }, t)).toMatch(/^1 approval/);
+  });
+  test("a history entry marks an approval that was a self-approval, and nothing else", () => {
+    expect(historyDecisionNote({ decision: "approved", selfApproval: true }, t)).toBe(t("decision.self"));
+    expect(historyDecisionNote({ decision: "approved", selfApproval: false }, t)).toBeNull();
+    expect(historyDecisionNote({ decision: "rejected", selfApproval: true }, t)).toBeNull();
+    expect(historyDecisionNote({ decision: null, selfApproval: false }, t)).toBeNull();
+  });
+  test("an acknowledged run of either kind looks like information, an unacknowledged one like a warning", () => {
+    for (const n of ["notice.acknowledged", "notice.acknowledged_reader_warnings"]) expect(acknowledgedAppearance(n)).toBe("information");
+    for (const n of ["notice.nothing_audited", "notice.reader_warnings"]) expect(acknowledgedAppearance(n)).toBe("warning");
+  });
+});
+
 describe("the acknowledgement of a run that audited nothing (final fix wave, M2)", () => {
   const ok = { ok: true } as const;
   test("before: the call to action and the controls, or the refusal; after: the short acknowledged state and the decision's line", () => {
-    expect(waveAckArea({ decision: null, decide: ok })).toEqual({ notice: "notice.nothing_audited", decisionLine: false, controls: true, refusal: null });
+    expect(waveAckArea({ decision: null, decide: ok })).toEqual({ notice: "notice.nothing_audited", decisionLine: false, controls: true, refusal: null, notCounted: false });
     expect(waveAckArea({ decision: null, decide: { ok: false, reason: "not_permitted" } })).toEqual({
-      notice: "notice.nothing_audited", decisionLine: false, controls: false, refusal: "refuse.not_permitted",
+      notice: "notice.nothing_audited", decisionLine: false, controls: false, refusal: "refuse.not_permitted", notCounted: false,
     });
-    expect(waveAckArea({ decision: "approved", decide: ok })).toEqual({ notice: "notice.acknowledged", decisionLine: true, controls: false, refusal: null });
+    expect(waveAckArea({ decision: "approved", decide: ok })).toEqual({ notice: "notice.acknowledged", decisionLine: true, controls: false, refusal: null, notCounted: false });
     expect(waveAckArea({ decision: "approved", decide: { ok: false, reason: "independent_approval_required" } })).toEqual({
-      notice: "notice.acknowledged", decisionLine: true, controls: false, refusal: null,
+      notice: "notice.acknowledged", decisionLine: true, controls: false, refusal: null, notCounted: false,
     });
     // a rejected acknowledgement (the API allows it) shows its line and the call to action again
-    expect(waveAckArea({ decision: "rejected", decide: ok })).toEqual({ notice: "notice.nothing_audited", decisionLine: true, controls: true, refusal: null });
+    expect(waveAckArea({ decision: "rejected", decide: ok })).toEqual({ notice: "notice.nothing_audited", decisionLine: true, controls: true, refusal: null, notCounted: false });
+  });
+  test("a run whose reader reported warnings has its own notices; an approval the gate does not count is no acknowledgement (fix round of 2026-12)", () => {
+    expect(waveAckArea({ kind: "reader_warnings", decision: null, decide: ok })).toEqual({
+      notice: "notice.reader_warnings", decisionLine: false, controls: true, refusal: null, notCounted: false,
+    });
+    expect(waveAckArea({ kind: "reader_warnings", decision: "approved", decide: ok })).toMatchObject({ notice: "notice.acknowledged_reader_warnings", controls: false });
+    expect(waveAckArea({ kind: "reader_warnings", decision: "approved", approvalNotCounted: true, decide: ok })).toEqual({
+      notice: "notice.reader_warnings", decisionLine: true, controls: true, refusal: null, notCounted: true,
+    });
+    expect(waveAckArea({ kind: "nothing_audited", decision: "approved", approvalNotCounted: true, decide: { ok: false, reason: "independent_approval_required" } })).toMatchObject({
+      notice: "notice.nothing_audited", controls: false, refusal: "refuse.independent_approval_required", notCounted: true,
+    });
+    for (const k of ["notice.reader_warnings", "notice.acknowledged_reader_warnings", "decision.not_counted", "gate.reader_warnings"]) {
+      expect(t(k), k).not.toMatch(/^<</);
+      expect(tde(k), k).not.toMatch(/^<</);
+    }
   });
   test("the acknowledged notice names no time and no person: the decision's line shows both", () => {
     expect(t("notice.acknowledged")).not.toMatch(/\{|by$/);

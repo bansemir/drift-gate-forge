@@ -20,7 +20,7 @@ import { demoRun, recordScenarios, storedRun, unknownObject } from "../helpers/r
 // (the page holds what the reference report holds), F3 (XML safety, proved by a parser) and F4 (the
 // page is budgeted as the request that writes it, with two fallbacks and no page as the last).
 
-const ALLOWED: RecordOptions = { rules: { demoRunsAllowed: true } };
+const ALLOWED: RecordOptions = { rules: { demoRunsAllowed: true, independentApproval: true } };
 const CONTROL = "\u0001";
 const ELLIPSIS = "\u2026";
 
@@ -47,7 +47,7 @@ const run: Run = {
   startedBy: "acc-alice", startedAt: "2026-12-01T10:00:00.000Z", claimedAt: null, finishedAt: "2026-12-01T10:00:05.000Z",
   config: { ...defaultWaveConfig(), wave_name: "Wave <3> & co" }, oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip",
   sha256Old: audit.footer.input_sha256_old, sha256New: audit.footer.input_sha256_new, identicalInputs: false, catalogVersion: "2026-08-17.1",
-  engineVersion: "0.1.0", waveVerdict: audit.wave_verdict, auditHeader: headerOf(audit), objectsTotal: audit.objects.length,
+  engineVersion: "0.1.0", waveVerdict: audit.wave_verdict, auditHeader: headerOf(audit), objectsTotal: audit.objects.length, readerWarnings: null,
   errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "",
 };
 const objects = resultsOf(run.id, audit.objects);
@@ -205,8 +205,11 @@ describe("one record model under the Markdown record and the page (F1)", () => {
     // changed (catalog version in the footer, DR-OBJ-002 on the demo's new class), the record code
     // did not. Pinned again for reference d4a0ea1: the engine report's two "Verify before acceptance"
     // lines (vor_abnahme_sap_roadmap, vor_abnahme_onapsis) are worded without third parties; with the
-    // previous pin and the old texts the digest was unchanged by the re-recorded corpus.
-    expect(h.digest("hex")).toBe("aa82a87663a2a0ebc5bf770078f5f745567586afd0b7b730ac56aacc7b357a66");
+    // previous pin and the old texts the digest was unchanged by the re-recorded corpus. Pinned again for
+    // the fix round of 2026-12: the wave acknowledgement's row reads "Run acknowledged (nothing audited, or
+    // archive reader warnings)" (and the German one) since the acknowledgement also covers reader warnings;
+    // with that one text restored the digest was the previous one, so nothing else in the 23 records changed.
+    expect(h.digest("hex")).toBe("5bdbcb52d677e70ddf64d12ed33236d6d7b5356226082dc5d1d5701ed08a797b");
   });
 
   test("the page and the Markdown say the same: every notice, the gate line, the decisions' notes, the honesty boundary and the trademark line", async () => {
@@ -244,10 +247,10 @@ describe("one record model under the Markdown record and the page (F1)", () => {
     const s = await storedRun(deps, runId);
     const on = parse(pageOf(s.run, s.objects, s.decisions, "en").body);
     expect(on.macros[0]).toEqual({ name: "status", params: { colour: "Green", title: "CLEARED" } });
-    const off = parse(pageOf(s.run, s.objects, s.decisions, "en", { rules: { demoRunsAllowed: false } }).body);
+    const off = parse(pageOf(s.run, s.objects, s.decisions, "en", { rules: { demoRunsAllowed: false, independentApproval: true } }).body);
     expect(off.macros[0]).toEqual({ name: "status", params: { colour: "Red", title: "BLOCKED" } });
     expect(off.text).toContain("The run is a demo run, and demo runs are switched off for this project.");
-    expect(buildRecordMarkdown(s.run, s.objects, s.decisions, "en", { rules: { demoRunsAllowed: false } })).toContain("**BLOCKED.** The run is a demo run");
+    expect(buildRecordMarkdown(s.run, s.objects, s.decisions, "en", { rules: { demoRunsAllowed: false, independentApproval: true } })).toContain("**BLOCKED.** The run is a demo run");
   });
 });
 

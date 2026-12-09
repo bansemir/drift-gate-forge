@@ -1,7 +1,11 @@
 // The gate (spec 5.3 item 5, with the rules of handoff 8.2 that the engine leaves to the app): cleared
 // when the issue's latest run is done, its stored rows agree with its own figures, it is no demo run
 // while the project does not allow demo runs, it audited something, it has no FAIL object and every
-// REVIEW object's latest decision is "approved"; none before any run; blocked otherwise. The app's
+// REVIEW object's latest decision is "approved"; none before any run; blocked otherwise. Two rules of the
+// fix round after the reality check of 2026-12-09 on top: a run whose archive reader left files out or
+// could not read them (handoff 8.2 rule 1) needs the wave acknowledgement as a run that audited nothing
+// does, and, with independent approval on in the work item's project now, an approval by the person who
+// started the run does not count. The app's
 // store is the truth; the issue property aiGate only mirrors this state.
 import type { ObjType } from "../../engine";
 import { runIsStale } from "./inputs";
@@ -47,10 +51,50 @@ export function latestDecisions(decisions: readonly Decision[]): Map<string, Dec
 /**
  * What the gate needs to know besides the run, its rows and its decisions. `demoRunsAllowed`: the
  * project's setting "Allow demo runs" (final fix wave, I1, ruling P23); while it is off, a demo run
- * never clears the gate. The readers pass it in (usecases/common.ts readCurrentRun), so that there is
- * one gate computation.
+ * never clears the gate. `independentApproval`: the project's setting of that name, read at gate time (a
+ * value other than `false` counts as on, fail closed): while it is on, an approval by the person who
+ * started a run (not the demo run) does not count. The readers pass both in (usecases/common.ts
+ * readCurrentRun), so that there is one gate computation.
  */
-export interface GateRules { demoRunsAllowed: boolean }
+export interface GateRules { demoRunsAllowed: boolean; independentApproval: boolean }
+
+/** Whether the rules demand independent approval for `run` (the demo run is exempt, as in checkDecide). */
+export const requiresIndependentApproval = (run: Pick<Run, "isDemo">, rules: GateRules): boolean => rules.independentApproval !== false && !run.isDemo;
+
+/**
+ * Whether `d` is an approval that does not count under independent approval: made by the person who
+ * started `run` (checkDecide's own test of a self-approval), or flagged a self-approval when it was made
+ * (so a decision carried over from an earlier run keeps that mark, as carryOver.ts reads it). The stored
+ * decision is not changed; the gate only does not count it.
+ */
+export function approvalNotCounted(run: Pick<Run, "isDemo" | "startedBy">, d: Pick<Decision, "decision" | "accountId" | "selfApproval"> | undefined | null, rules: GateRules): boolean {
+  return d?.decision === "approved" && requiresIndependentApproval(run, rules) && (d.accountId === run.startedBy || d.selfApproval === true);
+}
+
+/** Whether the latest decision `d` is an approval that counts for `run` under `rules`. */
+export const approves = (run: Pick<Run, "isDemo" | "startedBy">, d: Decision | undefined | null, rules: GateRules): boolean =>
+  d?.decision === "approved" && !approvalNotCounted(run, d, rules);
+
+/**
+ * How many approvals the gate does not count for `run`: the REVIEW objects whose latest decision is an
+ * approval that does not count (approvalNotCounted), and the wave acknowledgement when its latest decision
+ * is one. The validator's message says it, so that a person who sees open reviews knows why.
+ */
+export function countUncountedApprovals(run: Pick<Run, "id" | "isDemo" | "startedBy">, objects: readonly ObjectRow[], decisions: readonly Decision[], rules: GateRules): number {
+  const latest = latestDecisions(decisions.filter((d) => d.runId === run.id));
+  let n = approvalNotCounted(run, latest.get(WAVE_ACK_KEY), rules) ? 1 : 0;
+  for (const o of objects) {
+    if (o.verdict === "review" && approvalNotCounted(run, latest.get(objectKey(o.objType, o.objName)), rules)) n += 1;
+  }
+  return n;
+}
+
+/**
+ * Whether the run's archive reader reported warnings that are not format-drift notes (Run.readerWarnings;
+ * null, a run stored before the count, is none). Together with "nothing audited" this is what needs the
+ * wave-level acknowledgement (handoff 8.2 rule 1).
+ */
+export const hasReaderWarnings = (run: Pick<Run, "readerWarnings">): boolean => (run.readerWarnings ?? 0) > 0;
 
 /**
  * Whether a done run's stored rows agree with the run's own figures (final fix wave, M16: the gate
@@ -68,7 +112,10 @@ export function rowsAgreeWithRun(run: Pick<Run, "objectsTotal" | "waveVerdict">,
 /**
  * The gate state of the issue whose latest run is `run`, from that run's object rows and decisions,
  * under `rules`. The reason is the first that applies, in the order of GateReason; the counts are
- * those of the rows in every blocked state of a done run. Only decisions made in `run` count. A run
+ * those of the rows in every blocked state of a done run. Only decisions made in `run` count; under
+ * `rules.independentApproval` an approval by the person who started the run does not (approvalNotCounted),
+ * and a run with reader warnings (hasReaderWarnings) needs the wave acknowledgement like one that audited
+ * nothing (`reader_warnings`, after `nothing_audited`). A run
  * status, verdict or decision outside the types blocks the gate (fail closed). Apply effectiveRun
  * first, so that a run that never reported back counts as failed.
  */
@@ -91,15 +138,15 @@ export function computeGate(run: Run | null, objects: readonly ObjectRow[], deci
       continue;
     }
     const d = latest.get(objectKey(o.objType, o.objName));
-    if (d?.decision === "approved") continue;
+    if (approves(run, d, rules)) continue;
     if (d?.decision === "rejected") rejected += 1;
     else openReviews += 1;
   }
   if (!rowsAgreeWithRun(run, objects)) return state("run_inconsistent", fails, rejected, openReviews);
   if (run.isDemo && rules.demoRunsAllowed !== true) return state("demo_disabled", fails, rejected, openReviews);
-  if (!auditedSomething(objects) && latest.get(WAVE_ACK_KEY)?.decision !== "approved") {
-    return state("nothing_audited", fails, rejected, openReviews);
-  }
+  const acknowledged = approves(run, latest.get(WAVE_ACK_KEY), rules);
+  if (!auditedSomething(objects) && !acknowledged) return state("nothing_audited", fails, rejected, openReviews);
+  if (hasReaderWarnings(run) && !acknowledged) return state("reader_warnings", fails, rejected, openReviews);
   if (fails > 0) return state("fail_objects", fails, rejected, openReviews);
   if (rejected > 0) return state("review_rejected", fails, rejected, openReviews);
   if (openReviews > 0) return state("reviews_open", fails, rejected, openReviews);

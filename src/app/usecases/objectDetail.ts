@@ -7,9 +7,10 @@ import { DOC_REFERENCES } from "../../engine";
 import type { Finding, ObjType } from "../../engine";
 import { checkDecide } from "../domain/decisions";
 import type { DecideRefusal } from "../domain/decisions";
-import { effectiveRun } from "../domain/gate";
+import { approvalNotCounted, effectiveRun } from "../domain/gate";
 import type { Actor, Decision, IssueRef, ObjectResult } from "../domain/types";
 import type { Deps, HistoryEntry } from "../ports";
+import { gateRulesOf, projectBasisOf } from "./common";
 import { listHistory, suggestedReviewer } from "./history";
 
 /** One documentation reference of the engine's catalog (`DOC_REFERENCES`), as the panel links it. */
@@ -25,6 +26,8 @@ export interface ObjectDetail {
   docs: DocLink[];
   /** The object's decisions in this run, the latest last. */
   decisions: Decision[];
+  /** The ids of those decisions that are approvals the gate does not count (independent approval is on and the person started the run; fix round of 2026-12, G2). */
+  notCounted: string[];
   /**
    * listHistory without this run, newest first, each item marked demo or not: only the work items the
    * reader may browse (this one, and others checked as the user; security fix, plan 2, Task 7).
@@ -66,10 +69,13 @@ export async function getObjectDetail(
   if (!object) return null;
   // the run belongs to the work item, so the work item has a latest run; without one, fail closed (superseded)
   const check = checkDecide(actor, run, latest?.id ?? "", object, settings);
+  const rules = gateRulesOf(settings, projectBasisOf(issue));
+  const own = decisions.filter((d) => d.objType === object.objType && d.objName === object.objName);
   return {
     object,
     docs: docLinks(object.audit),
-    decisions: decisions.filter((d) => d.objType === object.objType && d.objName === object.objName),
+    decisions: own,
+    notCounted: own.filter((d) => approvalNotCounted(run, d, rules)).map((d) => d.id),
     history,
     suggestedReviewer: suggestedReviewer(history),
     decide: check.ok ? { ok: true } : { ok: false, reason: check.reason },

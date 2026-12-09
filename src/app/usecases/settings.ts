@@ -82,8 +82,10 @@ async function setSetting(deps: Deps, isProjectAdmin: boolean, projectId: string
 }
 
 /**
- * Independent approval of the project set to `on` by a person who administers it. Changing it changes
- * no gate: it decides who may decide from now on, and decisions already made stand as recorded.
+ * Independent approval of the project set to `on` by a person who administers it. Decisions already
+ * made are not rewritten, but the gate reads the setting each time it is computed (fix round of 2026-12,
+ * G2): while it is on, an approval by the person who started the run does not count, so switching it on
+ * can block a work item that was cleared, and switching it off counts such approvals again.
  */
 export function setIndependentApproval(deps: Deps, isProjectAdmin: boolean, projectId: string, on: boolean): Promise<SetSettingResult> {
   return setSetting(deps, isProjectAdmin, projectId, "independentApproval", on);

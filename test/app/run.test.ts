@@ -113,7 +113,7 @@ describe("start", () => {
       id: r.runId, issueId: "10001", issueKey: "SAP-1", projectId: "10000", status: "queued", isDemo: false, demoStep: null,
       startedBy: "alice", startedAt: "2026-12-01T10:00:00.000Z", claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
       oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip", sha256Old: "", sha256New: "", identicalInputs: false,
-      catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null, objectsTotal: null,
+      catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null, objectsTotal: null, readerWarnings: null,
       errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "",
     });
   });
@@ -456,7 +456,7 @@ describe("execute", () => {
     const { deps, runId } = await started({ "1": pair.old, "2": pair.new });
     expect(await executeRun(deps, runId)).toBe("failed");
     expect(await deps.store.getRun(runId)).toMatchObject({
-      status: "failed", waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: "result_too_large",
+      status: "failed", waveVerdict: null, auditHeader: null, objectsTotal: null, readerWarnings: null, errorCode: "result_too_large",
       errorEn: `${RUN_ERROR_ACTIONS.result_too_large.en} Object: PROG ZBIG.`, errorDe: `${RUN_ERROR_ACTIONS.result_too_large.de} Objekt: PROG ZBIG.`,
     });
     expect(await deps.store.listObjectRows(runId)).toEqual([]);
@@ -475,7 +475,7 @@ describe("execute", () => {
     expect(await executeRun(deps, runId)).toBe("failed");
     const text = RUN_ERROR_ACTIONS.object_name_too_long;
     expect(await deps.store.getRun(runId)).toMatchObject({
-      status: "failed", waveVerdict: null, auditHeader: null, objectsTotal: null, errorCode: "object_name_too_long",
+      status: "failed", waveVerdict: null, auditHeader: null, objectsTotal: null, readerWarnings: null, errorCode: "object_name_too_long",
       errorEn: `${text.en} Object: UNKNOWN src/${"a".repeat(76)}\u2026 (1025 characters, at most 1024).`,
       errorDe: `${text.de} Objekt: UNKNOWN src/${"a".repeat(76)}\u2026 (1025 Zeichen, h\u00f6chstens 1024).`,
     });

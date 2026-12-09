@@ -81,9 +81,17 @@ export const RUN_ERROR_ACTIONS: Readonly<Record<RunErrorCode, Readonly<{ en: str
 
 /**
  * The workflow validator's error message for a gate that is not cleared, or null when it is. English
- * only: the validator's payload carries neither the user nor a locale (ruling F24).
+ * only: the validator's payload carries no locale (ruling F24). Since Atlassian's documentation of 2026-12-01 it carries the
+ * account id of the user making the transition, which the app does not use; it still carries no language.
  */
-export function validatorMessage(gate: GateState): string | null {
+export function validatorMessage(gate: GateState, uncountedApprovals = 0): string | null {
+  const base = validatorBaseMessage(gate);
+  if (base === null || !(uncountedApprovals > 0)) return base;
+  // the reason an object the starter approved is still open (fix round of 2026-12, G2); English only, as the message
+  return `${base} ${uncountedApprovals} approval(s) by the person who started the run do not count while independent approval is on; another person has to approve.`;
+}
+
+function validatorBaseMessage(gate: GateState): string | null {
   switch (gate.reason) {
     case "cleared":
       return null;
@@ -99,6 +107,8 @@ export function validatorMessage(gate: GateState): string | null {
       return "Drift Gate: the last acceptance run is a demo run, and demo runs are switched off for this project. Start a run on your own archives.";
     case "nothing_audited":
       return "Drift Gate: the last acceptance run audited no object. Open the Drift Gate panel on this work item: check the archives, or acknowledge the run.";
+    case "reader_warnings":
+      return "Drift Gate: the archive reader left files out or could not read them, so code in them was not audited, and nobody has acknowledged that. Open the Drift Gate panel on this work item: check the archives, or acknowledge the run.";
     case "fail_objects":
     case "review_rejected":
     case "reviews_open":

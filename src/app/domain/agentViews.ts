@@ -32,6 +32,12 @@ export interface AgentObject {
   /** Present (true) only when the object name was not abapGit-shaped and `name` is the placeholder. */
   unusual_name?: true;
   /**
+   * Present (true) only when the decision is an approval that the gate does not count: independent approval
+   * is on in the work item's project and the person who started the run made it (fix round of 2026-12, G2).
+   * The object is an open review then, whatever `decision` says.
+   */
+  approval_not_counted?: true;
+  /**
    * Present only when the object's decision was carried over from an earlier run (plan 3, Task 5,
    * ruling F14, its optional item): the id of the run the person made it in.
    */
@@ -151,10 +157,10 @@ export const agentChange = (type: ObjType, change: ObjectChange): AgentChange =>
 /**
  * An object as the agent sees it. `d` is the object's latest decision in the result's run (or null); a
  * decision of another run, type or object is not this object's and counts as none (fail closed). The
- * decision's comment is never part of the view. The name passes through agentName, the change through
+ * decision's comment is never part of the view. `approvalNotCounted`: the gate does not count that decision. The name passes through agentName, the change through
  * agentChange.
  */
-export function toAgentObject(o: ObjectResult, d: Decision | null, lang: Language): AgentObject {
+export function toAgentObject(o: ObjectResult, d: Decision | null, lang: Language, approvalNotCounted = false): AgentObject {
   const own = d !== null && d.runId === o.runId && d.objType === o.objType && d.objName === o.objName ? d : null;
   const { name, unusual_name } = agentName(o.objType, o.objName, lang);
   return {
@@ -162,6 +168,7 @@ export function toAgentObject(o: ObjectResult, d: Decision | null, lang: Languag
     findings: o.audit.findings.map((f) => toAgentFinding(f, lang)),
     ...(unusual_name ? { unusual_name } : {}),
     ...(own !== null && own.carriedFrom !== null && own.carriedFrom !== "" ? { carried_over_from_run: own.carriedFrom } : {}),
+    ...(own !== null && approvalNotCounted ? { approval_not_counted: true as const } : {}),
   };
 }
 
@@ -221,6 +228,10 @@ export const GATE_REASON_TEXTS: Readonly<Record<GateReason, AgentText>> = {
     en: "The run audited no object. A person has to check the archives, or acknowledge the run in the Drift Gate panel.",
     de: "Der Lauf hat kein Objekt gepr\u00fcft. Eine Person muss die Archive pr\u00fcfen oder den Lauf im Drift-Gate-Panel best\u00e4tigen.",
   },
+  reader_warnings: {
+    en: "The archive reader left files out or could not read them, so the code in them was not audited. A person has to check the archives, or acknowledge the run in the Drift Gate panel.",
+    de: "Der Archivleser hat Dateien ausgelassen oder nicht lesen k\u00f6nnen, daher wurde der Code darin nicht gepr\u00fcft. Eine Person muss die Archive pr\u00fcfen oder den Lauf im Drift-Gate-Panel best\u00e4tigen.",
+  },
   fail_objects: {
     en: "At least one object has the verdict FAIL. A FAIL cannot be approved: it is resolved only by a new run with corrected code.",
     de: "Mindestens ein Objekt hat das Urteil FAIL. Ein FAIL kann nicht freigegeben werden: Es wird nur durch einen neuen Lauf mit korrigiertem Code aufgel\u00f6st.",
@@ -230,8 +241,8 @@ export const GATE_REASON_TEXTS: Readonly<Record<GateReason, AgentText>> = {
     de: "Eine Person hat mindestens ein REVIEW-Objekt abgelehnt. Das Gate bleibt gesperrt, bis eine Person es im Drift-Gate-Panel freigibt oder ein neuer Lauf gestartet wird.",
   },
   reviews_open: {
-    en: "At least one REVIEW object waits for a decision by a person in the Drift Gate panel.",
-    de: "Mindestens ein REVIEW-Objekt wartet auf die Entscheidung einer Person im Drift-Gate-Panel.",
+    en: "At least one REVIEW object waits for a decision by a person in the Drift Gate panel. While independent approval is on, an approval by the person who started the run does not count, so such an object is open until another person approves it.",
+    de: "Mindestens ein REVIEW-Objekt wartet auf die Entscheidung einer Person im Drift-Gate-Panel. Solange die unabh\u00e4ngige Freigabe an ist, z\u00e4hlt eine Freigabe durch die Person, die den Lauf gestartet hat, nicht; ein solches Objekt bleibt offen, bis eine andere Person es freigibt.",
   },
   cleared: {
     en: "Cleared: every object passed or was approved by a person. This is the result of a deterministic heuristic audit with REVIEW escalation, not a proof of correctness.",

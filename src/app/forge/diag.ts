@@ -509,7 +509,7 @@ async function costCheck(env: DiagEnv, context: DiagContext, shape: unknown) {
     id: runId, issueId: runId, issueKey: "COST-1", projectId: `${COST_PREFIX}project`, status: "queued", isDemo: true, demoStep: 1,
     startedBy: str(context.accountId) ?? "diag", startedAt: now, claimedAt: null, finishedAt: null, config: defaultWaveConfig(),
     oldAttachmentId: null, newAttachmentId: null, oldName: `${id}-old.zip`, newName: `${id}-new.zip`, sha256Old: "", sha256New: "",
-    identicalInputs: false, catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null, objectsTotal: null,
+    identicalInputs: false, catalogVersion: CATALOG_VERSION, engineVersion: ENGINE_VERSION, waveVerdict: null, auditHeader: null, objectsTotal: null, readerWarnings: null,
     errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "",
   };
   const created = await deps.store.createRun(run);

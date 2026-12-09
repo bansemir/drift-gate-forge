@@ -1,5 +1,5 @@
 // A human decision on a REVIEW object, or on the wave-level acknowledgement of a run that audited
-// nothing (plan 2, Task 7; spec 5.3 items 4 and 5; ruling F1). The resolver has identified the user;
+// nothing or whose archive reader reported warnings (plan 2, Task 7; spec 5.3 items 4 and 5; ruling F1). The resolver has identified the user;
 // this use case applies the decide rules of the domain in the backend, appends the decision (the
 // store is append-only, so of two people deciding at once both decisions are kept and the latest one
 // counts), and mirrors the gate best effort (ruling F3). Approval is a human action in the panel only:
@@ -35,7 +35,8 @@ function cutComment(comment: string): string {
  *   decides nothing);
  * - `unknown_object`: the run holds no such object. The key (`"UNKNOWN"`, `""`) is the wave-level
  *   acknowledgement: it is no object, and its target is built from that run's own stored rows
- *   (waveAckTarget), so the domain admits it only when that run audited nothing;
+ *   (waveAckTarget), so the domain admits it only when that run audited nothing or its archive reader
+ *   reported warnings other than format-drift notes (handoff 8.2 rule 1);
  * - the domain's checkDecide, on the run as effectiveRun sees it: not permitted, run superseded, run
  *   not done, not a review object, independent approval required;
  * - `too_many_decisions`: the run's decisions with this one would no longer fit the read budget of
@@ -57,7 +58,7 @@ export async function decide(deps: Deps, actor: Actor, issue: IssueRef, input: D
     deps.store.latestRunForIssue(issue.id), deps.store.listObjectRows(run.id), deps.store.getSettings(issue.projectId),
   ]);
   const target = input.objType === WAVE_ACK_OBJ_TYPE && input.objName === WAVE_ACK_OBJ_NAME
-    ? waveAckTarget(run.id, rows)
+    ? waveAckTarget(run, rows)
     : rows.find((r) => r.objType === input.objType && r.objName === input.objName);
   if (!target) return { ok: false, reason: "unknown_object" };
   // the run belongs to the work item, so the work item has a latest run; without one, fail closed (superseded)

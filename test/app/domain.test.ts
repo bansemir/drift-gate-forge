@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { checkDecide, waveAckTarget } from "../../src/app/domain/decisions";
 import type { WaveAckTarget } from "../../src/app/domain/decisions";
-import { auditedSomething, computeGate, effectiveRun, latestDecisions, objectKey, rowsAgreeWithRun, staleRunCode, WAVE_ACK_KEY } from "../../src/app/domain/gate";
+import { approvalNotCounted, approves, auditedSomething, computeGate, effectiveRun, latestDecisions, objectKey, rowsAgreeWithRun, staleRunCode, WAVE_ACK_KEY } from "../../src/app/domain/gate";
 import {
   buildWaveConfig, checkDemoStart, checkMayStart, checkStart, MAX_ATTACHMENT_NAME, MAX_WAVE_NAME, MAX_ZIP_BYTES, PRODUCERS, RUN_CONSUMER_TIMEOUT_MS,
   STALE_MARGIN_MS, STALE_RUN_MS,
@@ -37,7 +37,7 @@ const run = (over: Partial<Run> = {}): Run => ({
   config: { wave_name: "wave", producer: "unknown", target_release: "pce_2023", policy_profile: "default", language: "en" },
   oldAttachmentId: "1", newAttachmentId: "2", oldName: "old.zip", newName: "new.zip",
   sha256Old: "a".repeat(64), sha256New: "b".repeat(64), identicalInputs: false,
-  catalogVersion: "2026-08-17.1", engineVersion: "0.1.0", waveVerdict: "review", auditHeader: null, objectsTotal: ROWS_GIVEN,
+  catalogVersion: "2026-08-17.1", engineVersion: "0.1.0", waveVerdict: "review", auditHeader: null, objectsTotal: ROWS_GIVEN, readerWarnings: 0,
   errorCode: null, errorEn: "", errorDe: "", recordAttachmentId: null, recordPageId: null, recordPageUrl: null, recordNotice: "", ...over,
 });
 const row = (objName: string, verdict: ObjectRow["verdict"]): ObjectRow => ({
@@ -50,9 +50,9 @@ const dec = (objName: string, decision: Decision["decision"], decidedAt: string,
 });
 const settings: Settings = { projectId: "10000", independentApproval: true, allowDemoRuns: true, confluenceSpaceId: null };
 /** The gate rules of a project that allows demo runs (the default). */
-const ALLOWED = { demoRunsAllowed: true } as const;
+const ALLOWED = { demoRunsAllowed: true, independentApproval: true } as const;
 /** computeGate under `rules` (demo runs allowed by default), the fixture's ROWS_GIVEN replaced by the number of `objects`. */
-function gateOf(r: Run | null, objects: readonly ObjectRow[], decisions: readonly Decision[], rules: { demoRunsAllowed: boolean } = ALLOWED) {
+function gateOf(r: Run | null, objects: readonly ObjectRow[], decisions: readonly Decision[], rules: { demoRunsAllowed: boolean; independentApproval: boolean } = ALLOWED) {
   return computeGate(r && r.objectsTotal === ROWS_GIVEN ? { ...r, objectsTotal: objects.length } : r, objects, decisions, rules);
 }
 const alice: Actor = { accountId: "alice", canEdit: true, canTransition: true };
@@ -217,9 +217,10 @@ describe("gate rule 1: a run clears only if it audited something (ruling F1)", (
   test("the wave-level key", () => {
     expect(WAVE_ACK_KEY).toBe("UNKNOWN:");
     expect(objectKey("UNKNOWN", "")).toBe(WAVE_ACK_KEY);
-    expect(waveAckTarget("r1", [unknownRow("src/readme")])).toEqual({ runId: "r1", objType: "UNKNOWN", objName: "", auditedSomething: false });
-    expect(waveAckTarget("r1", [row("ZCL_A", "pass")])).toEqual({ runId: "r1", objType: "UNKNOWN", objName: "", auditedSomething: true });
-    expect(waveAckTarget("r1", [])).toEqual({ runId: "r1", objType: "UNKNOWN", objName: "", auditedSomething: false });
+    expect(waveAckTarget(run(), [unknownRow("src/readme")])).toEqual({ runId: "r1", objType: "UNKNOWN", objName: "", auditedSomething: false, readerWarnings: 0 });
+    expect(waveAckTarget(run(), [row("ZCL_A", "pass")])).toEqual({ runId: "r1", objType: "UNKNOWN", objName: "", auditedSomething: true, readerWarnings: 0 });
+    expect(waveAckTarget(run({ readerWarnings: null }), [])).toEqual({ runId: "r1", objType: "UNKNOWN", objName: "", auditedSomething: false, readerWarnings: 0 });
+    expect(waveAckTarget(run({ readerWarnings: 3 }), [row("ZCL_A", "pass")])).toEqual({ runId: "r1", objType: "UNKNOWN", objName: "", auditedSomething: true, readerWarnings: 3 });
   });
 
   test("identical archives: the verdict stands without an acknowledgement, unless nothing was audited", () => {
@@ -229,13 +230,13 @@ describe("gate rule 1: a run clears only if it audited something (ruling F1)", (
   });
 
   test("the acknowledgement is decided under the rules of a review object, and only when nothing was audited", () => {
-    const nothing = waveAckTarget("r1", [unknownRow("src/readme")]);
+    const nothing = waveAckTarget(run(), [unknownRow("src/readme")]);
     expect(checkDecide(bob, run(), "r1", nothing, settings)).toEqual({ ok: true, selfApproval: false });
-    expect(checkDecide(bob, run(), "r1", waveAckTarget("r1", []), settings)).toEqual({ ok: true, selfApproval: false });
+    expect(checkDecide(bob, run(), "r1", waveAckTarget(run(), []), settings)).toEqual({ ok: true, selfApproval: false });
     expect(checkDecide({ ...bob, canEdit: false }, run(), "r1", nothing, settings)).toEqual({ ok: false, reason: "not_permitted" });
     expect(checkDecide(bob, run(), "r2", nothing, settings)).toEqual({ ok: false, reason: "run_superseded" });
     expect(checkDecide(bob, run({ status: "failed" }), "r1", nothing, settings)).toEqual({ ok: false, reason: "run_not_done" });
-    expect(checkDecide(bob, run(), "r1", waveAckTarget("r1", [row("ZCL_A", "pass")]), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
+    expect(checkDecide(bob, run(), "r1", waveAckTarget(run(), [row("ZCL_A", "pass")]), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
     expect(checkDecide(alice, run(), "r1", nothing, settings)).toEqual({ ok: false, reason: "independent_approval_required" });
     expect(checkDecide(alice, run(), "r1", nothing, { ...settings, independentApproval: false })).toEqual({ ok: true, selfApproval: true });
     expect(checkDecide(alice, run({ isDemo: true, demoStep: 1 }), "r1", nothing, settings)).toEqual({ ok: true, selfApproval: true });
@@ -244,14 +245,14 @@ describe("gate rule 1: a run clears only if it audited something (ruling F1)", (
   test("the acknowledgement is bound to its run: one built from another run's rows is refused (Task 4 review, plan 2 Task 7)", () => {
     const ofR0 = { ...unknownRow("src/readme"), runId: "r0" };
     // built for the other run, from that run's rows: the target names r0, so it is not r1's acknowledgement
-    const other = waveAckTarget("r0", [ofR0]);
+    const other = waveAckTarget(run({ id: "r0" }), [ofR0]);
     expect(other).toMatchObject({ runId: "r0", auditedSomething: false });
     expect(checkDecide(bob, run(), "r1", other, settings)).toEqual({ ok: false, reason: "not_a_review_object" });
     expect(checkDecide(bob, run({ id: "r0" }), "r0", other, settings)).toEqual({ ok: true, selfApproval: false });
     // built for this run from rows of another run, or of two runs: bound to no run (fail closed)
-    expect(waveAckTarget("r1", [ofR0])).toMatchObject({ runId: null });
-    expect(checkDecide(bob, run(), "r1", waveAckTarget("r1", [ofR0]), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
-    expect(checkDecide(bob, run(), "r1", waveAckTarget("r1", [unknownRow("src/a"), ofR0]), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
+    expect(waveAckTarget(run(), [ofR0])).toMatchObject({ runId: null });
+    expect(checkDecide(bob, run(), "r1", waveAckTarget(run(), [ofR0]), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
+    expect(checkDecide(bob, run(), "r1", waveAckTarget(run(), [unknownRow("src/a"), ofR0]), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
   });
 
   test("only waveAckTarget makes an acknowledgement target", () => {
@@ -518,17 +519,17 @@ describe("demo runs and the project's setting (final fix wave, I1, ruling P23)",
   test("while demo runs are off, a done demo run never clears; on, it clears as before", () => {
     const rows = [row("ZCL_B", "review")];
     expect(gateOf(demo(), rows, approved)).toMatchObject({ status: "cleared" });
-    expect(gateOf(demo(), rows, approved, { demoRunsAllowed: false })).toEqual({
+    expect(gateOf(demo(), rows, approved, { demoRunsAllowed: false, independentApproval: true })).toEqual({
       status: "blocked", reason: "demo_disabled", runId: "r1", waveVerdict: "review", fails: 0, rejected: 0, openReviews: 0,
     });
     // whatever its rows: the demo's own block reason comes before theirs
-    expect(gateOf(demo({ waveVerdict: "fail" }), [row("ZCL_A", "fail")], [], { demoRunsAllowed: false })).toMatchObject({ reason: "demo_disabled", fails: 1 });
+    expect(gateOf(demo({ waveVerdict: "fail" }), [row("ZCL_A", "fail")], [], { demoRunsAllowed: false, independentApproval: true })).toMatchObject({ reason: "demo_disabled", fails: 1 });
     // a run on attachments is not touched by the setting
-    expect(gateOf(run(), rows, approved, { demoRunsAllowed: false })).toMatchObject({ status: "cleared" });
+    expect(gateOf(run(), rows, approved, { demoRunsAllowed: false, independentApproval: true })).toMatchObject({ status: "cleared" });
     // a demo run that is not done is judged by its status; an inconsistent one by that first
-    expect(gateOf(demo({ status: "running" }), [], [], { demoRunsAllowed: false })).toMatchObject({ reason: "run_in_progress" });
-    expect(computeGate(demo({ objectsTotal: 9 }), rows, approved, { demoRunsAllowed: false })).toMatchObject({ reason: "run_inconsistent" });
-    expect(validatorMessage(gateOf(demo(), rows, approved, { demoRunsAllowed: false }))).toBe(
+    expect(gateOf(demo({ status: "running" }), [], [], { demoRunsAllowed: false, independentApproval: true })).toMatchObject({ reason: "run_in_progress" });
+    expect(computeGate(demo({ objectsTotal: 9 }), rows, approved, { demoRunsAllowed: false, independentApproval: true })).toMatchObject({ reason: "run_inconsistent" });
+    expect(validatorMessage(gateOf(demo(), rows, approved, { demoRunsAllowed: false, independentApproval: true }))).toBe(
       "Drift Gate: the last acceptance run is a demo run, and demo runs are switched off for this project. Start a run on your own archives.",
     );
   });
@@ -641,5 +642,104 @@ describe("the read-back budgets (final fix wave, I2 and M15)", () => {
     const header = { stats: {}, footer: { serializer_warnings_en: [], serializer_warnings_de: [] } } as unknown as Parameters<typeof panelReadBytes>[1];
     const rows = [row("ZCL_A", "review"), row("ZCL_B", "pass")];
     expect(panelReadBytes(rows, header) - panelReadBytes([], header)).toBe(jsonBytes(rows) - jsonBytes([]) + 2 * PANEL_DECISION_BYTES);
+  });
+});
+
+describe("gate rule: reader warnings need the wave acknowledgement (fix round of 2026-12, G1; handoff 8.2 rule 1)", () => {
+  const audited = [row("ZCL_A", "pass")];
+  const warned = (over: Partial<Run> = {}) => run({ waveVerdict: "pass", readerWarnings: 2, ...over });
+
+  test("a run that audited something but has reader warnings is blocked with its own reason until one acknowledgement is approved", () => {
+    expect(gateOf(warned(), audited, [])).toEqual({ status: "blocked", reason: "reader_warnings", runId: "r1", waveVerdict: "pass", fails: 0, rejected: 0, openReviews: 0 });
+    expect(gateOf(warned(), audited, [ack("approved", T1)])).toMatchObject({ status: "cleared", reason: "cleared" });
+    // the acknowledgement follows the latest-decision rule and belongs to its run
+    expect(gateOf(warned(), audited, [ack("rejected", T1)])).toMatchObject({ reason: "reader_warnings" });
+    expect(gateOf(warned(), audited, [ack("approved", T1), ack("rejected", T2)])).toMatchObject({ reason: "reader_warnings" });
+    expect(gateOf(warned(), audited, [{ ...ack("approved", T1), runId: "r0" }])).toMatchObject({ reason: "reader_warnings" });
+  });
+
+  test("format-drift notes are no reader warnings: a count of none leaves the gate as it was; a run stored before the count (null) is treated as none", () => {
+    expect(gateOf(warned({ readerWarnings: 0 }), audited, [])).toMatchObject({ status: "cleared" });
+    expect(gateOf(warned({ readerWarnings: null }), audited, [])).toMatchObject({ status: "cleared" });
+  });
+
+  test("the other rules still apply with an acknowledgement: FAIL, rejected and open reviews block, and nothing audited keeps its own reason", () => {
+    const acked = [ack("approved", T1)];
+    expect(gateOf(warned({ waveVerdict: "fail" }), [row("ZCL_F", "fail")], acked)).toMatchObject({ reason: "fail_objects" });
+    expect(gateOf(warned({ waveVerdict: "review" }), [row("ZCL_B", "review")], acked)).toMatchObject({ reason: "reviews_open" });
+    expect(gateOf(warned({ waveVerdict: "review" }), [row("ZCL_B", "review")], [...acked, dec("ZCL_B", "rejected", T1)])).toMatchObject({ reason: "review_rejected" });
+    expect(gateOf(warned({ waveVerdict: "review" }), [row("ZCL_B", "review")], [...acked, dec("ZCL_B", "approved", T1)])).toMatchObject({ status: "cleared" });
+    expect(gateOf(warned(), [], [])).toMatchObject({ reason: "nothing_audited" });
+    // without the acknowledgement the wave-level reason comes before the objects'
+    expect(gateOf(warned({ waveVerdict: "review" }), [row("ZCL_B", "review")], [])).toMatchObject({ reason: "reader_warnings", openReviews: 1 });
+  });
+
+  test("the acknowledgement target is admitted for a run with reader warnings, and for no other run that audited something", () => {
+    const target = waveAckTarget(warned(), audited);
+    expect(target).toMatchObject({ runId: "r1", auditedSomething: true, readerWarnings: 2 });
+    expect(checkDecide(bob, warned(), "r1", target, settings)).toEqual({ ok: true, selfApproval: false });
+    expect(checkDecide(alice, warned(), "r1", target, settings)).toEqual({ ok: false, reason: "independent_approval_required" });
+    expect(checkDecide(bob, run(), "r1", waveAckTarget(run(), audited), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
+    expect(checkDecide(bob, run(), "r1", waveAckTarget(run({ readerWarnings: null }), audited), settings)).toEqual({ ok: false, reason: "not_a_review_object" });
+  });
+
+  test("the validator's message adds why approvals do not count, only when some do not (English only, ruling F24)", () => {
+    const g = gateOf(run(), [row("ZCL_B", "review")], []);
+    expect(validatorMessage(g, 0)).toBe(validatorMessage(g));
+    expect(validatorMessage(g, 2)).toBe(`${validatorMessage(g)} 2 approval(s) by the person who started the run do not count while independent approval is on; another person has to approve.`);
+    expect(validatorMessage(gateOf(run(), [row("ZCL_A", "pass")], []), 3)).toBeNull();
+  });
+
+  test("the validator's message names the reader and the way out", () => {
+    const m = validatorMessage(gateOf(warned(), audited, []))!;
+    expect(m).toMatch(/^Drift Gate: /);
+    expect(m).toMatch(/archive reader/);
+    expect(m).toMatch(/acknowledge/);
+  });
+});
+
+describe("gate rule: independent approval holds at gate time (fix round of 2026-12, G2)", () => {
+  const reviews = [row("ZCL_B", "review"), row("ZCL_C", "review")];
+  const on = { demoRunsAllowed: true, independentApproval: true };
+  const off = { demoRunsAllowed: true, independentApproval: false };
+  const self = (name: string, kind: Decision["decision"] = "approved"): Decision => ({ ...dec(name, kind, T1, "alice"), selfApproval: true });
+
+  test("an approval by the person who started the run does not count while the setting is on; with it off, nothing changes", () => {
+    const ds = [self("ZCL_B"), dec("ZCL_C", "approved", T1)];
+    expect(gateOf(run(), reviews, ds, on)).toMatchObject({ status: "blocked", reason: "reviews_open", openReviews: 1 });
+    expect(gateOf(run(), reviews, ds, off)).toMatchObject({ status: "cleared" });
+    expect(gateOf(run(), reviews, [dec("ZCL_B", "approved", T1), dec("ZCL_C", "approved", T1)], on)).toMatchObject({ status: "cleared" });
+  });
+
+  test("the test is decide's own (the decider is the starter) or the stored self-approval mark; the demo run is exempt; a missing setting counts as on", () => {
+    const byStarterWithoutFlag = dec("ZCL_B", "approved", T1, "alice");
+    expect(gateOf(run(), [reviews[0]!], [byStarterWithoutFlag], on)).toMatchObject({ reason: "reviews_open" });
+    const flaggedOther = { ...dec("ZCL_B", "approved", T1, "carol"), selfApproval: true };
+    expect(gateOf(run(), [reviews[0]!], [flaggedOther], on)).toMatchObject({ reason: "reviews_open" });
+    expect(gateOf(run({ isDemo: true }), [reviews[0]!], [self("ZCL_B")], on)).toMatchObject({ status: "cleared" });
+    expect(gateOf(run(), [reviews[0]!], [self("ZCL_B")], { demoRunsAllowed: true } as unknown as typeof on)).toMatchObject({ reason: "reviews_open" });
+  });
+
+  test("a self-approval is not rewritten and counts as open, not as rejected; a self-rejection still blocks as a rejection", () => {
+    expect(gateOf(run(), [reviews[0]!], [self("ZCL_B")], on)).toMatchObject({ rejected: 0, openReviews: 1 });
+    expect(gateOf(run(), [reviews[0]!], [self("ZCL_B", "rejected")], on)).toMatchObject({ reason: "review_rejected", rejected: 1 });
+  });
+
+  test("the wave acknowledgement of the starter does not count either (decide refuses it under the setting)", () => {
+    const selfAck: Decision = { ...ack("approved", T1), accountId: "alice", selfApproval: true };
+    expect(gateOf(run({ waveVerdict: "pass" }), [], [selfAck], on)).toMatchObject({ reason: "nothing_audited" });
+    expect(gateOf(run({ waveVerdict: "pass" }), [], [selfAck], off)).toMatchObject({ status: "cleared" });
+    expect(gateOf(run({ waveVerdict: "pass", readerWarnings: 1 }), [row("ZCL_A", "pass")], [selfAck], on)).toMatchObject({ reason: "reader_warnings" });
+  });
+
+  test("approvalNotCounted and approves say the same per decision", () => {
+    const r = run();
+    expect(approvalNotCounted(r, self("ZCL_B"), on)).toBe(true);
+    expect(approvalNotCounted(r, self("ZCL_B"), off)).toBe(false);
+    expect(approvalNotCounted(r, self("ZCL_B", "rejected"), on)).toBe(false);
+    expect(approvalNotCounted(r, undefined, on)).toBe(false);
+    expect(approves(r, self("ZCL_B"), on)).toBe(false);
+    expect(approves(r, dec("ZCL_B", "approved", T1), on)).toBe(true);
+    expect(approves(r, undefined, on)).toBe(false);
   });
 });
