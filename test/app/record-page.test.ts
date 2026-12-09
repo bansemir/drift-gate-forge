@@ -209,7 +209,22 @@ describe("one record model under the Markdown record and the page (F1)", () => {
     // the fix round of 2026-12: the wave acknowledgement's row reads "Run acknowledged (nothing audited, or
     // archive reader warnings)" (and the German one) since the acknowledgement also covers reader warnings;
     // with that one text restored the digest was the previous one, so nothing else in the 23 records changed.
-    expect(h.digest("hex")).toBe("5bdbcb52d677e70ddf64d12ed33236d6d7b5356226082dc5d1d5701ed08a797b");
+    // Pinned again for catalog 2026-12-09.1 (reference round of 2026-12-09): the engine's closing sentence
+    // (disclaimer_art4) is neutral and names no regulation, the German producer label and four documentation
+    // labels changed, the catalog version moved, and the removal sentence of DR-AUTH-001 / DR-LCK-001 says
+    // "in the production code of the new export". With the data of the previous catalog (report texts, doc
+    // references, catalog version) and that one sentence restored, the digest was the previous pin, so
+    // nothing else in the 23 records changed. Pinned again for the engine version 0.2.0 (the reference's
+    // package version of that round): the footer's "App version" row and the "engine 0.2.0" line of the run
+    // data; with 0.1.0 restored the digest was 09bb7efd..., so nothing else changed.
+    // Pinned again for the reworded German closing sentence (disclaimer_art4: "einer mit KI-Unterst\u00fctzung
+    // vorgenommenen Code-\u00c4nderung", ruling R-12 of the reference): the seven German records changed on that
+    // one line; with the previous sentence restored the digest was e4b5a7e7..., so nothing else changed.
+    // Pinned again for the corpus recorded from reference 3e41469: the reference's demo archive has a fixed member
+    // timestamp now, so the bundled demo (src/app/demo/demoWave.ts, rebuilt from the corpus) has other bytes and
+    // other input hashes in the records that use it; with the previous bundled demo the digest was c60a86e8...,
+    // so nothing else changed.
+    expect(h.digest("hex")).toBe("a3c4f5e46982ba59076cc3f3d00b011ff954c054cc297bbf3fd56a82dcfaee2b");
   });
 
   test("the page and the Markdown say the same: every notice, the gate line, the decisions' notes, the honesty boundary and the trademark line", async () => {
@@ -422,7 +437,7 @@ describe("the page's content", () => {
         expect(verifyText, lang).toContain(engineText(key, lang));
         expect(verifyText, lang).not.toContain(engineText(key, other));
       }
-      // the method: the app's honesty boundary, the heuristic disclaimer, the Art. 4 sentence, the trademark line, in this order
+      // the method: the app's honesty boundary, the heuristic disclaimer, the engine's closing sentence (disclaimer_art4), the trademark line, in this order
       const method = parse(body.slice(at(x.page.method), at(x.dataHeading))).text;
       const order = [x.intro, engineText("disclaimer_heuristic", lang), engineText("disclaimer_art4", lang), x.trademark].map((t) => method.indexOf(t));
       expect(order.every((i) => i >= 0), lang).toBe(true);

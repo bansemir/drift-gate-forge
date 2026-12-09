@@ -62,7 +62,7 @@
  {
   "key": "producer_declared_label",
   "text_en": "Producer (declared)",
-  "text_de": "Produzent (deklariert)"
+  "text_de": "Erzeuger (deklariert)"
  },
  {
   "key": "wave_verdict_label",
@@ -322,7 +322,7 @@
  {
   "key": "format_drift_downgrade_marker",
   "text_en": "downgraded FAIL\u2192REVIEW",
-  "text_de": "FAIL\u2192REVIEW herabgestuft"
+  "text_de": "FEHLGESCHLAGEN\u2192PR\u00dcFEN herabgestuft"
  },
  {
   "key": "not_audited_none",
@@ -376,8 +376,8 @@
  },
  {
   "key": "disclaimer_art4",
-  "text_en": "usable as an EU-AI-Act Art. 4 evidence building block \u2014 not compliance fulfilment",
-  "text_de": "als Nachweisbaustein im Sinne von EU-AI-Act Art. 4 verwendbar \u2014 keine Compliance-Erf\u00fcllung"
+  "text_en": "This report is a record of the human review of an AI-assisted code change, for internal AI governance. It does not establish compliance with any regulation.",
+  "text_de": "Dieser Bericht dokumentiert die menschliche Pr\u00fcfung einer mit KI-Unterst\u00fctzung vorgenommenen Code-\u00c4nderung f\u00fcr die interne KI-Governance. Er ist kein Nachweis der Einhaltung gesetzlicher Vorschriften."
  },
  {
   "key": "footer_title",

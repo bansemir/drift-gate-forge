@@ -5012,6 +5012,7 @@
 {"id":"a03f19aa2f4d81c7a5edc445479b172887b0752a","tag":"tests/test_api_isolation.py::test_archive_with_5001_members_is_refused_and_5000_accepted","args":["4996"],"result":"4996","raises":null}
 {"id":"cb7f62f56be271337bc79e5bbf4d2ad4f413045f","tag":"tests/test_api_isolation.py::test_doctype_lookalikes_the_port_does_not_refuse_are_accepted[pad.xml-<a><!doctype a></a>]","args":["pad"],"result":"PAD","raises":null}
 {"id":"c1a6ce3b3cf2a691f56ad66000b2b502cecf133c","tag":"tests/test_auth_lock_rules.py::test_removed_authority_check_present_elsewhere_in_wave_is_review_moved","args":["zcl_other"],"result":"ZCL_OTHER","raises":null}
+{"id":"b663ee7ab9e5a5e1e76aa9f291eba75280fb3785","tag":"tests/test_auth_lock_rules.py::test_production_method_moved_into_the_test_include_is_a_removal_for_auth","args":["zcl_e"],"result":"ZCL_E","raises":null}
 {"id":"7781bb9e821d5aa65d2a6cb44f461cb9948c62ea","tag":"tests/test_filename_logic.py::test_clas_family_roles","args":["zcl_foo"],"result":"ZCL_FOO","raises":null}
 {"id":"86809483b709de0ab4f1eefd0ea20e8519f38e69","tag":"tests/test_filename_logic.py::test_clas_family_roles","args":["zif_bar"],"result":"ZIF_BAR","raises":null}
 {"id":"536120632998a031521ef357cf73f4906e9bf672","tag":"tests/test_filename_logic.py::test_clas_family_roles","args":["zrep"],"result":"ZREP","raises":null}

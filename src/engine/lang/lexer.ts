@@ -17,7 +17,13 @@
 // Deliberate ABAP-faithful decisions of the reference, kept:
 // - a full-line comment is an `*` in column 1; an indented `*` is code (`SELECT * ...`);
 // - literals are force-closed at end of line, because ABAP literals cannot span lines; an
-//   unterminated literal therefore cannot swallow the rest of the file.
+//   unterminated literal therefore cannot swallow the rest of the file. The one exception is a
+//   string template, which may continue on the next line while an embedded expression `{ ... }`
+//   is open; the literal text of a template is still closed at the end of the line. Inside an
+//   open expression a period followed by a blank or by the end of the line cannot occur in valid
+//   ABAP: it is a resync point that force-closes the template and ends the statement, so a `{`
+//   that is never closed cannot swallow more than the rest of its statement. A `*` in column 1 is
+//   a comment line there too.
 //
 // Python semantics kept on purpose: lines are split on "\n" only (U+2028 and a lone "\r" are
 // whitespace, not line breaks); a line is scanned by code point; "whitespace" is str.isspace();
@@ -26,7 +32,7 @@
 // U+017F and U+212A.
 
 import type { BlockSpan, Statement } from "../models/lexcore";
-import { isPySpace, PY_SPACE_CLASS, pyStrip, pyUpper } from "../util/pycompat";
+import { isPySpace, PY_SPACE_CLASS, pyRstrip, pyStrip, pyUpper } from "../util/pycompat";
 import { normalizeTokens } from "./normalizer";
 
 // --- scanner states ---------------------------------------------------------------
@@ -34,6 +40,9 @@ const CODE = "CODE";
 const SQUOTE = "SQUOTE";
 const BTICK = "BTICK";
 const TMPL = "TMPL";
+
+const TEXT = "T"; // inside the literal text of a string template
+const EXPR = "E"; // inside an embedded expression `{ ... }` of a string template
 
 const LITERAL_OPENERS: ReadonlyMap<string, string> = new Map([
   ["'", SQUOTE],
@@ -107,7 +116,12 @@ interface Element {
 interface Lexer {
   out: Statement[];
   state: string;
-  braceDepth: number;
+  // Open string templates, innermost last: "T" = literal text, "E" = embedded expression `{ ... }`.
+  // Only "E" on top lets a template continue on the next line.
+  tmplStack: string[];
+  // True right after a line break inside an embedded expression: the indentation of the continuation
+  // line is not part of the template token.
+  tmplCont: boolean;
   parenDepth: number;
   curToken: string[];
   tokens: string[];
@@ -140,7 +154,8 @@ function newLexer(): Lexer {
   return {
     out: [],
     state: CODE,
-    braceDepth: 0,
+    tmplStack: [],
+    tmplCont: false,
     parenDepth: 0,
     curToken: [],
     tokens: [],
@@ -200,8 +215,10 @@ function segment(lx: Lexer, seg: string, lineNo: number, atLineStart: boolean): 
     emitOpaque(lx, lineNo);
     return seg.slice(end);
   }
-  if (atLineStart && lx.state === CODE && seg.startsWith("*")) {
+  if (atLineStart && seg.startsWith("*") && (lx.state === CODE || (lx.state === TMPL && lx.tmplStack[lx.tmplStack.length - 1] === EXPR))) {
     // A full-line comment is part of the source slice of a statement it interrupts.
+    // Also inside an embedded expression of a template: it opens and closes nothing and the
+    // expression goes on with the next line.
     emitRaw(lx, seg);
     handleComment(lx, seg, false);
     return null;
@@ -214,10 +231,24 @@ function endOfLine(lx: Lexer): void {
     lx.opaqueRaw.push("\n");
     return;
   }
+  if (lx.state === TMPL && lx.tmplStack[lx.tmplStack.length - 1] === EXPR) {
+    // The one exception: a line break is allowed inside an embedded expression of a string
+    // template. The template stays one token, the break becomes a space.
+    // Trim only the tail (whole pieces, then the last one): the same string as joining and right-stripping
+    // everything, without touching the rest per line (a long open expression costs linear time).
+    const pieces = lx.curToken;
+    while (pieces.length > 0 && pyRstrip(pieces[pieces.length - 1]!) === "") pieces.pop();
+    if (pieces.length > 0) pieces[pieces.length - 1] = pyRstrip(pieces[pieces.length - 1]!);
+    pieces.push(" ");
+    lx.tmplCont = true;
+    emitRaw(lx, "\n");
+    return;
+  }
   if (lx.state !== CODE) {
     // ABAP literals never span lines: force-close instead of losing sync.
     lx.state = CODE;
-    lx.braceDepth = 0;
+    lx.tmplStack = [];
+    lx.tmplCont = false;
   }
   flushToken(lx);
   emitRaw(lx, "\n");
@@ -278,22 +309,65 @@ function scan(lx: Lexer, line: string, lineNo: number): string | null {
     }
 
     if (lx.state === TMPL) {
-      if (char === "\\" && next < size) {
-        const end = nextOffset(line, next);
-        consume(lx, line.slice(index, end)); // \| \{ \} escapes: the backslash and the next code point
+      if (lx.tmplCont) {
+        if (isPySpace(char)) {
+          emitRaw(lx, char); // indentation of a continuation line
+          index = next;
+          continue;
+        }
+        lx.tmplCont = false;
+      }
+      if (lx.tmplStack[lx.tmplStack.length - 1] === TEXT) {
+        if (char === "\\" && next < size) {
+          const end = nextOffset(line, next);
+          consume(lx, line.slice(index, end)); // \| \{ \} escapes: the backslash and the next code point
+          index = end;
+          continue;
+        }
+        if (char === "{") {
+          lx.tmplStack.push(EXPR);
+        } else if (char === "|") {
+          lx.tmplStack.pop();
+          consume(lx, char);
+          if (lx.tmplStack.length === 0) {
+            lx.state = CODE;
+            flushToken(lx);
+          }
+          index = next;
+          continue;
+        }
+        consume(lx, char);
+        index = next;
+        continue;
+      }
+      // inside an embedded expression: ABAP code. A `"` comment opens and closes nothing; quoted
+      // literals shield `|`, `{` and `}`; `|` opens a nested template.
+      if (char === '"') {
+        const comment = line.slice(index);
+        emitRaw(lx, comment);
+        handleComment(lx, comment, true);
+        return null;
+      }
+      if (char === "." && (next >= size || isPySpace(codePointAtOffset(line, next)))) {
+        // Resync point: valid ABAP has no such period inside an expression, so the template was
+        // never closed. Force-close it and let the CODE branch end the statement here (as an
+        // unterminated template is cut at the line end).
+        lx.state = CODE;
+        lx.tmplStack = [];
+        lx.tmplCont = false;
+        flushToken(lx);
+        continue;
+      }
+      if (char === "'" || char === "`") {
+        const end = quotedEnd(line, index);
+        consume(lx, line.slice(index, end));
         index = end;
         continue;
       }
-      if (char === "{") {
-        lx.braceDepth += 1;
+      if (char === "|") {
+        lx.tmplStack.push(TEXT);
       } else if (char === "}") {
-        lx.braceDepth = Math.max(0, lx.braceDepth - 1);
-      } else if (char === "|" && lx.braceDepth === 0) {
-        consume(lx, char);
-        lx.state = CODE;
-        flushToken(lx);
-        index = next;
-        continue;
+        lx.tmplStack.pop();
       }
       consume(lx, char);
       index = next;
@@ -315,7 +389,7 @@ function scan(lx: Lexer, line: string, lineNo: number): string | null {
       markStart(lx, lineNo);
       consume(lx, char);
       lx.state = opened;
-      lx.braceDepth = 0;
+      if (lx.state === TMPL) lx.tmplStack = [TEXT];
       index = next;
       continue;
     }
@@ -373,6 +447,28 @@ function scan(lx: Lexer, line: string, lineNo: number): string | null {
     index = next;
   }
   return null;
+}
+
+/** The code point that starts at offset `at` of `text` (`at < text.length`), as a string. */
+function codePointAtOffset(text: string, at: number): string {
+  return text.slice(at, nextOffset(text, at));
+}
+
+/** Offset after the `'...'` / `` `...` `` literal that opens at `start` (the end of `line` if it is open). */
+function quotedEnd(line: string, start: number): number {
+  const quote = line[start]!;
+  let index = start + 1;
+  while (index < line.length) {
+    if (line[index] === quote) {
+      if (index + 1 < line.length && line[index + 1] === quote) {
+        index += 2; // doubled quote = escape
+        continue;
+      }
+      return index + 1;
+    }
+    index += 1;
+  }
+  return line.length;
 }
 
 // -- buffers ------------------------------------------------------------------------

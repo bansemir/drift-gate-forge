@@ -9,7 +9,8 @@
 // has findings with their evidence and documentation anchors, the format-drift notes, the not-audited
 // objects, the policy result, the serializer warnings and the audit time), and never the engine's
 // report_intro (the user's decision of 2026-11-23: no scope line). Where the page says what the engine's
-// report says in prose, the methodology (the heuristic disclaimer and the EU AI Act Art. 4 sentence)
+// report says in prose, the methodology (the heuristic disclaimer and the closing sentence, key
+// disclaimer_art4: a record of the human review for internal AI governance, no statement of compliance)
 // and "Verify before acceptance", it takes the engine's own texts by key from REPORT_TEXTS (ruling
 // P3-1), never a copy, and only when the run has an engine report, as the Markdown record does.
 // The cut header's pseudo entry of
@@ -318,7 +319,7 @@ function renderPage(m: RecordModel, level: RecordPageLevel, style: PageStyle): s
     out.push(para(x.noReport));
   }
 
-  // the app's honesty boundary and the code marker's line, then the engine report's methodology (the heuristic disclaimer and the Art. 4 sentence), then the trademark line
+  // the app's honesty boundary and the code marker's line, then the engine report's methodology (the heuristic disclaimer and the closing sentence, key disclaimer_art4), then the trademark line
   const methodology = m.report === null ? [] : ["disclaimer_heuristic", "disclaimer_art4"].map((k) => para(engineText(k, m.lang)));
   out.push(h2(p.method), para(x.intro), para(p.bidiMarker), ...methodology, para(x.trademark));
 

@@ -85,9 +85,9 @@ describe("txn_commit_in_select skips a REMOVED container itself", () => {
     change: "changed",
     family_old: {} as ObjectFamily,
     family_new: {} as ObjectFamily,
-    containers: [{ name: "READ", kind: "METHOD", match, old: null, new: container, file: "zcl_forged.clas.abap", pairs: [] }],
+    containers: [{ name: "READ", kind: "METHOD", match, old: null, new: container, file: "zcl_forged.clas.abap", old_file: "", pairs: [] }],
   });
-  const ctx: WaveContext = { moved_index: { _hashes: new Set() }, moved_index_old: { _hashes: new Set() } };
+  const ctx: WaveContext = { moved_index: { _hashes: new Set(), _production_hashes: new Set() }, moved_index_old: { _hashes: new Set(), _production_hashes: new Set() } };
 
   test("REMOVED gives nothing", () => {
     expect(detectCommitInSelect(forged("removed"), ctx)).toEqual([]);
@@ -128,12 +128,13 @@ describe("txn_commit_in_select reads the loops in statement order whatever the o
           old: { ...container, ...before },
           new: { ...container, statements: after.statements, blocks: [...after.blocks].reverse() },
           file: "zcl_forged.clas.abap",
+          old_file: "",
           pairs: [],
         },
       ],
     };
     expect(after.blocks.map((b) => [b.open_index, b.close_index])).toEqual([[0, 2], [3, 5]]);
-    const found = detectCommitInSelect(obj, { moved_index: { _hashes: new Set() }, moved_index_old: { _hashes: new Set() } });
+    const found = detectCommitInSelect(obj, { moved_index: { _hashes: new Set(), _production_hashes: new Set() }, moved_index_old: { _hashes: new Set(), _production_hashes: new Set() } });
     expect(found.map((f) => [f.severity, f.evidence.line_start, f.evidence.new_excerpt])).toEqual([["fail", 5, "COMMIT WORK."]]);
   });
 });

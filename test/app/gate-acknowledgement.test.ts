@@ -8,7 +8,8 @@ import { describe, expect, test } from "vitest";
 import { DEMO_FIXED, DEMO_OLD } from "../../src/app/demo/demoWave";
 import { buildRecordModel } from "../../src/app/domain/record";
 import type { Actor, IssueRef, Run } from "../../src/app/domain/types";
-import { fakeAccess, fakeJira, makeDeps } from "../../src/app/testing/fakes";
+import { actionHandlers } from "../../src/app/forge/actions";
+import { fakeAccess, fakeJira, fakeLog, makeDeps } from "../../src/app/testing/fakes";
 import type { TestDeps } from "../../src/app/testing/fakes";
 import { agentGateStatus, agentObjectFindings, agentOpenReviews } from "../../src/app/usecases/agent";
 import { readCurrentRun } from "../../src/app/usecases/common";
@@ -231,6 +232,36 @@ describe("G2: independent approval holds at gate time", () => {
     expect((await readCurrentRun(deps, { id: issue.id, projectUnknown: true })).rules.independentApproval).toBe(true);
     // the fallback to the run's project stays for the demo setting: a demo run is judged by the run's project
     expect((await readCurrentRun(deps, { id: issue.id, projectUnknown: true })).rules.demoRunsAllowed).toBe(true);
+  });
+
+  test("the agent and the MCP tools ask Jira for the project like the validator: an answer without a project id counts independent approval as on", async () => {
+    const deps = pairDeps(DEMO_OLD, DEMO_FIXED);
+    // the run's project (10000) has the setting off; the starter approves there, and the work item is cleared
+    await setIndependentApproval(deps, true, issue.projectId, false);
+    const runId = await runToEnd(deps, alice);
+    await approveReviews(deps, runId, alice);
+    const q = { contextIssue: issue.key, issueKey: undefined };
+    expect(await agentGateStatus(deps, q, "en")).toMatchObject({ ok: true, gate: { status: "cleared", reason: "cleared" } });
+    // the work item was moved to a project with the setting on; the user's access check answers without a project id
+    const noProject: TestDeps = { ...deps, access: { ...fakeAccess([issue]), browse: async () => ({ id: issue.id, key: issue.key }) as unknown as IssueRef } };
+    // what the validator says (it asks Jira for the project and gets none)
+    expect(await transitionCheck(deps, issue.id, issue.key, null)).toMatchObject({ result: false, reason: "reviews_open" });
+    // the agent says the same
+    const status = await agentGateStatus(noProject, q, "en");
+    expect(status).toMatchObject({ ok: true, gate: { status: "blocked", reason: "reviews_open", open_reviews: 3 } });
+    expect((status as { attention: { approval_not_counted?: true }[] }).attention.every((a) => a.approval_not_counted === true)).toBe(true);
+    const open = await agentOpenReviews(noProject, q, "en");
+    expect(open).toMatchObject({ ok: true, gate: { status: "blocked", reason: "reviews_open" } });
+    expect((open as { reviews: { approval_not_counted?: true }[] }).reviews).toHaveLength(3);
+    expect((open as { reviews: { approval_not_counted?: true }[] }).reviews.every((r) => r.approval_not_counted === true)).toBe(true);
+    const found = await agentObjectFindings(noProject, q, { objectName: "ZCL_PM_AUTHCHECK", objectType: undefined }, "en");
+    expect(found).toMatchObject({ ok: true, object: { approval_not_counted: true } });
+    // the MCP tools and the agent actions are the same handlers
+    const h = actionHandlers({ deps: () => noProject, nowMs: () => 0, log: () => {}, errors: fakeLog() });
+    expect(await h.actGateStatus({ issueKey: issue.key })).toMatchObject({ ok: true, gate: { status: "blocked", reason: "reviews_open" } });
+    expect(await h.actOpenReviews({ issueKey: issue.key })).toMatchObject({ ok: true, gate: { status: "blocked", reason: "reviews_open" } });
+    // an answer that does carry the project still wins: the run's project, setting off, is cleared
+    expect(await agentGateStatus(deps, q, "en")).toMatchObject({ ok: true, gate: { status: "cleared", reason: "cleared" } });
   });
 
   test("with the setting off nothing changes: the starter's approvals count", async () => {

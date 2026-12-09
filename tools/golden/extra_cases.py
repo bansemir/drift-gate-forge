@@ -3150,8 +3150,8 @@ STRUCTURE_OUTCOMES: dict[str, list[str]] = {
         'DR-SIG-001 fail new-mandatory Z_A IMPORTING N_MAND; '
         'DR-SIG-001 review new-optional Z_A CHANGING NC_OPT; '
         'DR-SIG-001 fail new-mandatory Z_A CHANGING NC_MAND; '
-        'DR-SIG-001 fail new-mandatory Z_A EXPORTING NE_MAND; '
-        'DR-SIG-001 review new-optional Z_A EXPORTING NE_DFT; '
+        'DR-SIG-001 review new-exporting Z_A EXPORTING NE_MAND; '
+        'DR-SIG-001 review new-exporting Z_A EXPORTING NE_DFT; '
         'DR-SIG-001 fail new-mandatory Z_A TABLES NT_MAND; '
         'DR-SIG-001 review new-optional Z_A TABLES NT_OPT',
     ],
@@ -3297,7 +3297,8 @@ def _structure_label_text(finding: Any) -> str:
     label = "removed-fm" if "removed from function group" in d else (
         "removed-param" if "was removed" in d and "parameter" in d else
         "opt>mand" if "optional to mandatory" in d else "type" if "changed type" in d else
-        "new-optional" if "new optional" in d else "new-mandatory" if "new mandatory" in d else "removed-exc")
+        "new-optional" if "new optional" in d else "new-mandatory" if "new mandatory" in d else
+        "new-exporting" if "new EXPORTING parameter" in d else "removed-exc")
     detail = (re.search(r"(IMPORTING|CHANGING|EXPORTING|TABLES) parameter (\S+)", d) or re.search(r"exception (\S*) was", d))
     what = " ".join(g for g in (detail.groups() if detail else ()) if g is not None)
     if label == "type":

@@ -2,7 +2,7 @@
 // (app/engines/detectors/signature_rules.py).
 //
 // abapGit serialises a function group's function-module signatures into the FUNCTIONS element of
-// `<group>.fugr.xml`; a removed parameter or a newly mandatory one is visible by comparing that
+// `<group>.fugr.xml`; a removed parameter or a newly mandatory one (IMPORTING, CHANGING, TABLES) is visible by comparing that
 // structural metadata directly, without parsing any ABAP source. That is why this rule is
 // FAIL-capable under the project's FAIL-precision doctrine. The reference's module docstring is the
 // authority; this module has one registered key, `sig_fugr`, and applies to function groups with
@@ -238,7 +238,23 @@ function compareFm(obj: AlignedObject, fmName: string, oldSig: FmSignature, newS
       if (oldParams.has(name)) {
         continue;
       }
-      if (newP.optional || newP.default) {
+      if (attr === "export_params") {
+        // EXPORTING (FM -> caller): a caller never has to receive a parameter, so a new one cannot
+        // break it. Handled like a new optional parameter.
+        out.push(
+          mk(RULE_ID, obj, {
+            sev: "review",
+            detail_en:
+              `Function module ${fmName}: new ${label} parameter ${name} added \u2014 callers do not have ` +
+              "to receive it.",
+            detail_de:
+              `Funktionsbaustein ${fmName}: neuer ${label}-Parameter ${name} hinzugef\u00fcgt \u2014 ` +
+              "Aufrufer m\u00fcssen ihn nicht entgegennehmen.",
+            new_ex: name,
+            file,
+          }),
+        );
+      } else if (newP.optional || newP.default) {
         out.push(
           mk(RULE_ID, obj, {
             sev: "review",

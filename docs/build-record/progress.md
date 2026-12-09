@@ -3001,3 +3001,35 @@ Branch `fix/reality-check-2026-12`, uncommitted. Source: the audit document `doc
 ### 2026-12-09 - Fix round 2 (the mirror and the project of the work item)
 
 - Round 1's "no project id counts as independent approval on" also hit the writers that simply have none (executeRun, the record job): the mirror said `reviews_open` where the validator said cleared. `IssueScope` now tells two cases apart: not given (default: the run's project, for every setting) and asked and unknown (`projectUnknown: true`, only the validator's `transitionCheck`: independent approval counts as on). One helper, `gateRulesOf(settings, basis)` with `projectBasisOf` and `settingsProjectOf`, serves readCurrentRun, the object dialog and the record job (`usecases/record.ts`), so mirror, validator, panel and record cannot differ.
+
+## 2026-12-09 - Engine port of the reference round (catalog 2026-12-09.1)
+
+Branch `fix/reality-check-2026-12`, uncommitted. Source: the reference's working tree (`abap-drift-auditor`, branch `fix/reality-check-2026-12`, uncommitted) and `T1-behaviour-changes.md` with its review round 1. `npm run golden` is not run here: the corpus under `golden/` is still the one of `d4a0ea1`, so the golden replay tests that touch a changed text, field or case fail until it is recorded again (the controller's step).
+
+- **Ported:** `lang/lexer.ts` (E1: a template stack replaces the brace counter; a line break inside an embedded expression continues the template; `*` in column 1 is a comment line there; a period followed by a blank or the line end inside an expression is a resync point), `detectors/signatureRules.ts` (E2: a new EXPORTING parameter is REVIEW), `detectors/authLockRules.ts`, `engines/movedIndex.ts` (`movedContainsProduction`), `engines/align.ts` (`old_file`) (E4: the class test include is not production code), and the generated catalog data (four documentation labels, the DR-SIG-001 rationale, the closing sentence `disclaimer_art4`, two German labels, catalog `2026-12-09.1`). `ENGINE_VERSION` follows the reference's package version, `0.2.0`.
+- **Python semantics kept:** `rstrip()` is `pyRstrip`, `isspace()` is `isPySpace` on the code point after the period and on the continuation line's indentation (U+00A0, U+2028, U+0085, U+3000 are blanks, U+FEFF is not); the quoted-literal scan works on UTF-16 units, which is the same for the ASCII quote characters.
+- **Texts outside the engine:** comments in `recordPage.ts` and `formatter/output.ts` no longer name the EU AI Act; README: the three known limits of the rules (same wording as the reference), the catalog version, the engine version, the DR-AUTH-001 sentence.
+- **Pins re-pinned:** `record-page.test.ts` record digest (reasons in the test). The wording-rule test first took the engine's closing sentence out of the check (the reference's first German sentence contained "KI-gest\u00fctzten"); fix round 1 reworded the sentence in the reference and the check is back in its original form.
+- **Replay failures (1,009, all explained):** `render_markdown` 611 (closing sentence, "Erzeuger", the FAIL-to-REVIEW marker, four documentation references, eight EN/DE labels), `align_object` 295 (the new field `old_file`), `run_audit` 61 (catalog version; in 10 also the removal sentence), `auth_count`/`lock_count` 36 and the two "arguments alone" tests (recorded arguments lack `_production_hashes`, the call throws; with the two new fields filled in, 21 and 10 calls differ, only in the removal sentence), `sig_fugr` 2 and its "arguments alone" test (new EXPORTING parameter, REVIEW), `api.test.ts` 1 (the demo wave against the corpus).
+- **Cross-engine check:** 271 cases of the review's probe plus 52 own cases (multi-line template, `*` line in an expression, resync period, new EXPORTING parameter, check removed with and without a copy in the test include, a method moved into the test include, the lock twins): 0 differences in the JSON (only the timestamp left out) and both reports, app version included.
+- **Also in this round (not engine):** the agent's and the MCP tools' access check now hands the gate "asked and unknown" when Jira's answer carries no project id (`checkedIssue` in `usecases/agent.ts`), as the validator does; test in `gate-acknowledgement.test.ts`.
+
+### 2026-12-09 - Engine port, fix round 1 (after the review of the port)
+
+- **Linear time in the lexer.** The branch of `endOfLine` that keeps a template open at a line break inside an open expression joined the whole template token at every break: one `{` left open over 320,000 lines took 14.2 s (the lexer before the port: 83 ms). It now trims only the tail of the piece list (whole whitespace pieces are popped, the last piece loses its trailing Python whitespace with `pyRstrip`, then `" "` is appended); the token string is the same for every input. After: 43 ms. Ten more shapes (blank lines, `*` lines, `"` comments, nested open templates, period resync, long quoted literals, doubled quotes, escapes, CRLF, NBSP-only lines) measured at two sizes and linear; the nested-open shape was quadratic before the change (115 ms at 20,000 lines, 880 ms at 40,000) and is linear now (13 ms, 24 ms). Tests: the reference's three tests (ratio over 80,000 / 160,000 / 320,000 lines, absolute bound, one statement).
+- **Reference change after the first port:** the German closing sentence `disclaimer_art4` reads "einer mit KI-Unterst\u00fctzung vorgenommenen Code-\u00c4nderung" (ruling R-12 of the reference). Catalog data regenerated (that one line changed); the tests that pin the sentence and the record digest follow. The wording check of `record-page.test.ts` keeps the engine's sentence inside it again (controller's ruling).
+- **README:** the removal sentence and the moved-code indexes are described as the engine now has them (production code of the new export, test includes left out for DR-AUTH-001 and DR-LCK-001).
+
+### 2026-12-09, corpus re-recorded from the committed reference (controller)
+
+- `npm run golden` against reference `3e41469` (branch `fix/reality-check-2026-12`, clean tree): catalog `2026-12-09.1`,
+  730 reference tests under the recorder.
+- `tools/golden/extra_cases.py`: the label of a signature finding knows the new EXPORTING text (`new-exporting`); the
+  expected outcome of the structure case `sig_new_params` has its two EXPORTING parameters as REVIEW.
+- `tools/build-demo.mjs`: the demo record may be tagged by the extra case or by the reference's API test that posts
+  the demo. Since the reference's demo archive has a fixed member timestamp, both audit the same bytes and the corpus
+  keeps one record. `src/app/demo/demoWave.ts` rebuilt: same files, other ZIP bytes and input hashes.
+- Pins: `test/engine/golden-manifest.test.ts` (reference commit, catalog, 730 tests), the record digest in
+  `test/app/record-page.test.ts` (cause shown: with the previous bundled demo the digest was the previous pin).
+- Parked: `test/engine/align.test.ts` replays `moved_index_build` on `_hashes` only; `_production_hashes` is not
+  compared against the corpus.

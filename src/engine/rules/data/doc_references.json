@@ -1,8 +1,8 @@
 [
  {
   "key": "note_1785057",
-  "label_en": "SAP Note 1785057 (implicit DB sort order)",
-  "label_de": "SAP-Hinweis 1785057 (implizite DB-Sortierung)",
+  "label_en": "SAP Note 1785057 (recommendations for migrating suite systems to SAP HANA)",
+  "label_de": "SAP-Hinweis 1785057 (Empfehlungen zur Migration von Suite-Systemen auf SAP HANA)",
   "url": "https://me.sap.com/notes/1785057"
  },
  {
@@ -13,8 +13,8 @@
  },
  {
   "key": "note_1912445",
-  "label_en": "SAP Note 1912445 (FOR ALL ENTRIES)",
-  "label_de": "SAP-Hinweis 1912445 (FOR ALL ENTRIES)",
+  "label_en": "SAP Note 1912445 (ABAP custom code migration for SAP HANA)",
+  "label_de": "SAP-Hinweis 1912445 (Migration von kundeneigenem ABAP-Code f\u00fcr SAP HANA)",
   "url": "https://me.sap.com/notes/1912445"
  },
  {
@@ -31,8 +31,8 @@
  },
  {
   "key": "cva_1160",
-  "label_en": "SLIN/CVA check 1160 context KBA (unchecked AUTHORITY-CHECK)",
-  "label_de": "SLIN/CVA-Pr\u00fcfung 1160 Kontext-KBA (ungepr\u00fcfter AUTHORITY-CHECK)",
+  "label_en": "SAP KBA 3357888 (check failures during ATC check with check variant SLIN_SEC)",
+  "label_de": "SAP-KBA 3357888 (Pr\u00fcffehler bei der ATC-Pr\u00fcfung mit der Pr\u00fcfvariante SLIN_SEC)",
   "url": "https://me.sap.com/notes/3357888"
  },
  {
@@ -91,8 +91,8 @@
  },
  {
   "key": "arxiv_2601_15188",
-  "label_en": "arXiv 2601.15188 (AI code remediation drift)",
-  "label_de": "arXiv 2601.15188 (KI-Coderemediation-Drift)",
+  "label_en": "arXiv 2601.15188 (Benchmarking Large Language Models for ABAP Code Generation; background on AI-generated ABAP, not specific to one rule)",
+  "label_de": "arXiv 2601.15188 (Benchmarking Large Language Models for ABAP Code Generation; Hintergrund zu KI-generiertem ABAP, nicht auf eine einzelne Regel bezogen)",
   "url": "https://arxiv.org/abs/2601.15188"
  },
  {

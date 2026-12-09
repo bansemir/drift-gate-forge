@@ -4,8 +4,8 @@
 // read, never changed. Nothing is sorted here that the upstream model does not already order:
 // objects, findings, anchors, dropped findings and serializer warnings are rendered in the order the
 // audit gives them. Every report, in both languages, carries the heuristic-audit disclaimer and the
-// EU-AI-Act Art. 4 evidence-building-block sentence; the engine is a deterministic heuristic audit,
-// never a proof.
+// neutral closing sentence (key `disclaimer_art4`: a record of the human review for internal AI
+// governance, not a compliance statement); the engine is a deterministic heuristic audit, never a proof.
 //
 // What the report does NOT do (as in the reference, and the port reproduces it): it escapes nothing.
 // An object name, a wave name, a file name, a detail text, a warning or an excerpt that contains

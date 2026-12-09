@@ -10,9 +10,14 @@
 //   (`count_decreased`: `total_new < total_old`), reported at the rule's default severity. A text
 //   that vanished while the total did not fall means the check was *modified* (REVIEW, with words
 //   that claim no removal).
+// - Statements of the class test include ("testclasses" files) are not production code: they count
+//   in neither the old nor the new total, and they are no place a statement "moved" to
+//   (`movedContainsProduction`). For the old side the file of a container is `old_file || file`
+//   (a method may move from the production file into the test include and is paired by rename).
+//   A copy of the vanished statement in the new side's test include is named in the removal text.
 // - Before a removal is reported at the default severity, the wave-wide `ctx.moved_index` (every
-//   normalized NEW-side statement of the whole wave) is consulted: if the vanished text is found
-//   there, the finding is downgraded to REVIEW. The index is consulted only for a decreased count,
+//   normalized NEW-side production statement of the whole wave, test includes left out) is
+//   consulted: if the vanished text is found there, the finding is downgraded to REVIEW. The index is consulted only for a decreased count,
 //   never on the modified branch, and never the old-side index.
 // - Both rules need both families (`family_old`/`family_new`); a one-sided object yields nothing.
 //
@@ -32,10 +37,11 @@
 import { newEvidence, newFinding, type Finding } from "../../models/audit";
 import type { FindingSeverity, MatchConfidence } from "../../models/enums";
 import type { Statement } from "../../models/lexcore";
+import type { ObjectFamily } from "../../models/parsed";
 import { RULES_BY_ID } from "../../rules/catalogs";
 import { pySplit, pyStrip, pyUpper, sortedStr } from "../../util/pycompat";
 import type { AlignedObject, WaveContext } from "../align";
-import { movedContains } from "../movedIndex";
+import { movedContainsProduction } from "../movedIndex";
 import { register } from "./registry";
 
 // --- Wave-3 finding factory (copied locally per stream, as in the reference) --------
@@ -155,17 +161,38 @@ interface Collected {
   first: Map<string, readonly [Statement, string]>;
 }
 
+/** `{blob.name for blob in family.files.values() if blob.role is FileRole.TESTCLASSES}`. */
+function testFilesOf(family: ObjectFamily | null): Set<string> {
+  const names = new Set<string>();
+  if (family === null) {
+    return names;
+  }
+  for (const blob of family.files.values()) {
+    if (blob.role === "testclasses") {
+      names.add(blob.name);
+    }
+  }
+  return names;
+}
+
 /**
  * Multiset of normalized statements matching `match` across every container of the object on one
  * side - object-wide, not statement-pair - plus the first (statement, file) seen per text.
- * `opaque` statements are skipped.
+ * `opaque` statements are skipped. Statements of the class test include are not production code
+ * and are left out: they count in neither the old nor the new total.
  */
 function collect(obj: AlignedObject, side: "old" | "new", match: Match): Collected {
   const counts = new Map<string, number>();
   const first = new Map<string, readonly [Statement, string]>();
+  const testFiles = testFilesOf(side === "old" ? obj.family_old : obj.family_new);
   for (const container of obj.containers) {
     const c = container[side];
     if (c === null) {
+      continue;
+    }
+    // `container.old_file or container.file` for the old side (`or`: an empty string falls through)
+    const sideFile = side === "old" ? container.old_file || container.file : container.file;
+    if (testFiles.has(sideFile)) {
       continue;
     }
     for (const stmt of c.statements) {
@@ -174,11 +201,32 @@ function collect(obj: AlignedObject, side: "old" | "new", match: Match): Collect
       }
       counts.set(stmt.normalized, (counts.get(stmt.normalized) ?? 0) + 1);
       if (!first.has(stmt.normalized)) {
-        first.set(stmt.normalized, [stmt, container.file]);
+        first.set(stmt.normalized, [stmt, sideFile]);
       }
     }
   }
   return { counts, first };
+}
+
+/** `_test_include_copies`: normalized matching statements of the NEW side's test include (not production code). */
+function testIncludeCopies(obj: AlignedObject, match: Match): Set<string> {
+  const copies = new Set<string>();
+  const family = obj.family_new;
+  if (family === null) {
+    return copies;
+  }
+  const testFiles = testFilesOf(family);
+  for (const container of obj.containers) {
+    if (container.new === null || !testFiles.has(container.file)) {
+      continue;
+    }
+    for (const s of container.new.statements) {
+      if (!s.opaque && match(s)) {
+        copies.add(s.normalized);
+      }
+    }
+  }
+  return copies;
 }
 
 /** One occurrence of a normalized statement text that the new side no longer carries. */
@@ -247,7 +295,7 @@ const LOCK_LABELS: Labels = {
   confirm_de: "pr\u00fcfen, ob der ge\u00e4nderte Aufruf dasselbe Objekt sperrt",
 };
 
-function finding(ruleId: string, obj: AlignedObject, entry: Vanished, moved: boolean, labels: Labels): Finding {
+function finding(ruleId: string, obj: AlignedObject, entry: Vanished, moved: boolean, labels: Labels, testCopy: boolean): Finding {
   const stmt = entry.stmt;
   const file = entry.file;
   if (!countDecreased(entry)) {
@@ -302,17 +350,21 @@ function finding(ruleId: string, obj: AlignedObject, entry: Vanished, moved: boo
       line: stmt.line_start,
     });
   }
+  // A copy in the test include is not production code and does not count (E4); say so.
+  const noteEn = testCopy ? " (a copy in the test include does not count)" : "";
+  const noteDe = testCopy ? " (eine Kopie im Test-Include z\u00e4hlt nicht)" : "";
   return mk(ruleId, obj, {
     detail_en:
       `${labels.singular_en} removed from ${obj.obj_name}: the object-wide ` +
       `count of ${labels.plural_en} fell from ${entry.total_old} to ` +
       `${entry.total_new}, and ${quoted(stmt.raw)} in ${file} is no longer ` +
-      "present anywhere in the new export.",
+      `present in the production code of the new export${noteEn}.`,
     detail_de:
       `${labels.singular_de} aus ${obj.obj_name} entfernt: die objektweite ` +
       `Anzahl der ${labels.plural_de} ist von ${entry.total_old} auf ` +
       `${entry.total_new} gesunken, und ${quoted(stmt.raw, QUOTES_DE)} in ` +
-      `${file} ist im neuen Export nicht mehr vorhanden.`,
+      `${file} ist im Produktivcode des neuen Exports nicht mehr ` +
+      `vorhanden${noteDe}.`,
     old_ex: stmt.raw,
     file,
     line: stmt.line_start,
@@ -325,11 +377,12 @@ function detect(ruleId: string, obj: AlignedObject, ctx: WaveContext, match: Mat
     return [];
   }
   const findings: Finding[] = [];
+  const testCopies = testIncludeCopies(obj, match);
   for (const entry of vanishedStatements(obj, match)) {
-    // `entry.count_decreased and ctx.moved_index.contains(...)`: the index is consulted only for a
-    // decreased count, and only the NEW-side one.
-    const moved = countDecreased(entry) && movedContains(ctx.moved_index, entry.normalized);
-    findings.push(finding(ruleId, obj, entry, moved, labels));
+    // `entry.count_decreased and ctx.moved_index.contains_production(...)`: the index is consulted
+    // only for a decreased count, and only the NEW-side one.
+    const moved = countDecreased(entry) && movedContainsProduction(ctx.moved_index, entry.normalized);
+    findings.push(finding(ruleId, obj, entry, moved, labels, testCopies.has(entry.normalized)));
   }
   return findings;
 }

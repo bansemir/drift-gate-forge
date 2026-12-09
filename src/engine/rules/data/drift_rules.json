@@ -1,5 +1,5 @@
 {
- "catalog_version": "2026-11-29.1",
+ "catalog_version": "2026-12-09.1",
  "rules": [
   {
    "rule_id": "DR-DB-001",
@@ -97,8 +97,8 @@
    "detector_key": "sig_fugr",
    "title_en": "Function module signature drift",
    "title_de": "Funktionsbaustein-Signatur-Drift",
-   "rationale_en": "Removed parameter/exception or new mandatory parameter breaks callers; structural from serialized FUGR FUNCTIONS metadata.",
-   "rationale_de": "Entfernter Parameter/Exception oder neuer Pflichtparameter bricht Aufrufer; strukturell aus serialisierten FUGR-FUNCTIONS-Metadaten.",
+   "rationale_en": "Removed parameter/exception or new mandatory input parameter breaks callers; structural from serialized FUGR FUNCTIONS metadata.",
+   "rationale_de": "Entfernter Parameter/Exception oder neuer Pflicht-Eingabeparameter bricht Aufrufer; strukturell aus serialisierten FUGR-FUNCTIONS-Metadaten.",
    "anchor_refs": [
     "abapgit_fugr"
    ],

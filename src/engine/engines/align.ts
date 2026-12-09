@@ -58,6 +58,7 @@ export interface AlignedContainer {
   old: Container | null;
   new: Container | null;
   file: string; // source filename of the container (new side when present); default ""
+  old_file: string; // source filename of the old-side container ("" = same as `file`); default ""
   pairs: StatementPair[]; // default []
 }
 
@@ -532,6 +533,7 @@ function alignedContainer(
     old: sideOld !== null ? sideOld.container : null,
     new: sideNew !== null ? sideNew.container : null,
     file: present.file,
+    old_file: sideOld !== null ? sideOld.file : "",
     pairs: alignStatements(oldStatements, newStatements),
   };
 }

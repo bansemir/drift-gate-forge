@@ -80,7 +80,7 @@ describe("render_markdown: what a record cannot say", () => {
     );
     expect(md).toContain("### TABL ZCL_A");
     expect(md).toContain("| ZCL_A | TABL | ");
-    expect(md).toContain("Produzent (deklariert): my own tool (");
+    expect(md).toContain("Erzeuger (deklariert): my own tool (");
   });
 
   test("an unknown anchor renders its key, a name that is a prototype key included", () => {
@@ -109,5 +109,54 @@ describe("render_markdown: what a record cannot say", () => {
       .filter((tag) => tag.startsWith("extra:report:"));
     expect(tags.length).toBeGreaterThanOrEqual(500);
     expect(new Set(tags).size).toBeGreaterThanOrEqual(280);
+  });
+});
+
+// --- the closing sentence of catalog 2026-12-09.1 (reference tests/test_report.py) ---------------------------
+
+const DISCLAIMER: Record<Language, string> = {
+  en:
+    "This report is a record of the human review of an AI-assisted code change, for internal AI governance. " +
+    "It does not establish compliance with any regulation.",
+  de:
+    "Dieser Bericht dokumentiert die menschliche Pr\u00fcfung einer mit KI-Unterst\u00fctzung vorgenommenen Code-\u00c4nderung f\u00fcr die interne " +
+    "KI-Governance. Er ist kein Nachweis der Einhaltung gesetzlicher Vorschriften.",
+};
+
+const cleanAudit = (): WaveAudit =>
+  newWaveAudit({
+    wave_name: "w1",
+    objects: [newObjectAudit({ obj_type: "CLAS", obj_name: "ZCL_A", change: "changed", verdict: "pass" })],
+  });
+
+describe("the closing sentence is neutral and names no regulation", () => {
+  test("both languages carry it, with the heuristic disclaimer", () => {
+    for (const lang of ["en", "de"] as const) {
+      const md = renderMarkdown(cleanAudit(), lang);
+      expect(md, lang).toContain(DISCLAIMER[lang]);
+      expect(md.toLowerCase(), lang).toMatch(/heuristic|heuristisch/);
+    }
+  });
+
+  test("no regulation and no evidence claim", () => {
+    for (const lang of ["en", "de"] as const) {
+      const md = renderMarkdown(cleanAudit(), lang);
+      expect(md, lang).toContain(DISCLAIMER[lang]);
+      for (const word of ["Art. 4", "AI Act", "AI-Act", "Nachweisbaustein", "evidence building block"]) expect(md, `${lang} ${word}`).not.toContain(word);
+    }
+  });
+
+  test("an empty wave keeps it", () => {
+    for (const lang of ["en", "de"] as const) {
+      expect(renderMarkdown(newWaveAudit({ wave_name: "empty" }), lang), lang).toContain(DISCLAIMER[lang]);
+    }
+  });
+
+  test("the proof wording stays out of the report", () => {
+    for (const lang of ["en", "de"] as const) {
+      const low = renderMarkdown(cleanAudit(), lang).toLowerCase();
+      expect(low, lang).not.toContain("proof");
+      expect(low, lang).not.toContain("bewiesen");
+    }
   });
 });

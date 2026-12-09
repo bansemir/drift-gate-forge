@@ -61,10 +61,17 @@ export const DOT_ABAPGIT = withBom(
     "   <FOLDER_LOGIC>PREFIX</FOLDER_LOGIC>\n  </DATA>\n </asx:values>\n</asx:abap>\n",
 );
 
-/** clas_files(name, main) with the reference's defaults (no locals, "Demo class", v1.0.0). */
-export function clasFiles(name: string, main: string): Record<string, Uint8Array> {
+/**
+ * clas_files(name, main, locals_imp=None, testclasses=None) with the reference's defaults ("Demo class",
+ * v1.0.0); a `localsImp` or `testclasses` text adds the `.clas.locals_imp.abap` / `.clas.testclasses.abap` file.
+ */
+export function clasFiles(
+  name: string,
+  main: string,
+  extra: { localsImp?: string; testclasses?: string } = {},
+): Record<string, Uint8Array> {
   const n = pyLower(name);
-  return {
+  const files: Record<string, Uint8Array> = {
     [`${n}.clas.abap`]: abap(main),
     [`${n}.clas.xml`]: xml(
       "LCL_OBJECT_CLAS",
@@ -74,6 +81,9 @@ export function clasFiles(name: string, main: string): Record<string, Uint8Array
         "    <STATE>1</STATE>\n    <UNICODE>X</UNICODE>\n   </VSEOCLASS>",
     ),
   };
+  if (extra.localsImp !== undefined) files[`${n}.clas.locals_imp.abap`] = abap(extra.localsImp);
+  if (extra.testclasses !== undefined) files[`${n}.clas.testclasses.abap`] = abap(extra.testclasses);
+  return files;
 }
 
 /** prog_files(name, source) with the reference's default serializer version v1.0.0. */

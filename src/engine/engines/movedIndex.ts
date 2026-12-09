@@ -10,9 +10,10 @@
 // mistaken for evidence about *where* the statement now lives. The field keeps the reference's
 // name `_hashes`, although it holds the normalized strings themselves, not hashes.
 //
-// The reference's class becomes an interface plus two functions: `MovedIndex.build(side)` is
-// buildMovedIndex(side), `idx.contains(normalized)` is movedContains(idx, normalized), and the
-// dataclass default `MovedIndex()` is `{ _hashes: new Set() }`. The set is only filled and
+// The reference's class becomes an interface plus three functions: `MovedIndex.build(side)` is
+// buildMovedIndex(side), `idx.contains(normalized)` is movedContains(idx, normalized),
+// `idx.contains_production(normalized)` is movedContainsProduction(idx, normalized), and the
+// dataclass default `MovedIndex()` is `{ _hashes: new Set(), _production_hashes: new Set() }`. The set is only filled and
 // tested for membership, never iterated, so its insertion order cannot show.
 
 import type { FileRole } from "../models/enums";
@@ -31,15 +32,21 @@ export const LEXABLE_ROLES: ReadonlySet<FileRole> = new Set<FileRole>([
 /** Set of the normalized statements of one wave side. */
 export interface MovedIndex {
   _hashes: Set<string>;
+  // The same statements without the class test includes ("testclasses"): test code is not
+  // production code, so it is no place a production statement "moved" to.
+  _production_hashes: Set<string>;
 }
 
 export function buildMovedIndex(side: ParsedSide): MovedIndex {
-  const idx: MovedIndex = { _hashes: new Set() };
+  const idx: MovedIndex = { _hashes: new Set(), _production_hashes: new Set() };
   for (const fam of side.families.values()) {
     for (const blob of fam.files.values()) {
       if (LEXABLE_ROLES.has(blob.role) && blob.text) {
         for (const st of lex(blob.text)) {
           idx._hashes.add(st.normalized);
+          if (blob.role !== "testclasses") {
+            idx._production_hashes.add(st.normalized);
+          }
         }
       }
     }
@@ -49,4 +56,9 @@ export function buildMovedIndex(side: ParsedSide): MovedIndex {
 
 export function movedContains(idx: MovedIndex, normalized: string): boolean {
   return idx._hashes.has(normalized);
+}
+
+/** Like `movedContains`, but statements of test includes do not count (`MovedIndex.contains_production`). */
+export function movedContainsProduction(idx: MovedIndex, normalized: string): boolean {
+  return idx._production_hashes.has(normalized);
 }

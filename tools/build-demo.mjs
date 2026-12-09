@@ -17,10 +17,14 @@ const GOLDEN = join(ROOT, "golden");
 const OUT = join(ROOT, "src", "app", "demo", "demoWave.ts");
 const LINE = 100;
 
-function record(tag) {
+// The corpus keeps the first record of identical arguments. Since the reference's demo archive has a fixed member
+// timestamp (2026-12), the API test that posts the demo and the extra case audit the same bytes, so the demo wave is
+// held under whichever of the two ran first: a record may be named by more than one tag (test/app/demo.test.ts
+// reads it the same way).
+function record(...tags) {
   const lines = readFileSync(join(GOLDEN, "calls", "run_audit.jsonl"), "utf8").split("\n");
-  const found = lines.filter((l) => l !== "").map((l) => JSON.parse(l)).filter((r) => r.tag === tag);
-  if (found.length !== 1) throw new Error(`build-demo: ${found.length} run_audit records tagged ${tag}, expected 1`);
+  const found = lines.filter((l) => l !== "").map((l) => JSON.parse(l)).filter((r) => tags.includes(r.tag));
+  if (found.length !== 1) throw new Error(`build-demo: ${found.length} run_audit records tagged ${tags.join(" or ")}, expected 1`);
   return found[0];
 }
 
@@ -45,7 +49,7 @@ function constant(name, doc, blob) {
   ].join("\n");
 }
 
-const demo = record("extra:wave:demo");
+const demo = record("extra:wave:demo", "tests/test_api.py::test_audit_demo_returns_200");
 const fixed = record("extra:wave:demo_fixed");
 const oldBlob = blobOf(demo.args[0], "extra:wave:demo args[0]");
 const newBlob = blobOf(demo.args[1], "extra:wave:demo args[1]");

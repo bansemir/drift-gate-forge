@@ -39,9 +39,10 @@ import type { GateRules } from "../domain/gate";
 import { MAX_OBJ_NAME } from "../domain/inputs";
 import { RUN_ERROR_ACTIONS } from "../domain/messages";
 import type { RunErrorCode } from "../domain/messages";
-import type { DecisionKind, GateReason, GateState, GateStatus, IssueRef, ObjectRow, Run, RunStatus } from "../domain/types";
+import type { DecisionKind, GateReason, GateState, GateStatus, ObjectRow, Run, RunStatus } from "../domain/types";
 import type { Clock, HistoryEntry, IssueAccess, Logger, Store } from "../ports";
 import { errorFields, readCurrentRun } from "./common";
+import type { IssueScope } from "./common";
 import { browseAsUser, HISTORY_LIMIT, visibleHistory } from "./history";
 
 /** The store's reads the actions use; no write is reachable through this type. */
@@ -155,15 +156,21 @@ function objectTypeOf(v: unknown): ObjType | null {
   return (OBJ_TYPES as readonly string[]).includes(t) ? (t as ObjType) : null;
 }
 
-type Checked = { ok: true; issue: IssueRef; key: string } | { ok: false; answer: AgentRefused };
+type Checked = { ok: true; issue: IssueScope; key: string } | { ok: false; answer: AgentRefused };
 
-/** The access rule: the chosen work item read as the user, or the refusal. */
+/**
+ * The access rule: the chosen work item read as the user, or the refusal. The answer carries the work item as
+ * the gate reads it: with the project Jira gave, or, when Jira's answer carried no project id, "asked and unknown"
+ * (`projectUnknown`), exactly as the workflow validator reads it (transition.ts), so that the agent and the MCP
+ * tools cannot say "cleared" where the validator blocks: independent approval then counts as on.
+ */
 async function checkedIssue(deps: AgentDeps, q: AgentIssueQuery, lang: Language): Promise<Checked> {
   const which = chooseIssue(q);
   if (which === null) return { ok: false, answer: refused("no_work_item", lang) };
   const issue = await browseAsUser(deps, which, { issueKey: which });
   if (!issue) return { ok: false, answer: refused("access_not_verified", lang) };
-  return { ok: true, issue, key: issue.key !== "" ? issue.key : which };
+  const scope: IssueScope = issue.projectId !== "" ? { id: issue.id, projectId: issue.projectId } : { id: issue.id, projectUnknown: true };
+  return { ok: true, issue: scope, key: issue.key !== "" ? issue.key : which };
 }
 
 /** Runs `body` and turns a failure (the store, after the access check) into `unavailable`, logged with the action and the work item. */

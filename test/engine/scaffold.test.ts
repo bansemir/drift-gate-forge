@@ -6,7 +6,7 @@ import { ENGINE_VERSION } from "../../src/engine/index";
 import { listFiles as files } from "../helpers/files";
 
 test("engine exposes its version", () => {
-  expect(ENGINE_VERSION).toBe("0.1.0");
+  expect(ENGINE_VERSION).toBe("0.2.0");
 });
 
 test("nothing under src/engine imports Forge or touches the network or the file system", () => {

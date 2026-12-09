@@ -1,0 +1,11 @@
+CLASS zcl_e IMPLEMENTATION.
+  METHOD check.
+    AUTHORITY-CHECK OBJECT 'Z_AUTH' ID 'ACTVT' FIELD '02'.
+    IF sy-subrc <> 0.
+      RETURN.
+    ENDIF.
+    lv_a = 1.
+    lv_b = 2.
+    lv_c = 3.
+  ENDMETHOD.
+ENDCLASS.
