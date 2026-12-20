@@ -16,7 +16,7 @@ Try moving the work item to Done with the validator installed. Jira blocks the t
 
 ## How it works
 
-Attach two abapGit exports of the same package to the work item and select the before and after archives. The Forge app compares ABAP statements and gives each audited object and the whole batch a PASS, REVIEW or FAIL verdict.
+Attach two abapGit exports of the same package to the work item and select the before and after archives. Two ZIP files from the same git repository in abapGit's format, taken at two commits, work the same way. The Forge app compares ABAP statements and gives each audited object and the whole batch a PASS, REVIEW or FAIL verdict.
 
 Rule-based, deterministic, runs without an LLM — built with AI.
 

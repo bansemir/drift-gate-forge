@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { unzipSync } from "fflate";
+import { unzipSync, zipSync } from "fflate";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import { checkObjectTool } from "../../src/app/usecases/objectCheck";
@@ -57,6 +57,33 @@ describe("published second wave", () => {
       const findingIds = rules.map((id) => `\`${id}\``).join(", ") || "None";
       return `| \`${obj_type}\` | \`${obj_name}\` | ${change} | ${verdict.toUpperCase()} | ${findingIds} |`;
     }));
+  });
+});
+
+describe("commit archive layouts", () => {
+  function wrap(zip: Uint8Array, folder: string) {
+    return zipSync(Object.fromEntries(
+      Object.entries(unzipSync(zip)).map(([name, bytes]) => [`${folder}/${name}`, bytes]),
+    ));
+  }
+
+  test.each([
+    { layout: "one top-level folder on each side", before: "before-commit", after: "after-commit" },
+    { layout: "one top-level folder on the before side only", before: "before-commit", after: null },
+    { layout: "one top-level folder on the after side only", before: null, after: "after-commit" },
+  ])("matches the published pair with $layout", ({ before, after }) => {
+    const [oldZip, newZip] = publishedPair();
+    const config = secondWaveRecord().args[2] as WaveConfig;
+    const expected = verdictSummary(runAudit(oldZip, newZip, config));
+    const actual = runAudit(before ? wrap(oldZip, before) : oldZip, after ? wrap(newZip, after) : newZip, config);
+    expect(verdictSummary(actual)).toEqual(expected);
+  });
+
+  test("lists no object with two nested folders on both sides", () => {
+    const [oldZip, newZip] = publishedPair();
+    const config = secondWaveRecord().args[2] as WaveConfig;
+    const audit = runAudit(wrap(oldZip, "before-commit/inner"), wrap(newZip, "after-commit/inner"), config);
+    expect(audit.objects).toEqual([]);
   });
 });
 
@@ -169,6 +196,20 @@ function checkMcpSwitch(step: string) {
 }
 
 describe("setup guide", () => {
+  test("describes commit ZIPs in a single sub-item under archive step 1", () => {
+    const steps = section(guide(), "Try your own archives");
+    const subItem = steps.match(/^1\. [^\n]+\n   - ([^\n]+)\n2\. /m)?.[1];
+    expect(subItem).toBeDefined();
+    expect(subItem).toContain("a git repository in abapGit's format");
+    expect(subItem).toContain("two ZIP files from the same repository at two commits in place of the exports");
+    expect(subItem).toContain("ZIP download the git host offers for a commit");
+    expect(subItem).toContain("`https://github.com/<owner>/<repository>/archive/<commit>.zip`");
+    expect(subItem).toContain("`git archive --format=zip`");
+    expect(subItem).toContain("one top-level folder");
+    expect(subItem).toContain("If everything is under a second folder nested inside the first, no object is audited.");
+    expect(subItem).toContain("Files outside the starting folder, such as documentation and images, are not read and need no decision, but they are part of the archive and count towards its limits.");
+  });
+
   test("has the ten agreed sections in order", () => {
     const headings = [...guide().matchAll(/^## (.+)$/gm)].map((match) => match[1]?.trim());
     expect(headings).toEqual([
@@ -445,6 +486,14 @@ function checkClaim(row: string) {
 }
 
 describe("Devpost claims", () => {
+  test("places the commit ZIP sentence second and cites both evidence files", () => {
+    const claim = "Two ZIP files from the same git repository in abapGit's format, taken at two commits, work the same way.";
+    const [firstParagraph] = section(devpost(), "How it works").split(/\n\s*\n/);
+    expect(firstParagraph!.split(/(?<=\.)\s+/)[1]).toBe(claim);
+    const claims = readFileSync("docs/submission/claims.md", "utf8").split("\n");
+    expect(claims).toContain(`| ${claim} | How it works | \`docs/submission/rehearsal.md\` \u2014 21 December 2026, archives of two git commits as input. \`docs/SETUP.md\` \u2014 Try your own archives |`);
+  });
+
   test("matches the production MCP call to rehearsal row 10", () => {
     const claim = "I called all seven MCP tools from an outside client on the production installation.";
     expect(section(devpost(), "How it works")).toContain(claim);
