@@ -112,3 +112,34 @@ archives attached, run started in the production panel.
 
 This is the result that `docs/samples/README.md` states for the pair. The decisions on SR-7 are left
 open: the person who started the run cannot make them while independent approval is on.
+
+## 2026-12-21 — archives of two git commits as input, on production 2.1.0
+
+Not a rehearsal pass. Checked on 21 December 2026, shortly after midnight CET: do the ZIP files a git
+host offers for a commit work as the before and after archive, without an export from abapGit?
+
+**The pair.** Two ZIP files downloaded from GitHub for two consecutive commits of a public repository
+in abapGit's format (`abap-util/technical-api`, MIT; commits `02f07d8` and `0c9f92d`; 841,851 and
+845,697 bytes). Each holds the whole repository under one top-level folder named after the repository
+and the commit, including files that are no ABAP objects (documentation, scripts, workflow files).
+
+| Where | Seen |
+|---|---|
+| Work item SR-8, production panel | Both files offered as attachments; run started; result after 10.4 seconds (23:06:15 to 23:06:26 UTC on 20 December): "39 object(s): 0 FAIL · 0 REVIEW · 39 PASS", "1 changed · 0 new · 0 deleted · 33 unchanged · 5 not compared · 5 not audited", "Findings: 0 FAIL · 0 REVIEW · 0 INFO"; no reader warning; gate cleared |
+| MCP tool `gate-status` for SR-8 | cleared, wave verdict pass, 39 objects |
+| The engine on this Mac, same pair | the same result in 3.3 seconds; the changed object is one class of about 40,000 lines |
+
+**What else was measured with the engine alone** (not on the site):
+
+- Archives of the same commits made with `git archive --format=zip`, with and without a top-level
+  folder: the same result. Their files are byte-identical to GitHub's download.
+- Six more commit pairs of two public repositories (`christianjianelli/yaai`, whose `.abapgit.xml`
+  uses the folder logic FULL, and `abap-util/technical-api`), from one commit to three weeks apart:
+  each is read; the results range from PASS to FAIL. One of them, read backwards, removes an
+  AUTHORITY-CHECK and is FAIL with `DR-AUTH-001`.
+- The first published sample pair with every member moved under one top-level folder, on both sides
+  or on one side only: the same result as without the folder.
+- With two nested top-level folders nothing is audited: the reader finds no `.abapgit.xml`, warns
+  that the object files sit outside the starting folder, and lists no object.
+- Files outside the starting folder (documentation, images, licence) are not listed and not read.
+  They are part of the archive, so they count towards its size and file limits.
