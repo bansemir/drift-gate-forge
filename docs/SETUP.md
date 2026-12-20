@@ -251,6 +251,7 @@ Inputs:
 - Each archive: at most 20 MiB (20,971,520 bytes), at most 100 MiB unpacked, at most 5,000 files.
 - Attachment names longer than 255 characters are refused before a run. Rename the file and attach it again.
 - An object name longer than 1,024 characters, or the file path of an unknown file (a file of a type the audit does not cover) longer than that, ends the run with an error. The path of an object's file, for example in a deeply nested folder, may be longer: it does not end the run.
+- Source files must be UTF-8, as abapGit writes them. The reader cannot read a UTF-16 source file with a byte-order mark and reports a warning. The object is REVIEW. Without a byte-order mark, the reader does not recognise the file as UTF-16 and the audit finds no statements in it. When only one state of an object uses UTF-16 without a byte-order mark, the object is REVIEW. When both states use that encoding, the object can be PASS with one info finding (`DR-HYG-001`) even when statements were removed between the two states.
 
 Runs on Forge:
 
@@ -340,6 +341,9 @@ This happens after an app upgrade, until the app has updated its storage. Open t
 
 **The agent says "I could not verify your access to this work item".**
 You have not allowed the app access yet, or you may not see the work item. Open the "Drift Gate" panel on a work item once and select "Allow access". Then ask again from the work item.
+
+**An MCP client answers "App … is not allowed to expose its tools over the external MCP endpoint on this site".**
+This platform fault was reported for apps connected to both Jira and Confluence (Atlassian Developer Community, thread 103670, 3 November 2026). Atlassian staff announced a fix. Its release was still unconfirmed when this guide was written. The thread's workaround is to turn the tools on while only Jira is connected and connect Confluence afterwards. In the 20 December 2026 rehearsal, we turned the tools on while only Jira was connected and connected Confluence afterwards. All seven tools answered before and after Confluence was connected. The fault did not occur, and we did not try connecting Confluence first.
 
 **The panel asks to allow access.**
 Select "Allow access" and accept in the window that opens. Each person does this once.
