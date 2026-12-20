@@ -1,0 +1,61 @@
+## Inspiration
+
+AI can rewrite ABAP in batches. In our demo, one query still selects maintenance orders, but the filter for the plant is gone. Who signs off on reading orders from other plants?
+
+Published accounts of SAP’s migration workflow describe a developer reviewing the fixes. They mention no independent sign-off. I built Drift Gate for QA and transport owners and development leads who manage SAP changes in Jira.
+
+## What it does
+
+Open Drift Gate on a Jira work item and run step 1 of the bundled demo. The AI change touches a fictional plant maintenance package. Of 11 objects, 6 FAIL, 3 REVIEW and 2 PASS. Open these three findings.
+
+- `ZCL_PM_ORDER_MGR` lost `AND werks = @iv_werks` from its `WHERE` clause. The query can now read orders across plants (DR-DB-002).
+- `ZCL_PM_AUTH` lost the `AUTHORITY-CHECK` for `I_QMEL` (DR-AUTH-001).
+- `ZCL_PM_COST_CALC` kept the same query and added `"#EC CI_NOORDER`. That new suppression silences a check (DR-SUP-001).
+
+Try moving the work item to Done with the validator installed. Jira blocks the transition. Review and approve `ZCL_PM_UTIL`, then run step 2 with the corrected code. Now there are 0 FAIL, 3 REVIEW and 8 PASS. The approval carries over because the files and findings stayed the same. Approve the other two REVIEW objects. With all three approvals recorded, the gate clears and the transition goes through.
+
+## How it works
+
+Attach two abapGit exports of the same package to the work item and select the before and after archives. The Forge app compares ABAP statements and gives each audited object and the whole batch a PASS, REVIEW or FAIL verdict.
+
+Rule-based, deterministic, runs without an LLM — built with AI.
+
+A FAIL requires a new run. For each REVIEW, a person approves or rejects the change in the panel. By default, the person who started an archive run cannot decide. The demo allows self-approval. The Context tab lists other work items and Confluence pages that mention the object.
+
+The Jira workflow validator blocks the configured transition until the app has recorded a run with no failures and all required approvals from identified people. You can attach a Markdown acceptance record with both archive hashes and each reviewer’s decision and account ID. With Confluence connected, you also get a record page. Each later version includes the previous record’s digest.
+
+Ask the Rovo agent why the work item is blocked. It explains findings and never decides, approves or changes a verdict. Its six read-only actions are also available over MCP and return no source code. A seventh read-only MCP tool checks a file pair and can quote excerpts from the code you supply.
+
+## What already exists, and what this adds
+
+SAP’s migration agent groups fixes by confidence. Developers review them before activation. A published remediation pipeline checks syntax, reruns ATC and runs unit tests.
+
+The open-source tool `abap-mcp` gives a before/after verdict on lint findings and structural changes such as added or removed methods. Drift Gate checks for behavioural drift in the statements themselves. In the order query, the question is which rows the program can read. The missing filter blocks the change in the same Jira workflow where reviewers record their decisions.
+
+## Honest limits
+
+The engine performs a deterministic heuristic audit with REVIEW escalation. The catalogue has 27 rules, with 14 active rules covering programs, classes, interfaces and function groups. PASS means the rules found no problem to flag. It does not establish correctness. For example, a change to a join condition can escape detection.
+
+The person starting the run declares the inputs. The hashes identify what was audited. The app cannot establish that the archives are the true before and after states or who made the change. The single-object check sees just one source file per version of a program, class or interface.
+
+## Built before the event
+
+I first wrote the audit engine in Python in August 2026 as a private tool. I have never published its source. Since 30 November 2026 it has also run as a login-protected web app in my toolkit.
+
+During the submission period I rebuilt the engine in TypeScript for Forge. All the Forge work was new in that period, including the Jira panel, validator, acceptance record, Rovo agent and MCP tools. I added two rules to both engines during that time. DR-DB-005 flags unpaired database statements and DR-OBJ-002 flags new objects for review.
+
+## How we built it
+
+I used AI coding agents with review gates. One agent implemented each task and another reviewed it. A ledger records the rulings.
+
+We used the Python engine as the reference. Parity is checked by replaying the reference's recorded calls against the port and comparing the results. At commit `3e41469`, 730 reference tests passed. The corpus contains 12,285 calls of 36 kinds.
+
+## What's next
+
+I want to test the external MCP connection end to end on a shared installation, then try the single-file check on the order query with and without the plant filter.
+
+## Category and bonus prizes
+
+I’m entering Apps for Specialized Industries and targeting Best Agents and Best app with Atlassian MCP. The Forge app integrates Jira, Confluence and Rovo. To try it from an external client, turn on the MCP tools in Atlassian Administration for your site.
+
+SAP and ABAP are trademarks of SAP SE. This project is independent and not affiliated with SAP SE.
