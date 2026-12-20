@@ -16,5 +16,5 @@
 | Devpost's written answer about third-party names filed in `docs/build-record/progress.md` | OPEN |
 | Marketplace review-ticket link, if submitted | OPEN |
 | Rehearsal date on or after the last deployment with all rows "ok" | OPEN |
-| Final app name in the developer console | OPEN |
+| Final app name in the developer console | Drift Gate for ABAP |
 | Production version judges receive | OPEN |

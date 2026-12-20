@@ -290,6 +290,7 @@ test("the agent's prompt: the brief's text, the language input, the audit's word
   ];
   const lines = prompt.split("\n");
   for (const l of brief) expect(lines, l).toContain(l);
+  expect(lines).toContain("- A work item without a run is not cleared. Say that a guarded transition is refused until a run exists and is cleared. Never say that the work item is not blocked.");
   expect(prompt).toContain("deterministic heuristic audit with REVIEW escalation");
   expect(prompt).toContain("rule-based, deterministic and runs without an LLM");
   expect(prompt).toMatch(/"language"/);

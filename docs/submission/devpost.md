@@ -24,7 +24,7 @@ A FAIL requires a new run. For each REVIEW, a person approves or rejects the cha
 
 The Jira workflow validator blocks the configured transition until the app has recorded a run with no failures and all required approvals from identified people. You can attach a Markdown acceptance record with both archive hashes and each reviewer’s decision and account ID. With Confluence connected, you also get a record page. Each later version includes the previous record’s digest.
 
-Ask the Rovo agent why the work item is blocked. It explains findings and never decides, approves or changes a verdict. Its six read-only actions are also available over MCP and return no source code. A seventh read-only MCP tool checks a file pair and can quote excerpts from the code you supply.
+Ask the Rovo agent why the work item is blocked. It explains findings and never decides, approves or changes a verdict. Its six read-only actions are also available over MCP and return no source code. A seventh read-only MCP tool checks a file pair and can quote excerpts from the code you supply. I called all seven MCP tools from an outside client on the production installation.
 
 ## What already exists, and what this adds
 
@@ -52,7 +52,9 @@ We used the Python engine as the reference. Parity is checked by replaying the r
 
 ## What's next
 
-I want to test the external MCP connection end to end on a shared installation, then try the single-file check on the order query with and without the plant filter.
+The remaining 13 rules in the catalogue are inactive, with 12 in phase 2 and 1 in phase 3. Two examples are “FOR ALL ENTRIES without initial-table guard” and “Leftover AI suggestion comments”.
+
+I haven’t built the Bitbucket integration for pull requests yet. Connecting acceptance records to the Teamwork Graph is also future work.
 
 ## Category and bonus prizes
 

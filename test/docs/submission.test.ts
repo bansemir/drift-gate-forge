@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -59,6 +58,20 @@ describe("published second wave", () => {
   });
 });
 
+function section(md: string, heading: string) {
+  return md.split(/^## /m).find((part) => part.startsWith(heading + "\n"))!.slice(heading.length).trim();
+}
+
+function checkMcpSwitch(step: string) {
+  expect(step).toMatch(/Atlassian Administration.*Apps > Sites > your site/);
+  expect(step).toMatch(/Details["\u201d] tab.*TOOLS.*confirm with.*Enable/);
+  const labels = [...step.matchAll(/["\u201c]([^"\u201d]+)["\u201d]/g)].map((match) => match[1]);
+  expect(labels).toEqual([
+    "Connected apps", "Drift Gate for ABAP", "View app details", "Details", "TOOLS",
+    "Expose tools to MCP-compatible apps", "Enable tools", "Enable", "Enabled",
+  ]);
+}
+
 describe("setup guide", () => {
   test("has the ten agreed sections in order", () => {
     const headings = [...guide().matchAll(/^## (.+)$/gm)].map((match) => match[1]?.trim());
@@ -84,29 +97,57 @@ describe("setup guide", () => {
   });
 
   test("introduces the sample pair and its verdicts before the export steps", () => {
-    const intro = guide().match(/^## Try your own archives\n\n([^\n]+)\n\n1\. /m)?.[1];
-    expect(intro).toBe(
-      "If you have no export at hand, use `second-wave-old.zip` as the before archive and " +
-      "`second-wave-new.zip` as the after archive from `docs/samples/` in this repository. " +
-      "The pair contains two abapGit exports of the same three synthetic ABAP objects. " +
-      "Expect a wave verdict of FAIL, with FAIL for `ZCL_SEC_CHECK` and `ZSEC_REPORT` and PASS for `ZCL_SEC_SAME`.",
-    );
+    const intro = section(guide(), "Try your own archives").match(/^([\s\S]*?)\n1\. /)?.[1];
+    expect(intro).toMatch(/second-wave-old\.zip[^.]*before/);
+    expect(intro).toMatch(/second-wave-new\.zip[^.]*after/);
+    expect(intro).toMatch(/wave verdict of FAIL\b/);
+    expect(intro).toMatch(/FAIL for `ZCL_SEC_CHECK` and `ZSEC_REPORT`/);
+    expect(intro).toMatch(/PASS for `ZCL_SEC_SAME`/);
   });
 
-  test("moves the Context tab to the end of the tour and preserves the original guide text", () => {
+  test("keeps the Context tab at the end of the tour", () => {
     const md = guide();
     const tour = md.match(/^## Two-minute tour \(demo run\)\n([\s\S]*?)(?=^## )/m)?.[1] ?? "";
     const context = tour.match(/^### The Context tab\n[\s\S]+$/m)?.[0] ?? "";
     expect(context).not.toBe("");
     expect(context.match(/^### /gm)).toHaveLength(1);
+    expect(context).not.toMatch(/^\d+\. /m);
+  });
 
-    const original = md.replace(context, "")
-      .replace(/^(## Try your own archives\n\n)[^\n]+\n\n/m, "$1")
-      .replace(/^## Connect Confluence \(optional\)$/m,
-        (heading) => context.replace("### The Context tab", "## The Context tab") + heading);
-    // Digest of docs/SETUP.md at 21651d8, after reversing the two changes allowed in S1.
-    expect(createHash("sha256").update(original).digest("hex"))
-      .toBe("4b8b32e5ca2617d27e07f1f6546372a5464329b00c5da7f3c392d022600434f1");
+  test("reports the MCP rehearsal, the sign-in limit and the caller's access", () => {
+    const md = guide();
+    const mcp = section(md, "Use the tools from an MCP client (optional)");
+    expect(md).not.toMatch(/not (?:been )?tested end to end|not yet tested from an outside client|Tools selection|tab "Tools"|Tools tab/i);
+    expect(section(md, "What you need")).not.toContain("a shared app");
+    const intro = mcp.split(/^1\. /m)[0]!;
+    expect(intro).toContain("20 December 2026");
+    expect(intro).toContain("production installation that was not shared");
+    expect(intro).toMatch(/turned on the tools.*client connected using an earlier sign-in/);
+    expect(intro).toMatch(/All seven tools answered.*after Confluence was connected/);
+    expect(intro).toContain("did not see a first sign-in or its consent screen");
+    checkMcpSwitch(mcp.split(/^1\. /m)[1]!.split(/^2\. /m)[0]!);
+    expect(mcp).toMatch(/The work-item tools.*answered with the caller's own access/);
+    expect(mcp).toContain("Drift Gate never falls back to its own identity.");
+  });
+
+  test("distinguishes the registered app from its module titles", () => {
+    const md = guide();
+    expect(md.split("\n\n")[1]).toMatch(/^Drift Gate for ABAP .*guide calls it "Drift Gate"/);
+    expect(section(md, "Connect Confluence (optional)")).toMatch(/"Connected apps".*"Drift Gate for ABAP"/);
+    expect(section(md, "Block a workflow transition")).toMatch(/"Add rule".*"Drift Gate: acceptance cleared".*owner.*"Drift Gate for ABAP"/);
+    const tour = section(md, "Two-minute tour (demo run)");
+    expect(tour).toMatch(/attachments.*"Drift Gate for ABAP" as the author/);
+    expect(tour).toContain('agent switcher, search for "Drift Gate"');
+    expect(section(md, "Install")).toContain('panel titled "Drift Gate"');
+    expect(section(md, "Install")).toContain('Space settings > Apps > "Drift Gate"');
+  });
+
+  test("quotes the panel's oversize refusal for an unusable archive", () => {
+    const en = JSON.parse(readFileSync("locales/en-US.json", "utf8"));
+    const archives = section(guide(), "Try your own archives");
+    const warning = archives.split("\n").find((line) => line.includes("An archive the app cannot use"));
+    expect(warning).toContain(`"${en["refuse.too_large"]}"`);
+    expect(section(guide(), "Known limits")).not.toContain('"20 MB"');
   });
 });
 
@@ -219,6 +260,38 @@ function checkClaim(row: string) {
 }
 
 describe("Devpost claims", () => {
+  test("matches the production MCP call to rehearsal row 10", () => {
+    const claim = "I called all seven MCP tools from an outside client on the production installation.";
+    expect(section(devpost(), "How it works")).toContain(claim);
+    const claims = readFileSync("docs/submission/claims.md", "utf8");
+    expect(claims).toContain(`| ${claim} | How it works | \`docs/submission/rehearsal.md\` \u2014 20 December 2026, row 10 |`);
+    expect(claims).not.toMatch(/end[- ]to[- ]end trial/i);
+  });
+
+  test("matches What's next and its evidence to the inactive catalogue and missing integrations", () => {
+    const next = section(devpost(), "What's next");
+    expect(next).not.toMatch(/end[- ]to[- ]end|MCP/i);
+    const catalogue = "src/engine/rules/data/drift_rules.json";
+    const rules: { phase: string; rule_id: string; title_en: string }[] = JSON.parse(readFileSync(catalogue, "utf8")).rules;
+    const inactive = rules.filter((rule) => rule.phase !== "1");
+    expect(next).toContain(`${inactive.length} rules in the catalogue are inactive`);
+    expect(next).toMatch(/haven.t built the Bitbucket integration/);
+    expect(next).toMatch(/Teamwork Graph .*future work/);
+    const rows = readFileSync("docs/submission/claims.md", "utf8").split("\n")
+      .filter((line) => line.includes("| What's next |")).map((line) => line.split("|").map((cell) => cell.trim()));
+    expect(rows.map((row) => row[1]).join(" ")).toBe(next.replace(/\s+/g, " "));
+    expect(rows).toHaveLength(4);
+    for (const phase of ["2", "3"]) {
+      const group = inactive.filter((rule) => rule.phase === phase);
+      expect(next).toContain(`${group.length} in phase ${phase}`);
+      const example = group.find((rule) => next.includes(rule.title_en));
+      expect(example).toBeDefined();
+      expect(rows[1]![3]).toContain(`${example!.rule_id} (phase ${phase})`);
+    }
+    for (const row of rows.slice(0, 2)) expect(row[3]).toContain(catalogue);
+    for (const row of rows.slice(2)) expect(row[3]).toContain("manifest.yml");
+  });
+
   test("has one table of at least eight claims with valid sections and evidence", () => {
     const [header, divider, ...rows] = readFileSync("docs/submission/claims.md", "utf8").trim().split(/\r?\n/);
     expect(header).toBe("| Claim | Where in devpost.md | Evidence |");
@@ -239,6 +312,11 @@ describe("video script", () => {
   const [header, divider, ...lines] = table.split(/\r?\n/);
   const rows = lines.map((line) => line.split("|").map((cell) => cell.trim()));
   const shots = script.slice(script.indexOf(table) + table.length).split(/^## /m).slice(1);
+
+  test("uses the registered name and the Details switch to prepare all seven MCP tools", () => {
+    const preparation = shots[0]!.split("\n").find((line) => line.includes("seven MCP tools"))!;
+    checkMcpSwitch(preparation.split("Add the remote server")[0]!);
+  });
 
   test("fits the twelve scene budgets and tells the story in captions within three minutes", () => {
     expect(header).toBe("| # | Seconds | On screen | Caption |");
@@ -465,9 +543,9 @@ describe("submission checklist", () => {
       "Devpost's written answer about third-party names filed in `docs/build-record/progress.md`",
       "Marketplace review-ticket link, if submitted",
       'Rehearsal date on or after the last deployment with all rows "ok"',
-      "Final app name in the developer console",
       "Production version judges receive",
     ]) expect(items.get(label), label).toBe("OPEN");
+    expect(items.get("Final app name in the developer console")).toBe("Drift Gate for ABAP");
   });
 
   test("fills the ID, category, prize write-ups, copy sources, sample links and MCP reminder", () => {

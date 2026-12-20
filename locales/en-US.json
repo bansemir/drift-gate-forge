@@ -29,7 +29,7 @@
   "refuse.attachment_not_on_issue": "Choose two attachments of this work item.",
   "refuse.not_a_zip": "Both attachments must be .zip files exported with abapGit.",
   "refuse.attachment_name_too_long": "An attachment's file name is longer than 255 characters, which the app cannot store. Rename the file, attach it again and choose it.",
-  "refuse.too_large": "An attachment is larger than the 20 MB limit.",
+  "refuse.too_large": "An attachment is larger than the limit of 20 MiB per archive. Attach a smaller export and start the run again.",
   "refuse.demo_disabled": "Demo runs are switched off for this project. Start a run on your own archives.",
   "refuse.independent_approval_required": "Independent approval is on: the person who started the run cannot decide on it.",
   "refuse.not_a_review_object": "Only REVIEW objects are decided. A FAIL is resolved by a new run with corrected code.",

@@ -205,8 +205,8 @@ export function parseIssueKey(v: unknown): string | null {
 /** Why the gate is in its state, for the agent: what the reason means and who acts next, and where. */
 export const GATE_REASON_TEXTS: Readonly<Record<GateReason, AgentText>> = {
   no_run: {
-    en: "No acceptance run yet. A person who may edit the work item starts one in the Drift Gate panel.",
-    de: "Noch kein Abnahmelauf. Wer den Vorgang bearbeiten darf, startet einen im Drift-Gate-Panel.",
+    en: 'No acceptance run yet, so the gate is not cleared: a transition that the rule "Drift Gate: acceptance cleared" guards is refused until a run exists and is cleared. A person who may edit the work item starts one in the Drift Gate panel.',
+    de: "Noch kein Abnahmelauf, also ist das Gate nicht freigegeben: Ein \u00dcbergang, den die Regel \u201eDrift Gate: acceptance cleared\u201c sch\u00fctzt, wird abgelehnt, bis ein Lauf existiert und freigegeben ist. Wer den Vorgang bearbeiten darf, startet einen im Drift-Gate-Panel.",
   },
   run_in_progress: {
     en: "An acceptance run is in progress. Its result is not known yet.",

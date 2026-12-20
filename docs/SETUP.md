@@ -1,6 +1,6 @@
 # Drift Gate setup guide
 
-Drift Gate is a Jira app for SAP ABAP code that an AI tool has changed. You attach two exports of the same package to a Jira work item: the state before the change and the state after it. Drift Gate audits the pair and gives every object the verdict PASS, REVIEW or FAIL. A workflow rule keeps the work item from moving on until every object has passed or a person has approved it. A Rovo agent explains the results.
+Drift Gate for ABAP is a Jira app for SAP ABAP code that an AI tool has changed. This guide calls it "Drift Gate" from here on. You attach two exports of the same package to a Jira work item: the state before the change and the state after it. Drift Gate audits the pair and gives every object the verdict PASS, REVIEW or FAIL. A workflow rule keeps the work item from moving on until every object has passed or a person has approved it. A Rovo agent explains the results.
 
 The audit is a deterministic heuristic audit with REVIEW escalation, not a proof of correctness. It is rule-based and runs without a language model. A PASS means that its rules found nothing to report. It does not mean that the change is correct, complete or safe.
 
@@ -15,7 +15,7 @@ Jira's navigation calls a project a "space". The app's own texts say "project". 
 - To block a workflow transition: permission to edit that space's workflow. In a company-managed space this is usually a Jira admin. In a team-managed space it is a space admin.
 - To change the app's settings: permission to administer the space (a project admin or a Jira admin).
 - For the agent (optional): Rovo on the site.
-- For MCP clients (optional): an installation from the app's installation link (a shared app) and a site or organization admin who turns the tools on.
+- For MCP clients (optional): a site or organization admin who turns the tools on.
 - For the demo: nothing else. No SAP system is needed; the app brings its own sample archives.
 - For your own run: two ZIP exports of the same ABAP package made with abapGit, one from before the AI change and one from after it. Each file may be at most 20 MiB.
 
@@ -73,7 +73,7 @@ The demo runs the same audit on bundled sample archives of a fictional plant-mai
    - Expected: "Decision recorded for ZCL_PM_AUTHCHECK: APPROVED.", then the gate status "CLEARED" with "Cleared: every object passed or was approved."
 8. Under "Acceptance record", select "Attach the acceptance record".
    - Expected: "The record is being written and attached to this work item. The link appears here when it is ready." Then "The acceptance record is attached to this work item." and "Attached record:" with a file named `drift-gate-record-` and eight characters, ending in `.md`.
-   - The file is also in the work item's attachments. It lists the run, the gate status, the decisions with the people who made them, the hashes of both archives and the engine's report. The carried decision's note reads "carried over from run" and step 1's full run id.
+   - The file is also in the work item's attachments, with "Drift Gate for ABAP" as the author. It lists the run, the gate status, the decisions with the people who made them, the hashes of both archives and the engine's report. The carried decision's note reads "carried over from run" and step 1's full run id.
    - In the file, under "Record data", it shows "Record version: 1", its "Record digest (SHA-256)" and "Previous record digest: none, this is the first version". Attaching the record again writes version 2, whose previous record digest is version 1's (see Known limits, "The acceptance record").
    - If Confluence is connected (see "Connect Confluence"), the same step also writes the record page there, and the section shows "Record page in Confluence:" with a link. The button then reads "Attach a new record".
 
@@ -95,7 +95,7 @@ The rule "Drift Gate: acceptance cleared" refuses a transition until the work it
 1. Go to Space settings > Workflows and open the workflow of the work type you use with "Edit workflow".
 2. Select the transition that marks the change as accepted, for example the transition to Done. Do not choose the Create transition (see Known limits).
 3. In the "Rules" panel, select the plus next to "Validate details".
-4. In the "Add rule" dialog, choose "Drift Gate: acceptance cleared" and select "Select".
+4. In the "Add rule" dialog, choose "Drift Gate: acceptance cleared". Check that the owner is "Drift Gate for ABAP", then select "Select".
    - Expected: the page says "This rule requires no configuration."
 5. Select "Add", then "Update workflow".
    - Expected: "Workflow updated". The transition's rules list "Drift Gate: acceptance cleared" with the description "Blocks the transition until the Drift Gate acceptance verdict allows it."
@@ -104,7 +104,7 @@ The rule "Drift Gate: acceptance cleared" refuses a transition until the work it
 
 1. Go to Space settings > Work types, choose a work type and select "Edit workflow". In a team-managed space the workflows can differ per work type: a workflow applies to one work type or to several. Repeat these steps for the workflow of every work type whose work items the gate is to guard.
 2. Select the transition, then in "Rules" select the plus next to "Validate details".
-3. Choose "Drift Gate: acceptance cleared". The dialog may also list the app under "MARKETPLACE RULES" in its left column.
+3. Choose "Drift Gate: acceptance cleared". The dialog may also list "Drift Gate for ABAP" under "MARKETPLACE RULES" in its left column.
 4. Select "Add", then "Update workflow". When Jira asks, choose "Save workflow for selected work types", keep the work types selected that Jira proposes for this workflow and select "Save".
    - Expected: "Workflow updated".
 
@@ -151,14 +151,14 @@ What the panel tells you about your pair:
 - Two identical archives: "The before and after archives are identical. Nothing was changed between them."
 - No audited object in the pair: "This run audited no object". Check the archives. If that is what you expect, a person who may decide selects "Acknowledge the run".
 - The archive reader reported warnings that are not format-drift notes (it left files out, for example programs outside the starting folder, or could not read a file or `.abapgit.xml`), although objects were audited: the gate is "BLOCKED" with "the archive reader left files out or could not read them" and the panel lists the warnings. Code in those files was not audited. Check the archives and the warnings. If that is expected, a person who may decide selects "Acknowledge the run"; the person who started the run cannot while "Independent approval" is on, and an acknowledgement by that person does not count. FAIL and REVIEW objects still need their own handling. Serializer format-drift notes alone do not block the gate. A run stored before the app counted reader warnings is gated as before.
-- An archive the app cannot use (not a .zip file, larger than 20 MiB, or unreadable): the panel refuses the start, or the run fails, and the panel says what to do.
+- An archive the app cannot use (not a .zip file, larger than 20 MiB, or unreadable): the panel refuses the start, or the run fails, and the panel says what to do. For an oversized archive the panel says "An attachment is larger than the limit of 20 MiB per archive. Attach a smaller export and start the run again."
 - Files of types the audit does not cover are listed with the type "UNKNOWN" and "not audited". They need no decision.
 
 ## Connect Confluence (optional)
 
 The acceptance record is always attached to the work item as a Markdown file. With Confluence, the app also writes it as a Confluence page, and the Context tab also searches Confluence pages.
 
-1. A site admin connects Confluence to the app. Atlassian's documentation lets an admin choose the Atlassian apps an app connects to when installing it, and change these connections later under Atlassian Administration > Apps > Sites > your site > "Connected apps". The app's permissions already include the Confluence ones (see Install).
+1. A site admin connects Confluence to the app. Atlassian's documentation lets an admin choose the Atlassian apps an app connects to when installing it, and change these connections later under Atlassian Administration > Apps > Sites > your site > "Connected apps" > "Drift Gate for ABAP". The app's permissions already include the Confluence ones (see Install).
    - On the development installation used to build the app, Confluence was connected with Atlassian's command-line tool (`forge install -p Confluence`), not through Atlassian Administration.
    - Expected: on a work item, the record section no longer says "Confluence is not connected to this app."; instead it says "No Confluence space is chosen for this project, so the record is the Markdown file alone." until step 2 is done.
 2. A project admin opens Space settings > Apps > "Drift Gate" and chooses a space under "Confluence space for the acceptance record". The list holds the spaces that person may view; a space is saved only if that person may also create pages in it ("You may not create pages in this space." otherwise).
@@ -180,9 +180,10 @@ Without Confluence the app works with Jira alone:
 
 Drift Gate offers its seven read-only tools to AI clients outside Atlassian that speak the Model Context Protocol (MCP), such as Claude Code, through Atlassian's `rovo:mcp` module (in Preview). Inside Jira, the Rovo agent answers questions about the results without any of this.
 
-**Not tested end to end yet.** Observed on the development installation used to build the app: Atlassian Administration hides the Tools tab while app sharing is off ("Enable app sharing to see all details … sharing is disabled"), and the client's sign-in offers no site to choose there. Atlassian's documentation does not say that an app's tools need a shared installation; its own tutorial uses a development installation. A reported Atlassian bug may be the cause: tools of an app connected to both Jira and Confluence can fail with "App … is not allowed to expose its tools over the external MCP endpoint on this site" (Atlassian Developer Community, thread 103670, 2026-11-03; Atlassian staff announced a fix, which was not confirmed as shipped when this was written). The workaround named there is to turn the tools on while only Jira is connected and to connect Confluence afterwards. The live test follows with the production installation. The steps below follow Atlassian's documentation for an app's tools, except where a step says otherwise.
+On 20 December 2026 we tested MCP access on a production installation that was not shared. After we turned on the tools, an MCP client connected using an earlier sign-in. All seven tools answered, including after Confluence was connected. We did not see a first sign-in or its consent screen.
 
-1. **Turn the tools on** (a site or organization admin, once per site). In Atlassian Administration open Apps > Sites > your site > "Connected apps", choose "Drift Gate", then "View app details" and the tab "Tools" ("Tools selection"). Turn the tools on.
+1. **Turn the tools on** (a site or organization admin, once per site). In Atlassian Administration open Apps > Sites > your site > "Connected apps", choose "Drift Gate for ABAP", then "View app details". On the "Details" tab, find the "TOOLS" section. Under "Expose tools to MCP-compatible apps", select "Enable tools" and confirm with "Enable".
+   - Expected: the setting reads "Enabled".
    - External access is off by default and is set per site. Atlassian's documentation has you turn on the tools you want to expose. Turn on all seven that the app offers to follow the steps below.
 2. **Add the server to your client.** In Claude Code:
    `claude mcp add --transport http drift-gate https://mcp.atlassian.com/forge/27292065-3eeb-4fe6-b8ef-c22818f9ccb4`
@@ -196,7 +197,7 @@ What the tools do from outside Jira:
 
 - **Always available:** `list-rules` (the rules the audit applies, with their default severity), `explain-rule` (what a rule detects and why it matters) and `check-object`. They read no stored data and need no work item.
 - **`check-object`** audits one source file before and after a change: give the object type (`PROG`, `CLAS` for a class's main source, or `INTF`), the object name and both complete sources, each at most 100,000 characters. It answers the verdict, the findings (FAIL first) with excerpts of the two sources you gave, and their total; it stores nothing. It lists at most 50 findings, and only as many as fit into an answer of 20,000 bytes; a finding too long to fit in full is listed with shorter excerpts. When it lists fewer than all, it says "Shown N of M findings". It is a single-file check: other files of the object, such as local class includes and metadata, are not audited, and function groups (`FUGR`) are checked as an archive pair on a work item. A source dominated by renamed FORM routines above about 30,000 characters can exceed the tool's 55-second limit; check such an object as part of an archive pair.
-- **The work-item tools** (`gate-status`, `object-findings`, `open-reviews`) need the work item's key, as no work item is open outside Jira. They answer only when your access to that work item can be verified as you. Otherwise they answer "I could not verify your access to this work item …": open the "Drift Gate" panel on a work item once and allow access, which should give your account the app's consent that Atlassian requires for calls from outside clients (not yet tested from an outside client). Drift Gate never falls back to its own identity. `object-history` lists only work items you may browse.
+- **The work-item tools** (`gate-status`, `object-findings`, `open-reviews`) need the work item's key, as no work item is open outside Jira. They answer only when your access to that work item can be verified as you. Otherwise they answer "I could not verify your access to this work item …": open the "Drift Gate" panel on a work item once and allow access, which should give your account the app's consent that Atlassian requires for calls from outside clients. In the rehearsal the work-item tools answered with the caller's own access. Drift Gate never falls back to its own identity. `object-history` lists only work items you may browse.
 - No tool approves, rejects or changes anything. Decisions are made by people in the panel.
 
 For coding agents there is an open skill file, `docs/skill/drift-gate/SKILL.md`: it tells an agent to check every ABAP object it edited with `check-object` before it reports the change as done, and how to report FAIL, REVIEW and PASS.
@@ -245,7 +246,7 @@ What the audit is:
 
 Inputs:
 
-- Each archive: at most 20 MiB (20,971,520 bytes), at most 100 MiB unpacked, at most 5,000 files. The panel's messages call the first limit "20 MB".
+- Each archive: at most 20 MiB (20,971,520 bytes), at most 100 MiB unpacked, at most 5,000 files.
 - Attachment names longer than 255 characters are refused before a run. Rename the file and attach it again.
 - An object name longer than 1,024 characters, or the file path of an unknown file (a file of a type the audit does not cover) longer than that, ends the run with an error. The path of an object's file, for example in a deeply nested folder, may be longer: it does not end the run.
 
@@ -319,7 +320,7 @@ The Rovo agent:
 
 The tools for MCP clients:
 
-- On the development installation, Atlassian Administration hid the Tools tab while app sharing was off (see "Use the tools from an MCP client" for what is known and what is not). They have not been tested end to end yet.
+- The rehearsal used a client that was already signed in. See "Use the tools from an MCP client" for the first sign-in steps.
 - `check-object` takes sources of at most 100,000 characters each. A source dominated by renamed FORM routines above about 30,000 characters can exceed the tool's 55-second limit (on the build site, 30,000 such characters took about 32 seconds and 40,000 about 53); check such an object as part of an archive pair.
 - `check-object` is a single-file check for `PROG`, `CLAS` and `INTF`. Other files of the object are not audited.
 - `check-object` cannot audit a new object. With an empty old source its scope note says so; in a run on an archive pair a new object is always REVIEW (rule `DR-OBJ-002`).

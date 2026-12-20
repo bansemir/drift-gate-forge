@@ -31,6 +31,7 @@
 | MCP exposes the same six read-only actions as the Rovo agent. | How it works | `manifest.yml` — rovo:agent actions and rovo:mcp tools. `test/app/manifest.test.ts` |
 | The shared actions return no source code. | How it works | `test/app/agent.test.ts` — no customer code. `test/app/agent-views.test.ts` |
 | The seventh MCP tool checks one file pair and can return excerpts of caller-supplied code without writing data. | How it works | `docs/SETUP.md` — Use the tools from an MCP client, check-object. `test/app/object-check.test.ts` |
+| I called all seven MCP tools from an outside client on the production installation. | How it works | `docs/submission/rehearsal.md` — 20 December 2026, row 10 |
 | SAP’s migration agent sorts fixes by confidence. | What already exists, and what this adds | https://software-heroes.com/en/blog/sap-teched-2026-en |
 | Developers review the fixes before activation. | What already exists, and what this adds | https://mindsetconsulting.com/sap-teched-2026-berlin-summary-and-takeaways and https://software-heroes.com/en/blog/sap-teched-2026-en |
 | A published remediation pipeline gates fixes on syntax, an ATC re-check and unit tests. | What already exists, and what this adds | https://builder.aws.com — remediation factory article, 11 September 2026 |
@@ -55,7 +56,10 @@
 | The port checks parity by replaying the Python reference’s calls and comparing results. | How we built it | `README.md` — Parity with the reference. `test/engine/pipeline.test.ts` — audit replay |
 | The reference at 3e41469 passed 730 tests. | How we built it | `golden/MANIFEST.json` — reference_commit and reference_tests_passed |
 | The corpus has 12,285 calls of 36 kinds. | How we built it | `golden/MANIFEST.json` — sum and count of entries in calls. `README.md` — Parity with the reference |
-| The external MCP connection still needs an end-to-end trial. | What's next | `docs/SETUP.md` — Use the tools from an MCP client (optional), development installation |
+| The remaining 13 rules in the catalogue are inactive, with 12 in phase 2 and 1 in phase 3. | What's next | `src/engine/rules/data/drift_rules.json` — phase counts. `README.md` — active rules |
+| Two examples are “FOR ALL ENTRIES without initial-table guard” and “Leftover AI suggestion comments”. | What's next | `src/engine/rules/data/drift_rules.json` — DR-DB-003 (phase 2) and DR-CCM-001 (phase 3) |
+| I haven’t built the Bitbucket integration for pull requests yet. | What's next | `manifest.yml` — Jira and Confluence compatibility, no Bitbucket modules |
+| Connecting acceptance records to the Teamwork Graph is also future work. | What's next | `manifest.yml` — no Teamwork Graph connector or graph scopes |
 | The Forge app integrates Jira, Confluence and Rovo. | Category and bonus prizes | `manifest.yml` — products, panel, validator, agent and MCP modules. `docs/SETUP.md` — Connect Confluence |
 | An admin turns on external MCP tools for the site in Atlassian Administration. | Category and bonus prizes | `docs/SETUP.md` — Use the tools from an MCP client, step 1 |
 | SAP and ABAP are trademarks of SAP SE. | Category and bonus prizes | `README.md` — trademark notice |

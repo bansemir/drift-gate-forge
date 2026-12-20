@@ -156,6 +156,13 @@ describe("the agent's own texts (rulings F27 and F29, handoff section 7)", () =>
     "no_run", "run_in_progress", "run_failed", "run_inconsistent", "demo_disabled", "nothing_audited", "reader_warnings", "fail_objects", "review_rejected", "reviews_open", "cleared",
   ];
 
+  test("no run leaves guarded transitions closed in both languages", () => {
+    expect(GATE_REASON_TEXTS.no_run).toEqual({
+      en: 'No acceptance run yet, so the gate is not cleared: a transition that the rule "Drift Gate: acceptance cleared" guards is refused until a run exists and is cleared. A person who may edit the work item starts one in the Drift Gate panel.',
+      de: "Noch kein Abnahmelauf, also ist das Gate nicht freigegeben: Ein \u00dcbergang, den die Regel \u201eDrift Gate: acceptance cleared\u201c sch\u00fctzt, wird abgelehnt, bis ein Lauf existiert und freigegeben ist. Wer den Vorgang bearbeiten darf, startet einen im Drift-Gate-Panel.",
+    });
+  });
+
   test("a text in both languages for every gate reason and every refusal, and the two languages differ", () => {
     expect(Object.keys(GATE_REASON_TEXTS).sort()).toEqual([...reasons].sort());
     const texts = [...Object.values(GATE_REASON_TEXTS), ...Object.values(AGENT_MESSAGES), AGENT_NOTE, UNUSUAL_NAME, UNUSUAL_FILE];
