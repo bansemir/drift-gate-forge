@@ -71,9 +71,9 @@ development one "DEV"). They were told apart by behaviour: the development panel
    acceptance run yet. ..." and has the status "none".
 6. The Devpost text's "What's next" says the external MCP connection still needs an end-to-end trial.
 
-## 2026-12-21 — production 2.1.0: the corrected texts, seen live
+## 2026-12-20, evening — production 2.1.0: the corrected texts, seen live
 
-Production was deployed again on 20 December 2026, late evening, from `feat/submission` at `6dcf268`
+Production was deployed again on 20 December 2026, about 21:15 CET, from `feat/submission` at `6dcf268`
 (version 2.1.0; `forge lint` clean; "Runs on Atlassian"; the installation on the demo site up to
 date). This is not a rehearsal pass: only the points of pass 1's closing list that are app texts were
 looked at again, on the same space.
