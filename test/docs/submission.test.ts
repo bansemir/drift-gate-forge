@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { describe, expect, test } from "vitest";
+import { parse } from "yaml";
 import { checkObjectTool } from "../../src/app/usecases/objectCheck";
 import { runAudit, type WaveAudit, type WaveConfig } from "../../src/engine/index";
 import { loadCalls } from "../engine/helpers/golden";
@@ -331,5 +332,164 @@ describe("video script", () => {
     expect(refusals).toHaveLength(2);
     for (const message of refusals!) expect(shots[7]).toContain(message);
     for (const pattern of forbidden) expect(script).not.toMatch(pattern);
+  });
+});
+
+const caseStudy = readFileSync("docs/reference/case-study-de.md", "utf8");
+const post = readFileSync("docs/reference/linkedin-post-de.md", "utf8").replace(/\r?\n$/, "");
+
+function checkReferenceLinks(md: string, allowed: string[]) {
+  // Only standalone placeholders are allowed, including in the source list.
+  expect(md.match(/\[[^\]\n]*\]/g)?.sort()).toEqual([...allowed].sort());
+  expect(md, "unexpected link").not.toMatch(/\]\s*[(\[:]|<[^>]+>|\/\/|\b(?:www\.|mailto:)/i);
+}
+
+function checkAuthor(md: string) {
+  expect(md).not.toMatch(/\bEntwickler\b/i);
+  expect(md).toContain("AI-Enablement-Architekt");
+}
+
+describe("German case study", () => {
+  const [body = "", sources = ""] = caseStudy.split(/^---\r?$/m);
+  const parts = body.split(/^ {0,3}##[ \t]+/m).slice(1);
+  const links = ["[VIDEO-LINK]", "[DEVPOST-LINK]", "[MARKETPLACE-LINK]"];
+
+  test("has five ordered sections and 600 to 900 words before the sources", () => {
+    expect(caseStudy.match(/^---\r?$/gm)).toHaveLength(1);
+    expect(body).toMatch(/^# /);
+    expect(caseStudy.match(/^ {0,3}##(?:[ \t]|$)/gm)).toHaveLength(5);
+    expect(parts.map((part) => part.split("\n")[0]!.trim())).toEqual([
+      "Ausgangslage", "L\u00f6sung", "Wie es gebaut wurde", "Was es nicht ist",
+      "Was das f\u00fcr ein SAP-Entwicklungsteam hei\u00dft",
+    ]);
+    const words = body.trim().split(/\s+/).length;
+    expect(words).toBeGreaterThanOrEqual(600);
+    expect(words).toBeLessThanOrEqual(900);
+  });
+
+  test("covers the gap, the three-sentence Jira solution, the build, limits and both modules", () => {
+    const required = [
+      ["KI kann ABAP in Serie", "Abnahme bleibt manuell", "abap-mcp", "Lint-Befunden", "Struktur", "Verhalten"],
+      ["Jira", "abapGit", "Pr\u00fcflauf ohne FAIL", "Freigaben durch identifizierte Personen", "protokolliert"],
+      ["KI-Coding-Agenten mit Pr\u00fcfschritten", "ein anderer pr\u00fcfte", "Entscheidungsprotokoll",
+        "Python-Referenz", "TypeScript", "aufgezeichneten Aufrufe", "Ergebnisse zu vergleichen"],
+      ["kein Korrektheitsbeweis", "Hashwerte", "Konto-IDs", "tats\u00e4chlichen Stand", "nicht feststellen"],
+      ["M3 Governance & Qualit\u00e4t", "M4 Team-Enablement", "Workshop", "Rovo-Agent erkl\u00e4rt",
+        "entscheidet nie, erteilt keine Freigabe und \u00e4ndert kein Urteil"],
+    ];
+    required.forEach((terms, i) => {
+      for (const term of terms) expect(parts[i]).toContain(term);
+    });
+    expect(parts[1]!.match(/[.!?]/g)).toHaveLength(3);
+  });
+
+  test("pairs the figures in the body with their repository sources", () => {
+    const evidence = {
+      "docs/submission/devpost.md": ["August 2026"],
+      "docs/build-record/progress.md": ["21. November 2026"],
+      "golden/MANIFEST.json": ["3e41469", "730 Tests", "12.285", "36 Aufrufarten"],
+      "src/engine/rules/data/drift_rules.json": ["27 Regeln", "14 aktiv"],
+      "golden/calls/run_audit.jsonl": ["11 Objekte", "6 FAIL, 3 REVIEW und 2 PASS", "0 FAIL, 3 REVIEW und 8 PASS"],
+    };
+    // M3 and M4 identify modules, not measurements.
+    const figuresInText = body.replace(/\bM[34]\b/g, "").match(/\d+(?:\.\d+)*/g) ?? [];
+    const cited = sources.match(/\d+(?:\.\d+)*/g) ?? [];
+    for (const number of figuresInText) expect(cited).toContain(number);
+    for (const [file, figures] of Object.entries(evidence)) {
+      expect(statSync(file).isFile()).toBe(true);
+      const citation = sources.split("\n").find((line) => line.startsWith("- ") && line.includes(file));
+      for (const figure of figures) {
+        expect(body).toContain(figure);
+        expect(citation, file).toContain(figure);
+      }
+    }
+  });
+
+  test("identifies the author and allows only the three publication placeholders", () => {
+    checkAuthor(caseStudy);
+    checkReferenceLinks(caseStudy, links);
+  });
+
+  test("rejects a fourth link even after the source list", () => {
+    expect(() => checkReferenceLinks(caseStudy + "\n[Demo](./demo)", links)).toThrow();
+    expect(() => checkReferenceLinks(caseStudy + "\nhttps://example.invalid", links)).toThrow("unexpected link");
+  });
+
+  test("rejects the author called Entwickler", () => {
+    const wrongRole = caseStudy.replace("Als AI-Enablement-Architekt", "Als Entwickler und AI-Enablement-Architekt");
+    expect(() => checkAuthor(wrongRole)).toThrow("Entwickler");
+  });
+});
+
+describe("German post", () => {
+  test("opens with the demo finding and asks about independent acceptance in one sentence", () => {
+    const [opening, gap] = post.split(/\r?\n\r?\n/);
+    expect(opening).toMatch(/^In der Demo .*ZCL_PM_ORDER_MGR .*AND werks = @iv_werks.*anderer Werke/);
+    expect(gap).toMatch(/^Wer .*unabh\u00e4ngig frei, wenn KI ABAP in Serie [^.!?]*Abnahme manuell bleibt\?$/);
+  });
+
+  test("fits 1300 characters and ends on the only video placeholder", () => {
+    expect([...post].length).toBeLessThanOrEqual(1300);
+    expect(post.split(/\r?\n/).at(-1)).toBe("[VIDEO-LINK]");
+    checkReferenceLinks(post, ["[VIDEO-LINK]"]);
+  });
+});
+
+describe("German wording", () => {
+  test.each([["case study", caseStudy], ["post", post]] as const)("%s states the audit limits and independence", (_, md) => {
+    expect(md).toContain("regelbasiert, deterministisch, l\u00e4uft ohne LLM \u2014 gebaut mit KI");
+    expect(md).toContain("eine deterministische, heuristische Pr\u00fcfung mit Eskalation an einen Menschen (REVIEW)");
+    expect(md).toContain("SAP und ABAP sind Marken der SAP SE; das Projekt ist unabh\u00e4ngig.");
+    for (const pattern of forbidden) expect(md).not.toMatch(pattern);
+    const rest = md === caseStudy ? md.replace("kein Korrektheitsbeweis", "") : md;
+    expect(rest).not.toMatch(/beweis|garantie|KI[-\s\u2010-\u2014]+gest\u00fctzt|AI[-\s]+Wrapper/i);
+  });
+});
+
+describe("submission checklist", () => {
+  const md = readFileSync("docs/submission/checklist.md", "utf8");
+  const rows = md.split(/\r?\n/).filter((line) => line.startsWith("|")).slice(2);
+  const items = new Map(rows.map((line) => {
+    const [, label, value] = line.split("|").map((cell) => cell.trim());
+    return [label, value];
+  }));
+
+  test("has one nonempty value per check and keeps external details OPEN", () => {
+    expect(rows).toHaveLength(16);
+    expect(items.size).toBe(rows.length);
+    for (const row of rows) expect(row).toMatch(/^\| [^|]+ \| [^|\s][^|]* \|$/);
+    for (const label of [
+      "Installation link from the developer console (Distribution \u2192 Sharing) opened in a private window and working",
+      "Public YouTube link and video length under five minutes",
+      "Public location of the sample pairs",
+      "Devpost's written answer about third-party names filed in `docs/build-record/progress.md`",
+      "Marketplace review-ticket link, if submitted",
+      'Rehearsal date on or after the last deployment with all rows "ok"',
+      "Final app name in the developer console",
+      "Production version judges receive",
+    ]) expect(items.get(label), label).toBe("OPEN");
+  });
+
+  test("fills the ID, category, prize write-ups, copy sources, sample links and MCP reminder", () => {
+    const manifest = parse(readFileSync("manifest.yml", "utf8"));
+    expect(items.get("App ID")).toBe("`" + manifest.app.id.split("/").at(-1) + "`");
+    const category = "Apps for Specialized Industries";
+    expect(items.get("Category")).toBe(category);
+    expect(devpost()).toContain(category);
+    for (const [prize, topic] of [
+      ["Best Agents", /Rovo agent explains.*never decides, approves or changes a verdict/],
+      ["Best app with Atlassian MCP", /Read-only tools.*file pair/],
+    ] as const) {
+      expect(devpost()).toContain(prize);
+      expect(items.get("Bonus prize selected with write-up for " + prize)).toMatch(topic);
+    }
+    expect(items.get("Project description")).toBe("Devpost text pasted from `docs/submission/devpost.md`");
+    expect(items.get("Installation guide")).toBe("Setup instructions pasted from `docs/SETUP.md`");
+    expect(items.get("Sample pairs reachable by link")).toBe(
+      "[Before](../samples/second-wave-old.zip) and [after](../samples/second-wave-new.zip)",
+    );
+    const reminder = items.get("Reminder for judges")!;
+    expect(reminder).toContain("turn on the MCP tools in Atlassian Administration");
+    expect(devpost()).toContain(reminder);
   });
 });
