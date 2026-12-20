@@ -1,5 +1,5 @@
 app:
-  id: ari:cloud:ecosystem::app/27292065-3eeb-4fe6-b8ef-c22818f9ccb4
+  id: ari:cloud:ecosystem::app/23d2d8b1-3965-49df-8c66-a4a6331163a3
   runtime:
     name: nodejs24.x
   rovo:
