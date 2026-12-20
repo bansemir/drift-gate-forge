@@ -14,6 +14,7 @@
 | Approving the remaining two reviews clears the gate with three approvals. | What it does | `docs/build-record/progress.md` — 30 November, GEC-9, step 7 |
 | The cleared demo can move to Done. | What it does | `docs/build-record/progress.md` — 30 November, GEC-10, transition after step 2 |
 | The Forge panel takes two attached abapGit exports as before and after. | How it works | `manifest.yml` — Jira issue panel. `docs/SETUP.md` — Try your own archives |
+| Two ZIP files from the same git repository in abapGit's format, taken at two commits, work the same way. | How it works | `docs/submission/rehearsal.md` — 21 December 2026, archives of two git commits as input. `docs/SETUP.md` — Try your own archives |
 | The engine pairs statements and assigns PASS, REVIEW or FAIL to audited objects and the batch. | How it works | `README.md` — engine overview. `test/engine/pipeline.test.ts` and `golden/calls/run_audit.jsonl` — wave_verdict and objects |
 | The audit uses deterministic rules and runs without an LLM. | How it works | `README.md` — engine overview. `test/engine/scaffold.test.ts` |
 | AI assisted the build. | How it works | `docs/build-record/execution-ledger.md` — rulings R3 and R4 |
