@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { describe, expect, test } from "vitest";
+import { checkObjectTool } from "../../src/app/usecases/objectCheck";
 import { runAudit, type WaveAudit, type WaveConfig } from "../../src/engine/index";
 import { loadCalls } from "../engine/helpers/golden";
 
@@ -228,5 +229,107 @@ describe("Devpost claims", () => {
   test("rejects a missing evidence file even alongside an existing file", () => {
     const row = "| Example | Inspiration | `README.md` and `docs/missing-evidence.md` |";
     expect(() => checkClaim(row)).toThrow("docs/missing-evidence.md");
+  });
+});
+
+describe("video script", () => {
+  const script = readFileSync("docs/submission/video-script.md", "utf8");
+  const table = script.slice(script.search(/^\|/m)).split(/\r?\n\r?\n/)[0]!;
+  const [header, divider, ...lines] = table.split(/\r?\n/);
+  const rows = lines.map((line) => line.split("|").map((cell) => cell.trim()));
+  const shots = script.slice(script.indexOf(table) + table.length).split(/^## /m).slice(1);
+
+  test("fits the twelve scene budgets and tells the story in captions within three minutes", () => {
+    expect(header).toBe("| # | Seconds | On screen | Caption |");
+    expect(divider).toMatch(/^\|(?: *-{3,} *\|){4}$/);
+    const limits = [20, 15, 20, 20, 15, 15, 15, 20, 15, 15, 15, 10];
+    const subjects = [
+      "title cards", "demo step 1", "Wave verdict", "DR-AUTH-001", "DR-SUP-001", "Context and History",
+      "self-approval", "CLEARED", "Acceptance record", "Rovo", "check-object", "[INSTALL-LINK]",
+    ];
+    expect(rows).toHaveLength(limits.length);
+    let total = 0;
+    rows.forEach((row, i) => {
+      const [, number, seconds, screen, caption] = row;
+      expect(row).toHaveLength(6);
+      expect(number).toBe(String(i + 1));
+      expect(seconds).toMatch(/^[1-9]\d*$/);
+      expect(Number(seconds), screen).toBeLessThanOrEqual(limits[i]!);
+      total += Number(seconds);
+      expect(screen).toContain(subjects[i]!);
+      expect(caption, screen).toMatch(/^(?:[^.!?]+[.!?]){1,2}$/);
+    });
+    expect(total).toBeGreaterThan(120);
+    expect(total).toBeLessThanOrEqual(180);
+  });
+
+  test("states the problem and the audience in captions starting before second 30", () => {
+    let elapsed = 0;
+    const early: string[] = [];
+    for (const row of rows) {
+      if (elapsed < 30) early.push(row[4]!);
+      elapsed += Number(row[2]);
+    }
+    const opening = early.join(" ");
+    expect(opening).toMatch(/\bAI\b.*\bABAP\b.*\bbatches\b/);
+    expect(opening).toMatch(/nobody independent signs off/i);
+    expect(opening).toContain("QA and transport owners and development leads");
+    expect(opening).toMatch(/\bSAP\b.*\bJira\b/);
+  });
+
+  test("shows no third-party product and keeps the producer list closed", () => {
+    const screen = rows.map((row) => row[3]).join(" ");
+    expect(screen).not.toMatch(/logo|SAP GUI|Eclipse|Joule|Producer/i);
+    const labels: Record<string, string> = JSON.parse(readFileSync("locales/en-US.json", "utf8"));
+    for (const [key, label] of Object.entries(labels)) {
+      if (key.startsWith("producer.")) expect(screen.toLowerCase()).not.toContain(label.toLowerCase());
+    }
+    expect(script).toContain("Never open \u201cProducer (declared, not verified)\u201d");
+    expect(shots[10]).toContain("plain terminal with no client name");
+  });
+
+  test("shows two short sources and the single-object verdict returned over MCP", () => {
+    expect(rows[10]![3]).toMatch(/Plain terminal.*MCP check-object.*two short sources.*verdict.*fail/);
+    const shot = shots[10]!;
+    const input = JSON.parse(shot.split("```json")[1]!.split("```")[0]!);
+    for (const source of [input.oldSource, input.newSource]) {
+      expect(source).toMatch(/^REPORT zdemo\.\n/);
+      expect(source.length).toBeLessThan(120);
+    }
+    const answer = checkObjectTool(input);
+    expect(answer).toMatchObject({ ok: true, verdict: "fail", findings: [{ rule_id: "DR-AUTH-001" }] });
+    expect(shot).toContain('"verdict": "fail"');
+    expect(shot).toContain('"rule_id": "DR-AUTH-001"');
+  });
+
+  test("gives a numbered shot list with site preparation and the guide's demo sequence", () => {
+    const required = [
+      ["Drift Gate: acceptance cleared", "Done", "Confluence space for the acceptance record",
+        "Independent approval", "Allow demo runs", "seven MCP tools", "fresh work item"],
+      ["View app actions", "Drift Gate", "NO RUN", "Run the demo (step 1: the AI change)", "The audit is running."],
+      ["BLOCKED", "11 object(s): 6 FAIL \u00b7 3 REVIEW \u00b7 2 PASS", "ZCL_PM_ORDER_MGR", "DR-DB-002"],
+      ["ZCL_PM_AUTH", "DR-AUTH-001", "AUTHORITY-CHECK removed", "Before", "no \u201cAfter\u201d excerpt"],
+      ["ZCL_PM_COST_CALC", "DR-SUP-001", "Before", "After", "#EC CI_NOORDER"],
+      ["another Jira work item", "Confluence page", "minute", "ZCL_PM_UTIL", "Details", "Context", "History"],
+      ["one person", "ZCL_PM_UTIL", "REVIEW", "Approve", "APPROVED", "self-approval", "BLOCKED"],
+      ["Transition failed", "ZCL_PM_LOCK_MGR", "ZCL_PM_AUTHCHECK", "Run the demo (step 2: corrected code)",
+        "11 object(s): 0 FAIL \u00b7 3 REVIEW \u00b7 8 PASS", "carried over from run", "CLEARED",
+        "Cleared: every object passed or was approved.", "Done"],
+      ["Attach the acceptance record", "Record page in Confluence:", "Decisions", "Input hashes"],
+      ["cleared work item", "Rovo", "Drift Gate", "Explain rule DR-AUTH-001", "free of source code"],
+      ["MCP", "check-object"],
+      ["deterministic heuristic audit with REVIEW escalation", "[INSTALL-LINK]"],
+    ];
+    expect(shots).toHaveLength(required.length);
+    required.forEach((terms, i) => {
+      expect(shots[i]!.startsWith(`${i + 1}. `)).toBe(true);
+      for (const term of terms) expect(shots[i], `scene ${i + 1}`).toContain(term);
+    });
+    expect(rows[6]![4]).toMatch(/real archives.*another person must approve by default/);
+    const trial = guide().split("### Try it")[1]!.split("## Try your own archives")[0]!;
+    const refusals = trial.match(/Drift Gate: [^"]+/g);
+    expect(refusals).toHaveLength(2);
+    for (const message of refusals!) expect(shots[7]).toContain(message);
+    for (const pattern of forbidden) expect(script).not.toMatch(pattern);
   });
 });
