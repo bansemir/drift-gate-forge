@@ -77,6 +77,15 @@ The demo runs the same audit on bundled sample archives of a fictional plant-mai
    - In the file, under "Record data", it shows "Record version: 1", its "Record digest (SHA-256)" and "Previous record digest: none, this is the first version". Attaching the record again writes version 2, whose previous record digest is version 1's (see Known limits, "The acceptance record").
    - If Confluence is connected (see "Connect Confluence"), the same step also writes the record page there, and the section shows "Record page in Confluence:" with a link. The button then reads "Attach a new record".
 
+### The Context tab
+
+In an object's "Details", the tab "Context" shows where else the object is mentioned: other work items and Confluence pages whose text names the object, at most five of each. Work items come most recently updated first, with their key, summary, status and "updated" time; pages with their title and "updated" time. Each link opens in a new tab. The tab shows no page content.
+
+- It searches with your own permissions: only work items and pages you may view appear ("Searched with your permissions ..."). New content can take a minute to be found.
+- The work item itself is left out, and so are its own record pages in Confluence: the panel and the "History" tab show them already. Record pages of other work items stay, since another acceptance touched the same object.
+- Without Confluence it says "Confluence is not connected to this app, so no pages are searched." and still lists the work items.
+- A name shorter than four or longer than 120 characters, a name without a letter or digit, and an entry that is not an ABAP object (type "UNKNOWN") are not searched; the tab says so.
+
 ## Block a workflow transition
 
 The rule "Drift Gate: acceptance cleared" refuses a transition until the work item's gate is "CLEARED". Without it, the panel works, but nothing is blocked.
@@ -114,6 +123,8 @@ The validator's message is in English. It always names the counts of failed obje
 
 ## Try your own archives
 
+If you have no export at hand, use `second-wave-old.zip` as the before archive and `second-wave-new.zip` as the after archive from `docs/samples/` in this repository. The pair contains two abapGit exports of the same three synthetic ABAP objects. Expect a wave verdict of FAIL, with FAIL for `ZCL_SEC_CHECK` and `ZSEC_REPORT` and PASS for `ZCL_SEC_SAME`.
+
 1. In abapGit, export the package as a ZIP file twice: once before the AI change and once after it. Use the same package both times. Each file may be at most 20 MiB.
 2. Attach both ZIP files to a work item.
 3. In the "Drift Gate" panel, find the form "Audit two attachments". If the work item already has a run, select "Start a new run" to show it.
@@ -142,15 +153,6 @@ What the panel tells you about your pair:
 - The archive reader reported warnings that are not format-drift notes (it left files out, for example programs outside the starting folder, or could not read a file or `.abapgit.xml`), although objects were audited: the gate is "BLOCKED" with "the archive reader left files out or could not read them" and the panel lists the warnings. Code in those files was not audited. Check the archives and the warnings. If that is expected, a person who may decide selects "Acknowledge the run"; the person who started the run cannot while "Independent approval" is on, and an acknowledgement by that person does not count. FAIL and REVIEW objects still need their own handling. Serializer format-drift notes alone do not block the gate. A run stored before the app counted reader warnings is gated as before.
 - An archive the app cannot use (not a .zip file, larger than 20 MiB, or unreadable): the panel refuses the start, or the run fails, and the panel says what to do.
 - Files of types the audit does not cover are listed with the type "UNKNOWN" and "not audited". They need no decision.
-
-## The Context tab
-
-In an object's "Details", the tab "Context" shows where else the object is mentioned: other work items and Confluence pages whose text names the object, at most five of each. Work items come most recently updated first, with their key, summary, status and "updated" time; pages with their title and "updated" time. Each link opens in a new tab. The tab shows no page content.
-
-- It searches with your own permissions: only work items and pages you may view appear ("Searched with your permissions ..."). New content can take a minute to be found.
-- The work item itself is left out, and so are its own record pages in Confluence: the panel and the "History" tab show them already. Record pages of other work items stay, since another acceptance touched the same object.
-- Without Confluence it says "Confluence is not connected to this app, so no pages are searched." and still lists the work items.
-- A name shorter than four or longer than 120 characters, a name without a letter or digit, and an entry that is not an ABAP object (type "UNKNOWN") are not searched; the tab says so.
 
 ## Connect Confluence (optional)
 

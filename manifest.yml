@@ -7,6 +7,14 @@ app:
       required: true
     confluence:
       required: false
+  rovo:
+    tag: drift
+    description: Acceptance gate for AI-changed SAP ABAP code - verdicts, findings and rules per work item
+    keywords:
+      - abap
+      - acceptance-gate
+      - audit-findings
+      - rules
 modules:
   jira:issuePanel:
     - key: drift-gate-panel

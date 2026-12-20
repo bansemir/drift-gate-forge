@@ -19,6 +19,27 @@ test("runtime and identity", () => {
   expect(String(m.app.id)).toMatch(/^ari:cloud:ecosystem::app\/[0-9a-f-]{36}$/);
 });
 
+test("Rovo metadata follows app compatibility and declares the published values", () => {
+  const { app } = manifest();
+  const keys = Object.keys(app);
+  expect(keys.slice(keys.indexOf("compatibility"))).toEqual(["compatibility", "rovo"]);
+  expect(app.rovo).toEqual({
+    tag: "drift",
+    description: "Acceptance gate for AI-changed SAP ABAP code - verdicts, findings and rules per work item",
+    keywords: ["abap", "acceptance-gate", "audit-findings", "rules"],
+  });
+});
+
+test.each([
+  { field: "tag", limit: 8, oversized: "a".repeat(9) },
+  { field: "description", limit: 100, oversized: "a".repeat(101) },
+  { field: "keywords", limit: 50, oversized: ["a".repeat(25), "b".repeat(26)] },
+])("Rovo $field respects Forge's $limit-character limit", ({ field, limit, oversized }) => {
+  const length = (value: string | string[]) => [value].flat().join("").length;
+  expect(length(manifest().app.rovo[field])).toBeLessThanOrEqual(limit);
+  expect(length(oversized)).toBeGreaterThan(limit);
+});
+
 test("the app stays eligible for Runs on Atlassian", () => {
   const m = manifest();
   expect(m.remotes).toBeUndefined();
