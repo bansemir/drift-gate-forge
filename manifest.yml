@@ -2,11 +2,6 @@ app:
   id: ari:cloud:ecosystem::app/27292065-3eeb-4fe6-b8ef-c22818f9ccb4
   runtime:
     name: nodejs24.x
-  compatibility:
-    jira:
-      required: true
-    confluence:
-      required: false
   rovo:
     tag: drift
     description: Acceptance gate for AI-changed SAP ABAP code - verdicts, findings and rules per work item
@@ -324,7 +319,3 @@ permissions:
   scopes:
     - read:jira-work
     - write:jira-work
-    - read:space:confluence
-    - read:page:confluence
-    - write:page:confluence
-    - search:confluence

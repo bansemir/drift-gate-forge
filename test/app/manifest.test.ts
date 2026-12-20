@@ -9,9 +9,7 @@ import * as index from "../../src/index";
 import { MAX_SOURCE_CHARS } from "../../src/app/usecases/objectCheck";
 
 const manifest = () => parse(readFileSync("manifest.yml", "utf8"));
-// plan 3, Task 1: the four Confluence scopes, added in one major version (the plan's Global Constraints;
-// ruling F20: no further scope for rovo:mcp, checked against the live module page and tutorials)
-const ALLOWED_SCOPES = ["read:jira-work", "write:jira-work", "read:space:confluence", "read:page:confluence", "write:page:confluence", "search:confluence"];
+const ALLOWED_SCOPES = ["read:jira-work", "write:jira-work"];
 
 test("runtime and identity", () => {
   const m = manifest();
@@ -19,10 +17,10 @@ test("runtime and identity", () => {
   expect(String(m.app.id)).toMatch(/^ari:cloud:ecosystem::app\/[0-9a-f-]{36}$/);
 });
 
-test("Rovo metadata follows app compatibility and declares the published values", () => {
+test("Rovo metadata comes last under app and declares the published values", () => {
   const { app } = manifest();
   const keys = Object.keys(app);
-  expect(keys.slice(keys.indexOf("compatibility"))).toEqual(["compatibility", "rovo"]);
+  expect(keys.at(-1)).toBe("rovo");
   expect(app.rovo).toEqual({
     tag: "drift",
     description: "Acceptance gate for AI-changed SAP ABAP code - verdicts, findings and rules per work item",
@@ -88,17 +86,12 @@ test("the workflow validator is a function-type module whose handler is exported
   expect(fn?.handler).toBe("index.validate");
 });
 
-test("the scopes are exactly the six of plan 3 (ruling F27: the pin moves with Task 1's one major version)", () => {
-  // plan 2, Task 9 added write:jira-work (the mirror and the record's upload); plan 3, Task 1 the four Confluence scopes
+test("the Marketplace edition declares exactly the two Jira scopes", () => {
   expect(manifest().permissions.scopes).toEqual(ALLOWED_SCOPES);
 });
 
-test("Jira is required and Confluence optional", () => {
-  const c = manifest().app.compatibility;
-  expect(c.jira.required).toBe(true);
-  expect(c.confluence.required).toBe(false);
-  // exactly these two products (the live app-compatibility page: only Jira and Confluence, one required)
-  expect(c).toEqual({ jira: { required: true }, confluence: { required: false } });
+test("the Marketplace edition declares no compatibility with a second product", () => {
+  expect(manifest().app).not.toHaveProperty("compatibility");
 });
 
 test("the validator's description is a translation key with a text in both languages (plan 2, Task 11)", () => {

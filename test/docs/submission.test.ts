@@ -1,7 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { describe, expect, test } from "vitest";
-import { parse } from "yaml";
 import { checkObjectTool } from "../../src/app/usecases/objectCheck";
 import { runAudit, type WaveAudit, type WaveConfig } from "../../src/engine/index";
 import { loadCalls } from "../engine/helpers/golden";
@@ -549,8 +548,7 @@ describe("submission checklist", () => {
   });
 
   test("fills the ID, category, prize write-ups, copy sources, sample links and MCP reminder", () => {
-    const manifest = parse(readFileSync("manifest.yml", "utf8"));
-    expect(items.get("App ID")).toBe("`" + manifest.app.id.split("/").at(-1) + "`");
+    expect(items.get("App ID")).toBe("`27292065-3eeb-4fe6-b8ef-c22818f9ccb4`");
     const category = "Apps for Specialized Industries";
     expect(items.get("Category")).toBe(category);
     expect(devpost()).toContain(category);
