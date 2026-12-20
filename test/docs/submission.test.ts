@@ -257,6 +257,35 @@ describe("setup guide", () => {
     expect(warning).toContain(`"${en["refuse.too_large"]}"`);
     expect(section(guide(), "Known limits")).not.toContain('"20 MB"');
   });
+
+  test("documents the external MCP fault, workaround and rehearsal in Troubleshooting", () => {
+    const heading =
+      '**An MCP client answers "App \u2026 is not allowed to expose its tools over the external MCP endpoint on this site".**';
+    const entries = section(guide(), "Troubleshooting").split("\n\n");
+    const entryHeadings = entries.map((entry) => entry.split("\n")[0]);
+    expect(entryHeadings.filter((line) => line === heading)).toHaveLength(1);
+    const index = entryHeadings.indexOf(heading);
+    expect(entryHeadings[index - 1]).toBe('**The agent says "I could not verify your access to this work item".**');
+    expect(entryHeadings[index + 1]).toBe("**The panel asks to allow access.**");
+    const body = entries[index]!.split("\n")[1];
+    expect(body).toMatch(/platform fault.*both Jira and Confluence.*Atlassian Developer Community, thread 103670, 3 November 2026/);
+    expect(body).toMatch(/Atlassian staff announced a fix.*release was still unconfirmed/);
+    expect(body).toContain("turn the tools on while only Jira is connected and connect Confluence afterwards");
+    expect(body).toMatch(/20 December 2026.*turned the tools on while only Jira was connected.*connected Confluence afterwards/);
+    expect(body).toContain("All seven tools answered before and after Confluence was connected.");
+    expect(body).toContain("we did not try connecting Confluence first");
+  });
+
+  test("documents UTF-16 outcomes in the last Inputs item under Known limits", () => {
+    const limits = section(guide(), "Known limits");
+    const inputs = limits.match(/^Inputs:\n\n((?:^- .*\n)+)/m)?.[1];
+    const lastItem = inputs?.trimEnd().split("\n").at(-1);
+    expect(lastItem).toMatch(/^- Source files must be UTF-8, as abapGit writes them/);
+    expect(lastItem).toMatch(/cannot read a UTF-16 source file with a byte-order mark.*reports a warning.*object is REVIEW/);
+    expect(lastItem).toMatch(/Without a byte-order mark.*does not recognise the file as UTF-16.*finds no statements/);
+    expect(lastItem).toMatch(/only one state.*uses UTF-16 without a byte-order mark.*object is REVIEW/);
+    expect(lastItem).toMatch(/both states.*object can be PASS with one info finding.*`DR-HYG-001`.*statements were removed/);
+  });
 });
 
 const sections = [
@@ -279,6 +308,16 @@ describe("reference parity", () => {
     expect(script.match(/git -C "\$REF" status --short/g)).toHaveLength(2);
     expect(parity).toMatch(/`npm run golden` uses .*DRIFT_GATE_REFERENCE.*unset or empty/);
     expect(parity).toContain(fallback);
+  });
+
+  test("names the three reference tests whose records differ on every recording", () => {
+    expect(parity).not.toContain("leaves the repository tree unchanged when nothing changed");
+    expect(parity).toMatch(/never changes the reference.*unchanged reference reproduces the corpus except.*three of the reference's tests.*differ on every recording/);
+    expect(parity).toMatch(/tests\/test_api_isolation\.py::test_two_archives_each_under_20_mib_are_not_refused_for_their_sum`.*random archive padding.*one `run_audit` record and two 12\.6 MB blobs/);
+    expect(parity).toContain("`tests/test_scope.py::test_export_of_the_demo_is_byte_identical_to_the_engines_report`");
+    expect(parity).toContain("`tests/test_scope.py::test_export_starts_with_a_block_quote_notice_when_nothing_was_audited`");
+    expect(parity).toContain("each change two `render_markdown` records because their reports include the run time");
+    expect(parity).toContain("the committed corpus keeps those three tests' records from the 2026-12-09 recording");
   });
 
   test("matches the README total, examples and claims table to the manifest", () => {
