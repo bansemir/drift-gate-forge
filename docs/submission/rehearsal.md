@@ -70,3 +70,18 @@ development one "DEV"). They were told apart by behaviour: the development panel
    the rule refuses a transition without a run. The gate-status answer for that state says only "No
    acceptance run yet. ..." and has the status "none".
 6. The Devpost text's "What's next" says the external MCP connection still needs an end-to-end trial.
+
+## 2026-12-21 — production 2.1.0: the corrected texts, seen live
+
+Production was deployed again on 20 December 2026, late evening, from `feat/submission` at `6dcf268`
+(version 2.1.0; `forge lint` clean; "Runs on Atlassian"; the installation on the demo site up to
+date). This is not a rehearsal pass: only the points of pass 1's closing list that are app texts were
+looked at again, on the same space.
+
+| Point of pass 1 | Seen with 2.1.0 |
+|---|---|
+| 4, the oversize warning | SR-4, an archive of 21 MiB chosen: "An attachment is larger than the limit of 20 MiB per archive. Attach a smaller export and start the run again." |
+| 5, a work item without a run | SR-6 (no run), the production agent, "Why is this work item blocked?": "The work item SR-6 is blocked because no acceptance run has been performed yet. A transition guarded by the "Drift Gate: acceptance cleared" rule is refused until a run exists and its status is cleared. ..." The MCP tool `gate-status` for a work item without a run returns the new reason text |
+
+Still open from pass 1: row 1 (the installation link), and with it pass 2 on the final deployment;
+the app's new name in Atlassian's screens, which the guide now uses.
