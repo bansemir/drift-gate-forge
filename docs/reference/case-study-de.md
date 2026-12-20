@@ -18,7 +18,7 @@ Die Prüfsoftware habe ich im August 2026 zunächst als privates Werkzeug in Pyt
 
 Für den Bau habe ich KI-Coding-Agenten mit Prüfschritten eingesetzt. Bei jeder Aufgabe setzte ein Agent die Änderung um, ein anderer prüfte sie. Im Entscheidungsprotokoll der Portierung ist jede Entscheidung mit ihrer Begründung festgehalten.
 
-Maßstab für die Portierung war die Python-Referenz. Um die Ergebnisse zu vergleichen, spielen die Tests die aufgezeichneten Aufrufe der Referenz mit denselben Eingaben in der TypeScript-Fassung nach. Beim Stand `3e41469` bestand die Referenz 730 Tests. Für den Vergleich stehen 12.285 aufgezeichnete Aufrufe bereit, verteilt auf 36 Aufrufarten.
+Maßstab für die Portierung war die Python-Referenz. Um die Ergebnisse zu vergleichen, spielen die Tests die aufgezeichneten Aufrufe der Referenz mit denselben Eingaben in der TypeScript-Fassung nach. Beim Stand `3e41469` bestand die Referenz 730 Tests. Für den Vergleich stehen 13.059 aufgezeichnete Aufrufe bereit, verteilt auf 36 Aufrufarten.
 
 ## Was es nicht ist
 
@@ -50,6 +50,6 @@ SAP und ABAP sind Marken der SAP SE; das Projekt ist unabhängig.
 - Python-Fassung vom August 2026 — `docs/submission/devpost.md` (Built before the event).
 - Beginn der Arbeiten am 21. November 2026 — `docs/build-record/progress.md` (Repository scaffold und Portierung).
 - Getrennte Umsetzung und Prüfung je Aufgabe — `docs/build-record/execution-ledger.md` (Aufgaben und Reviews).
-- Referenzstand `3e41469`, 730 Tests, 12.285 Aufrufe und 36 Aufrufarten — `golden/MANIFEST.json` (Referenz, Summe und Anzahl der Einträge in `calls`).
+- Referenzstand `3e41469`, 730 Tests, 13.059 Aufrufe und 36 Aufrufarten — `golden/MANIFEST.json` (Referenz, Summe und Anzahl der Einträge in `calls`).
 - 27 Regeln, davon 14 aktiv — `src/engine/rules/data/drift_rules.json`.
 - 11 Objekte, erst 6 FAIL, 3 REVIEW und 2 PASS, dann 0 FAIL, 3 REVIEW und 8 PASS — `docs/SETUP.md` (Two-minute tour) und `golden/calls/run_audit.jsonl` (`extra:wave:demo_de`, `extra:wave:demo_fixed`).

@@ -2,7 +2,8 @@
 # Regenerates the golden corpus under golden/ from the read-only Python reference.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
-REF="/Library/Vibes/toolkit/abap-drift-auditor"
+REF="${DRIFT_GATE_REFERENCE:-/Library/Vibes/toolkit/abap-drift-auditor}"
+if [[ "$REF" != /* ]]; then REF="$PWD/$REF"; fi
 # The reference is read-only: no bytecode is written anywhere, and pytest's cache is off.
 export PYTHONDONTWRITEBYTECODE=1
 test -z "$(git -C "$REF" status --short)" || { echo "reference working tree is not clean" >&2; exit 1; }

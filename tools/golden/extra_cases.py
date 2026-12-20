@@ -481,6 +481,7 @@ def waves() -> list[tuple[str, bytes, bytes, Any]]:
     demo_old, demo_new = zip_dir(DEMO_DIR / "old"), zip_dir(DEMO_DIR / "new")
     archives = dict(hazard_archives())
     clean = _wave_zip({"clas_a": ("ZCL_ENC_BAD", _class_src("zcl_enc_bad"))})
+    samples = Path(__file__).resolve().parents[2] / "docs" / "samples"
     return [
         ("demo", demo_old, demo_new, WaveConfig()),
         ("demo_swapped", demo_new, demo_old, WaveConfig()),
@@ -490,6 +491,8 @@ def waves() -> list[tuple[str, bytes, bytes, Any]]:
         ("second", _wave_zip(SECOND_OLD), _wave_zip(SECOND_NEW), WaveConfig()),
         # appended last, so that the records of the waves above keep their order
         ("demo_fixed", demo_old, zip_dir(DEMO_FIXED_DIR), WaveConfig()),
+        ("real_code", (samples / "real-code-old.zip").read_bytes(),
+         (samples / "real-code-new.zip").read_bytes(), WaveConfig()),
     ]
 
 

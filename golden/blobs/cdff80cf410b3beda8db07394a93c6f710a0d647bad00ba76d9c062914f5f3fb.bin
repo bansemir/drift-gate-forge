@@ -1,0 +1,213 @@
+CLASS ltcl_user DEFINITION
+  FOR TESTING
+  RISK LEVEL HARMLESS
+  DURATION SHORT FINAL.
+
+  PRIVATE SECTION.
+    CONSTANTS:
+      c_abap_user TYPE zif_abapgit_persistence=>ty_user_name VALUE 'ABAPGIT_TEST',
+      c_git_user  TYPE string VALUE 'abapgit_tester',
+      c_repo_url  TYPE string VALUE 'https://github.com/abapGit/abapGit'.
+
+    DATA:
+      mi_user TYPE REF TO zif_abapgit_persist_user.
+
+    CLASS-DATA go_environment TYPE REF TO if_osql_test_environment.
+    CLASS-METHODS class_setup RAISING cx_static_check.
+    CLASS-METHODS class_teardown.
+    METHODS setup.
+
+    METHODS:
+      set_get_git_user               FOR TESTING RAISING zcx_abapgit_exception,
+      select_favorite_repos          FOR TESTING RAISING zcx_abapgit_exception,
+      set_get_repo_show              FOR TESTING RAISING zcx_abapgit_exception,
+      set_get_settings               FOR TESTING RAISING zcx_abapgit_exception,
+      set_get_repo_login             FOR TESTING RAISING zcx_abapgit_exception,
+      default_git_user_email         FOR TESTING RAISING zcx_abapgit_exception,
+      default_git_stored_in_settings FOR TESTING RAISING zcx_abapgit_exception.
+
+ENDCLASS.
+
+CLASS ltcl_user IMPLEMENTATION.
+
+  METHOD class_setup.
+    zcl_abapgit_persist_injector=>set_lock_object(
+      CAST if_abap_lock_object( cl_abap_testdouble=>create( 'IF_ABAP_LOCK_OBJECT' ) ) ).
+    go_environment = cl_osql_test_environment=>create( i_dependency_list = VALUE #( ( 'ZABAPGIT' ) ) ).
+  ENDMETHOD.
+
+  METHOD setup.
+    go_environment->clear_doubles( ).
+  ENDMETHOD.
+
+  METHOD class_teardown.
+    zcl_abapgit_persist_injector=>set_lock_object( ).
+    go_environment->destroy( ).
+  ENDMETHOD.
+
+  METHOD set_get_git_user.
+
+    DATA: lv_user TYPE string.
+
+    mi_user = zcl_abapgit_persist_factory=>get_user( c_abap_user ).
+    mi_user->set_default_git_user_name( c_git_user ).
+
+    FREE mi_user.
+
+    mi_user = zcl_abapgit_persist_factory=>get_user( c_abap_user ).
+    lv_user = mi_user->get_default_git_user_name( ).
+
+    cl_abap_unit_assert=>assert_equals(
+      act = lv_user
+      exp = c_git_user ).
+
+  ENDMETHOD.
+
+  METHOD select_favorite_repos.
+    CONSTANTS lc_key TYPE zif_abapgit_persistence=>ty_repo-key VALUE '000000000001'.
+
+    DATA(lo_db) = zcl_abapgit_persistence_db=>get_instance( ).
+    lo_db->add( iv_type  = zcl_abapgit_persistence_db=>c_type_repo
+                iv_value = lc_key
+                iv_data  = 'selected' ).
+    lo_db->add( iv_type  = zcl_abapgit_persistence_db=>c_type_repo
+                iv_value = '000000000002'
+                iv_data  = 'other repository' ).
+    lo_db->add( iv_type  = zcl_abapgit_persistence_db=>c_type_repo_data
+                iv_value = lc_key
+                iv_data  = 'other type' ).
+
+    mi_user = zcl_abapgit_persist_factory=>get_user( c_abap_user ).
+    cl_abap_unit_assert=>assert_initial( lo_db->list_by_keys(
+      it_keys = mi_user->get_favorites( )
+      iv_type = zcl_abapgit_persistence_db=>c_type_repo ) ).
+
+    mi_user->toggle_favorite( lc_key ).
+    DATA(lt_keys) = mi_user->get_favorites( ).
+    APPEND lc_key TO lt_keys.
+    DATA(lt_rows) = lo_db->list_by_keys(
+      it_keys = lt_keys
+      iv_type = zcl_abapgit_persistence_db=>c_type_repo ).
+    cl_abap_unit_assert=>assert_equals( act = lines( lt_rows ) exp = 1 ).
+    cl_abap_unit_assert=>assert_equals( act = lt_rows[ 1 ]-data_str exp = `selected` ).
+  ENDMETHOD.
+
+  METHOD set_get_repo_show.
+
+    CONSTANTS lc_repo_key TYPE zif_abapgit_persistence=>ty_repo-key VALUE '000000000001'.
+
+    DATA(lo_db) = zcl_abapgit_persistence_db=>get_instance( ).
+    lo_db->add( iv_type  = zcl_abapgit_persistence_db=>c_type_repo
+                iv_value = lc_repo_key
+                iv_data  = '<REPO/>' ).
+
+    mi_user = zcl_abapgit_persist_factory=>get_user( c_abap_user ).
+    mi_user->set_repo_show( lc_repo_key ).
+    mi_user = zcl_abapgit_persist_factory=>get_user( c_abap_user ).
+    cl_abap_unit_assert=>assert_equals(
+      act = mi_user->get_repo_show( )
+      exp = lc_repo_key ).
+
+    lo_db->delete( iv_type  = zcl_abapgit_persistence_db=>c_type_repo
+                   iv_value = lc_repo_key ).
+    cl_abap_unit_assert=>assert_initial( mi_user->get_repo_show( ) ).
+
+  ENDMETHOD.
+
+  METHOD set_get_repo_login.
+
+    DATA: lv_login TYPE string.
+
+    mi_user = zcl_abapgit_persist_factory=>get_user( c_abap_user ).
+    mi_user->set_repo_login( iv_url   = c_repo_url
+                             iv_login = c_git_user ).
+
+    FREE mi_user.
+
+    mi_user = zcl_abapgit_persist_factory=>get_user( c_abap_user ).
+    lv_login = mi_user->get_repo_login( c_repo_url ).
+
+    cl_abap_unit_assert=>assert_equals(
+      act = lv_login
+      exp = c_git_user ).
+
+  ENDMETHOD.
+
+  METHOD set_get_settings.
+
+    DATA: ls_settings TYPE zif_abapgit_persist_user=>ty_s_user_settings.
+
+    ls_settings-show_default_repo = abap_true.
+
+    mi_user = zcl_abapgit_persist_factory=>get_user( c_abap_user ).
+    mi_user->set_settings( ls_settings ).
+
+    FREE mi_user.
+
+    mi_user = zcl_abapgit_persist_factory=>get_user( c_abap_user ).
+    ls_settings = mi_user->get_settings( ).
+
+    cl_abap_unit_assert=>assert_equals(
+      act = ls_settings-show_default_repo
+      exp = abap_true ).
+
+  ENDMETHOD.
+
+
+  METHOD default_git_user_email.
+
+    DATA lv_email TYPE string.
+
+    CONSTANTS lc_test_email TYPE string VALUE 'test@example.com'.
+
+    mi_user = zcl_abapgit_persist_factory=>get_user( c_abap_user ).
+    mi_user->set_default_git_user_email( lc_test_email ).
+
+    CLEAR mi_user.
+
+    mi_user = zcl_abapgit_persist_factory=>get_user( c_abap_user ).
+    lv_email = mi_user->get_default_git_user_email( ).
+
+    cl_abap_unit_assert=>assert_equals(
+      act = lv_email
+      exp = lc_test_email ).
+
+  ENDMETHOD.
+
+
+  METHOD default_git_stored_in_settings.
+
+    DATA ls_settings TYPE zif_abapgit_persist_user=>ty_s_user_settings.
+
+    CONSTANTS:
+      lc_test_name  TYPE string VALUE 'Test User',
+      lc_test_email TYPE string VALUE 'testuser@example.com'.
+
+    mi_user = zcl_abapgit_persist_factory=>get_user( c_abap_user ).
+    mi_user->set_default_git_user_name( lc_test_name ).
+    mi_user->set_default_git_user_email( lc_test_email ).
+
+    CLEAR mi_user.
+
+    mi_user = zcl_abapgit_persist_factory=>get_user( c_abap_user ).
+    ls_settings = mi_user->get_settings( ).
+
+    cl_abap_unit_assert=>assert_equals(
+      act = ls_settings-default_git_uname
+      exp = lc_test_name ).
+
+    cl_abap_unit_assert=>assert_equals(
+      act = ls_settings-default_git_email
+      exp = lc_test_email ).
+
+    cl_abap_unit_assert=>assert_equals(
+      act = mi_user->get_default_git_user_name( )
+      exp = lc_test_name ).
+
+    cl_abap_unit_assert=>assert_equals(
+      act = mi_user->get_default_git_user_email( )
+      exp = lc_test_email ).
+
+  ENDMETHOD.
+
+ENDCLASS.

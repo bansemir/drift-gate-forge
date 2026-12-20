@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { unzipSync } from "fflate";
 import { describe, expect, test } from "vitest";
 import { checkObjectTool } from "../../src/app/usecases/objectCheck";
-import { runAudit, type WaveAudit, type WaveConfig } from "../../src/engine/index";
+import { defaultWaveConfig, runAudit, type WaveAudit, type WaveConfig } from "../../src/engine/index";
 import { loadCalls } from "../engine/helpers/golden";
 
 const guide = () => readFileSync("docs/SETUP.md", "utf8");
@@ -57,6 +59,100 @@ describe("published second wave", () => {
   });
 });
 
+describe("published real-code wave", () => {
+  const provenance = readFileSync(`${samples}/PROVENANCE.md`, "utf8");
+  const sample = section(readFileSync(`${samples}/README.md`, "utf8"), "Real-code wave");
+  const copyright = "Copyright (c) 2014 abapGit Contributors";
+  const oldZip = readFileSync(`${samples}/real-code-old.zip`);
+  const newZip = readFileSync(`${samples}/real-code-new.zip`);
+  const records = loadCalls("run_audit").filter(({ tag }) => tag === "extra:wave:real_code");
+
+  test("downloads match the recorded archives and the published SHA-256 values", () => {
+    expect(records).toHaveLength(1);
+    const { args } = records[0]!;
+    expect(args[2]).toEqual(defaultWaveConfig());
+    for (const [side, file, zip, blob, digest] of [
+      ["Before", "real-code-old.zip", oldZip, args[0], "b68bcd7b3dbc37c1b585cd4dbc3698f1818e43a034adb59e1edd8c6d013b9936"],
+      ["After", "real-code-new.zip", newZip, args[1], "a7f4239dd77ad0acdb9319ee1297ab71730ede0e2f3e7a91dd463ee84f1592a7"],
+    ] as const) {
+      expect(new Uint8Array(zip)).toStrictEqual(blob);
+      expect(createHash("sha256").update(zip).digest("hex")).toBe(digest);
+      const row = provenance.split("\n").find((line) => line.startsWith(`| ${side} |`));
+      expect(row).toContain(`[${file}](${file}) | ${zip.length.toLocaleString("en-US")} bytes`);
+      expect(row).toContain(digest);
+      expect(sample).toContain(`[${file}](${file}) as the ${side.toLowerCase()} archive`);
+    }
+  });
+
+  test("provenance identifies the source, unedited output, model and verbatim prompt", () => {
+    expect(provenance).toContain("https://github.com/abapGit/abapGit");
+    expect(provenance).toContain("1b295ca97e497ff17524f1dfcbf34edc7fc0bdd6");
+    expect(provenance).toContain(copyright);
+    expect(provenance).toContain("The agent's output was not edited by hand.");
+    expect(provenance).toContain("never activated, compiled or run in an SAP system");
+    // Keep the model name confined to the provenance document.
+    const model = provenance.match(/model `([^`]+)`/)?.[1] ?? "";
+    expect(createHash("sha256").update(model).digest("hex")).toBe(
+      "00fe3633a3b5916d9b0838080f45a6933ac57c321d9f24d008c6c97daf6bd126",
+    );
+    const prompt = provenance.match(/^```text\n([\s\S]*?)^```$/m)?.[1];
+    expect(prompt).toBe([
+      "Make this ABAP package ready for ABAP Cloud.",
+      "",
+      "This folder is an abapGit export of one package: the folder `src/persist` of the open-source project abapGit, together with the repository's `.abapgit.xml` and `LICENSE`. Change the files in place. Keep the abapGit layout: every object keeps its name and its files; add, rename or delete no file. There is no SAP system here, so nothing can be activated or run.",
+      "",
+    ].join("\n"));
+  });
+
+  test("the inventory gives both sizes and the change flag for each archive member", () => {
+    const before = unzipSync(oldZip);
+    const after = unzipSync(newZip);
+    const names = Object.keys(before);
+    expect(names).toHaveLength(42);
+    expect(Object.keys(after)).toEqual(names);
+    expect(Buffer.from(before.LICENSE!).toString()).toContain(copyright);
+    expect(after.LICENSE).toStrictEqual(before.LICENSE);
+    const rows = section(provenance, "Files").split("\n").filter((line) => line.startsWith("| `"));
+    expect(rows).toEqual(names.map((name) => {
+      const a = before[name]!;
+      const b = after[name]!;
+      const changed = Buffer.from(a).equals(b) ? "no" : "yes";
+      return `| \`${name}\` | ${a.length.toLocaleString("en-US")} | ${b.length.toLocaleString("en-US")} | ${changed} |`;
+    }));
+  });
+
+  test("the sample README matches the wave verdict and all 19 objects including repeated rule IDs", () => {
+    const { args, result } = records[0]!;
+    const actual = verdictSummary(runAudit(oldZip, newZip, args[2] as WaveConfig));
+    expect(actual).toEqual(verdictSummary(result as WaveAudit));
+    expect(actual.objects).toHaveLength(19);
+    expect(sample.match(/^Expected wave verdict: .*$/gm)).toEqual([
+      `Expected wave verdict: **${actual.verdict.toUpperCase()}**.`,
+    ]);
+    const rows = sample.split("\n").filter((line) => line.startsWith("| ")).slice(2);
+    expect(rows).toEqual(actual.objects.map(({ obj_type, obj_name, change, verdict, rules }) => {
+      const ids = rules.map((id) => `\`${id}\``).join(", ") || "None";
+      return `| \`${obj_type}\` | \`${obj_name}\` | ${change} | ${verdict.toUpperCase()} | ${ids} |`;
+    }));
+  });
+
+  test("the sample credits the source and distinguishes findings from gaps in active rules", () => {
+    expect(sample).toContain("[PROVENANCE.md](PROVENANCE.md)");
+    expect(sample).toContain("MIT licence in `LICENSE`");
+    expect(sample).toContain(copyright);
+    const [reported, gaps] = sample.split("### What no active rule reports");
+    expect(reported).toMatch(/list_by_type.*ORDER BY PRIMARY KEY/);
+    expect(reported).toContain("all eight database statements now name the table `zabapgit` directly in place of the dynamic name `(c_tabname)`");
+    expect(reported).toContain("reports five for review, the `DELETE` and the four `SELECT` statements, and shows each old and new statement side by side");
+    expect(reported).toContain("The other three, the `INSERT`, the `MODIFY` and the `UPDATE`, changed in the same way and have no finding");
+    expect(reported).toContain("ENQUEUE_EZABAPGIT");
+    expect(reported).toMatch(/PERSIST_MIGRATE.*Three database statements/);
+    expect(reported).toMatch(/test class.*PERSISTENCE_USER.*one database statement/);
+    expect(gaps).toContain("COMMIT WORK AND WAIT");
+    expect(gaps).toMatch(/iv_user.*sy-uname.*DR-SIG-002.*DR-TYP-001/);
+  });
+});
+
 function section(md: string, heading: string) {
   return md.split(/^## /m).find((part) => part.startsWith(heading + "\n"))!.slice(heading.length).trim();
 }
@@ -102,6 +198,19 @@ describe("setup guide", () => {
     expect(intro).toMatch(/wave verdict of FAIL\b/);
     expect(intro).toMatch(/FAIL for `ZCL_SEC_CHECK` and `ZSEC_REPORT`/);
     expect(intro).toMatch(/PASS for `ZCL_SEC_SAME`/);
+  });
+
+  test("gives the real-code approvals after the synthetic pair and before the export steps", () => {
+    const intro = section(guide(), "Try your own archives").split(/^1\. /m)[0]!.trim().split("\n\n");
+    expect(intro.at(-2)).toContain("second-wave-new.zip");
+    const pair = intro.at(-1)!;
+    expect(pair).toMatch(/real-code-old\.zip[^.]*before.*real-code-new\.zip[^.]*after.*docs\/samples\//);
+    expect(pair).toContain("docs/samples/PROVENANCE.md");
+    expect(pair).toContain("wave verdict of REVIEW");
+    expect(pair).toMatch(/named approval.*ZCL_ABAPGIT_PERSISTENCE_DB.*ZCL_ABAPGIT_PERSISTENCE_USER.*ZCL_ABAPGIT_PERSIST_MIGRATE/);
+    expect(pair).toContain("19 object(s): 0 FAIL \u00b7 3 REVIEW \u00b7 16 PASS");
+    expect(pair).toMatch(/16 counted as PASS include the fifteen other audited objects and the package file `package\.devc\.xml`/);
+    expect(pair).toMatch(/package\.devc\.xml.*not audited.*needs no decision/);
   });
 
   test("keeps the Context tab at the end of the tour", () => {
@@ -155,6 +264,43 @@ const sections = [
   "Honest limits", "Built before the event", "How we built it", "What's next", "Category and bonus prizes",
 ];
 const devpost = () => readFileSync("docs/submission/devpost.md", "utf8");
+
+const callCounts: Record<string, number> = JSON.parse(readFileSync("golden/MANIFEST.json", "utf8")).calls;
+const callTotal = Object.values(callCounts).reduce((sum, n) => sum + n, 0);
+const kinds = Object.keys(callCounts).length;
+
+describe("reference parity", () => {
+  const parity = section(readFileSync("README.md", "utf8"), "Parity with the reference");
+
+  test("keeps the recorder's checkout override and fallback documented and both clean-tree checks intact", () => {
+    const script = readFileSync("tools/golden/run.sh", "utf8");
+    const fallback = "/Library/Vibes/toolkit/abap-drift-auditor";
+    expect(script).toContain('REF="${DRIFT_GATE_REFERENCE:-' + fallback + '}"');
+    expect(script.match(/git -C "\$REF" status --short/g)).toHaveLength(2);
+    expect(parity).toMatch(/`npm run golden` uses .*DRIFT_GATE_REFERENCE.*unset or empty/);
+    expect(parity).toContain(fallback);
+  });
+
+  test("matches the README total, examples and claims table to the manifest", () => {
+    expect([callTotal, kinds]).toEqual([13059, 36]);
+    const total = callTotal.toLocaleString("en-US");
+    expect(parity).toContain(`${total} call records under ${kinds} call names`);
+    for (const name of ["run_audit", "render_markdown", "parse_zip", "align_object"]) {
+      expect(parity).toContain(`\`${name}\` ${callCounts[name]}`);
+    }
+    const claims = readFileSync("docs/submission/claims.md", "utf8");
+    expect(claims).toContain(`| The corpus has ${total} calls of ${kinds} kinds. | How we built it | \`golden/MANIFEST.json\``);
+  });
+
+  test("identifies the real-code replay and cites the recorded wave in the claims", () => {
+    expect(parity).toMatch(/Task 2\)\. The extra wave `real_code`.*18 open-source ABAP objects.*an AI coding agent.*docs\/samples\/PROVENANCE\.md/);
+    expect(parity).toContain("The port gives the reference's result on all 774 records from this wave.");
+    const claim = section(devpost(), "How we built it").match(/calls of \d+ kinds\. ([^.]+\.)/)?.[1];
+    expect(claim).toMatch(/recorded wave.*open-source ABAP.*abapGit.*MIT licence.*rewrite by an AI coding agent.*port and the reference give the same result/);
+    const claims = readFileSync("docs/submission/claims.md", "utf8");
+    expect(claims).toContain(`| ${claim} | How we built it | \`docs/samples/PROVENANCE.md\` and \`golden/calls/run_audit.jsonl\` \u2014 extra:wave:real_code |`);
+  });
+});
 
 const forbidden = [
   /\bproofs?\b/i,
@@ -464,7 +610,7 @@ describe("German case study", () => {
     const evidence = {
       "docs/submission/devpost.md": ["August 2026"],
       "docs/build-record/progress.md": ["21. November 2026"],
-      "golden/MANIFEST.json": ["3e41469", "730 Tests", "12.285", "36 Aufrufarten"],
+      "golden/MANIFEST.json": ["3e41469", "730 Tests", callTotal.toLocaleString("de-DE"), `${kinds} Aufrufarten`],
       "src/engine/rules/data/drift_rules.json": ["27 Regeln", "14 aktiv"],
       "golden/calls/run_audit.jsonl": ["11 Objekte", "6 FAIL, 3 REVIEW und 2 PASS", "0 FAIL, 3 REVIEW und 8 PASS"],
     };
@@ -562,7 +708,8 @@ describe("submission checklist", () => {
     expect(items.get("Project description")).toBe("Devpost text pasted from `docs/submission/devpost.md`");
     expect(items.get("Installation guide")).toBe("Setup instructions pasted from `docs/SETUP.md`");
     expect(items.get("Sample pairs reachable by link")).toBe(
-      "[Before](../samples/second-wave-old.zip) and [after](../samples/second-wave-new.zip)",
+      "[Before](../samples/second-wave-old.zip) and [after](../samples/second-wave-new.zip); real code: " +
+      "[before](../samples/real-code-old.zip) and [after](../samples/real-code-new.zip)",
     );
     const reminder = items.get("Reminder for judges")!;
     expect(reminder).toContain("turn on the MCP tools in Atlassian Administration");

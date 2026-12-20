@@ -125,6 +125,8 @@ The validator's message is in English. It always names the counts of failed obje
 
 If you have no export at hand, use `second-wave-old.zip` as the before archive and `second-wave-new.zip` as the after archive from `docs/samples/` in this repository. The pair contains two abapGit exports of the same three synthetic ABAP objects. Expect a wave verdict of FAIL, with FAIL for `ZCL_SEC_CHECK` and `ZSEC_REPORT` and PASS for `ZCL_SEC_SAME`.
 
+For real code, use `real-code-old.zip` as the before archive and `real-code-new.zip` as the after archive from `docs/samples/`. The pair shows the open-source abapGit package `src/persist` before and after a rewrite by an AI coding agent (see [`docs/samples/PROVENANCE.md`](samples/PROVENANCE.md)). Expect a wave verdict of REVIEW. The panel shows `19 object(s): 0 FAIL · 3 REVIEW · 16 PASS`. Three objects wait for a named approval — `ZCL_ABAPGIT_PERSISTENCE_DB`, `ZCL_ABAPGIT_PERSISTENCE_USER` and `ZCL_ABAPGIT_PERSIST_MIGRATE`. The 16 counted as PASS include the fifteen other audited objects and the package file `package.devc.xml`, which is listed as not audited and needs no decision.
+
 1. In abapGit, export the package as a ZIP file twice: once before the AI change and once after it. Use the same package both times. Each file may be at most 20 MiB.
 2. Attach both ZIP files to a work item.
 3. In the "Drift Gate" panel, find the form "Audit two attachments". If the work item already has a run, select "Start a new run" to show it.

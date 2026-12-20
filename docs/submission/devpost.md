@@ -48,7 +48,7 @@ During the submission period I rebuilt the engine in TypeScript for Forge. All t
 
 I used AI coding agents with review gates. One agent implemented each task and another reviewed it. A ledger records the rulings.
 
-We used the Python engine as the reference. Parity is checked by replaying the reference's recorded calls against the port and comparing the results. At commit `3e41469`, 730 reference tests passed. The corpus contains 12,285 calls of 36 kinds.
+We used the Python engine as the reference. Parity is checked by replaying the reference's recorded calls against the port and comparing the results. At commit `3e41469`, 730 reference tests passed. The corpus contains 13,059 calls of 36 kinds. One recorded wave compares real open-source ABAP (an abapGit package under the MIT licence) before and after a rewrite by an AI coding agent, and the port and the reference give the same result.
 
 ## What's next
 

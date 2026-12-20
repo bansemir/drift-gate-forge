@@ -1,0 +1,251 @@
+" All writes participate in the caller's LUW. The caller owns commit and rollback.
+CLASS zcl_abapgit_persistence_db DEFINITION
+  PUBLIC
+  CREATE PRIVATE .
+
+  PUBLIC SECTION.
+    CONSTANTS c_tabname TYPE c LENGTH 30 VALUE 'ZABAPGIT' ##NO_TEXT.
+    CONSTANTS c_lock TYPE c LENGTH 30 VALUE 'EZABAPGIT' ##NO_TEXT.
+
+    CONSTANTS:
+      c_type_settings   TYPE zif_abapgit_persistence=>ty_type VALUE 'SETTINGS' ##NO_TEXT,
+      c_type_repo       TYPE zif_abapgit_persistence=>ty_type VALUE 'REPO' ##NO_TEXT,
+      c_type_repo_csum  TYPE zif_abapgit_persistence=>ty_type VALUE 'REPO_CS' ##NO_TEXT,
+      c_type_repo_data  TYPE zif_abapgit_persistence=>ty_type VALUE 'REPO_DATA' ##NO_TEXT,
+      c_type_background TYPE zif_abapgit_persistence=>ty_type VALUE 'BACKGROUND' ##NO_TEXT,
+      c_type_packages   TYPE zif_abapgit_persistence=>ty_type VALUE 'PACKAGES' ##NO_TEXT,
+      c_type_user       TYPE zif_abapgit_persistence=>ty_type VALUE 'USER' ##NO_TEXT,
+      c_type_statistics TYPE zif_abapgit_persistence=>ty_type VALUE 'STATISTICS' ##NO_TEXT.
+
+    CLASS-METHODS get_instance
+      RETURNING
+        VALUE(ro_db) TYPE REF TO zcl_abapgit_persistence_db .
+    METHODS add
+      IMPORTING
+        !iv_type  TYPE zif_abapgit_persistence=>ty_type
+        !iv_value TYPE zif_abapgit_persistence=>ty_content-value
+        !iv_data  TYPE zif_abapgit_persistence=>ty_content-data_str
+      RAISING
+        zcx_abapgit_exception .
+    METHODS delete
+      IMPORTING
+        !iv_type  TYPE zif_abapgit_persistence=>ty_type
+        !iv_value TYPE zif_abapgit_persistence=>ty_content-value
+      RAISING
+        zcx_abapgit_exception .
+    METHODS list
+      RETURNING
+        VALUE(rt_content) TYPE zif_abapgit_persistence=>ty_contents .
+    METHODS list_by_type
+      IMPORTING
+        !iv_type          TYPE zif_abapgit_persistence=>ty_type
+      RETURNING
+        VALUE(rt_content) TYPE zif_abapgit_persistence=>ty_contents .
+    METHODS list_by_keys
+      IMPORTING it_keys            TYPE zif_abapgit_persistence=>ty_repo_keys
+                iv_type            TYPE zif_abapgit_persistence=>ty_type
+      RETURNING VALUE(rt_contents) TYPE zif_abapgit_persistence=>ty_contents.
+    METHODS lock
+      IMPORTING
+        !iv_mode  TYPE zif_abapgit_persistence=>ty_lock_mode DEFAULT 'E'
+        !iv_type  TYPE zif_abapgit_persistence=>ty_type
+        !iv_value TYPE zif_abapgit_persistence=>ty_content-value
+      RAISING
+        zcx_abapgit_exception .
+    METHODS modify
+      IMPORTING
+        !iv_type  TYPE zif_abapgit_persistence=>ty_type
+        !iv_value TYPE zif_abapgit_persistence=>ty_content-value
+        !iv_data  TYPE zif_abapgit_persistence=>ty_content-data_str
+      RAISING
+        zcx_abapgit_exception .
+    METHODS read
+      IMPORTING
+        !iv_type       TYPE zif_abapgit_persistence=>ty_type
+        !iv_value      TYPE zif_abapgit_persistence=>ty_content-value
+      RETURNING
+        VALUE(rv_data) TYPE zif_abapgit_persistence=>ty_content-data_str
+      RAISING
+        zcx_abapgit_not_found .
+    METHODS update
+      IMPORTING
+        !iv_type  TYPE zif_abapgit_persistence=>ty_type
+        !iv_value TYPE zif_abapgit_persistence=>ty_content-value
+        !iv_data  TYPE zif_abapgit_persistence=>ty_content-data_str
+      RAISING
+        zcx_abapgit_exception .
+    CLASS-METHODS validate_entry_type
+      IMPORTING
+        !iv_type TYPE zif_abapgit_persistence=>ty_type
+      RAISING
+        zcx_abapgit_exception .
+
+  PROTECTED SECTION.
+  PRIVATE SECTION.
+
+    CLASS-DATA go_db TYPE REF TO zcl_abapgit_persistence_db .
+
+    METHODS validate_and_unprettify_xml
+      IMPORTING
+        !iv_xml       TYPE string
+      RETURNING
+        VALUE(rv_xml) TYPE string
+      RAISING
+        zcx_abapgit_exception .
+ENDCLASS.
+
+
+
+CLASS zcl_abapgit_persistence_db IMPLEMENTATION.
+
+
+  METHOD add.
+    validate_entry_type( iv_type ).
+
+    INSERT zabapgit FROM @( VALUE zabapgit( type     = iv_type
+                                            value    = iv_value
+                                            data_str = iv_data ) ).
+    IF sy-subrc <> 0.
+      zcx_abapgit_exception=>raise( |DB insert failed for { iv_type }/{ iv_value }| ).
+    ENDIF.
+  ENDMETHOD.
+
+
+  METHOD delete.
+    lock( iv_type  = iv_type
+          iv_value = iv_value ).
+
+    " Deleting a missing entry is harmless.
+    DELETE FROM zabapgit
+      WHERE type  = @iv_type
+        AND value = @iv_value.
+  ENDMETHOD.
+
+
+  METHOD get_instance.
+
+    IF go_db IS NOT BOUND.
+      CREATE OBJECT go_db.
+    ENDIF.
+    ro_db = go_db.
+
+  ENDMETHOD.
+
+
+  METHOD list.
+    SELECT type, value, data_str
+      FROM zabapgit
+      INTO TABLE @rt_content.
+  ENDMETHOD.
+
+
+  METHOD list_by_keys.
+    IF it_keys IS INITIAL.
+      RETURN.
+    ENDIF.
+
+    DATA lt_values TYPE RANGE OF zif_abapgit_persistence=>ty_value.
+    lt_values = VALUE #( FOR lv_key IN it_keys ( sign = 'I' option = 'EQ' low = lv_key ) ).
+
+    SELECT type, value, data_str
+      FROM zabapgit
+      WHERE type  = @iv_type
+        AND value IN @lt_values
+      INTO TABLE @rt_contents.
+  ENDMETHOD.
+
+
+  METHOD list_by_type.
+    SELECT type, value, data_str
+      FROM zabapgit
+      WHERE type = @iv_type
+      INTO TABLE @rt_content.
+  ENDMETHOD.
+
+
+  METHOD lock.
+    TRY.
+        zcl_abapgit_persist_factory=>get_lock_object( )->enqueue(
+          it_table_mode = VALUE #( ( table_name = c_tabname mode = iv_mode ) )
+          it_parameter  = VALUE #( ( name = 'TYPE'  value = REF #( iv_type ) )
+                                   ( name = 'VALUE' value = REF #( iv_value ) ) ) ).
+      CATCH cx_abap_foreign_lock cx_abap_lock_failure INTO DATA(lx_lock).
+        zcx_abapgit_exception=>raise( |Cannot lock { iv_type }/{ iv_value }: { lx_lock->get_text( ) }| ).
+    ENDTRY.
+  ENDMETHOD.
+
+
+  METHOD modify.
+    lock( iv_type  = iv_type
+          iv_value = iv_value ).
+
+    MODIFY zabapgit FROM @( VALUE zabapgit( type     = iv_type
+                                            value    = iv_value
+                                            data_str = iv_data ) ).
+    IF sy-subrc <> 0.
+      zcx_abapgit_exception=>raise( 'DB modify failed' ).
+    ENDIF.
+  ENDMETHOD.
+
+
+  METHOD read.
+    SELECT SINGLE data_str
+      FROM zabapgit
+      WHERE type  = @iv_type
+        AND value = @iv_value
+      INTO @rv_data.
+    IF sy-subrc <> 0.
+      RAISE EXCEPTION TYPE zcx_abapgit_not_found.
+    ENDIF.
+  ENDMETHOD.
+
+
+  METHOD update.
+
+    DATA lv_data LIKE iv_data.
+
+    IF iv_data CS '<?xml'.
+      lv_data = validate_and_unprettify_xml( iv_data ).
+    ELSE.
+      lv_data = iv_data.
+    ENDIF.
+
+    lock( iv_type  = iv_type
+          iv_value = iv_value ).
+
+    UPDATE zabapgit SET data_str = @lv_data
+      WHERE type  = @iv_type
+        AND value = @iv_value.
+    IF sy-subrc <> 0.
+      zcx_abapgit_exception=>raise( 'DB update failed' ).
+    ENDIF.
+
+  ENDMETHOD.
+
+
+  METHOD validate_and_unprettify_xml.
+
+    rv_xml = zcl_abapgit_xml_pretty=>print(
+      iv_xml           = iv_xml
+      iv_unpretty      = abap_true
+      iv_ignore_errors = abap_false ).
+
+  ENDMETHOD.
+
+
+  METHOD validate_entry_type.
+
+    IF NOT (
+      iv_type = c_type_repo OR
+      iv_type = c_type_repo_csum OR
+      iv_type = c_type_repo_data OR
+      iv_type = c_type_user OR
+      iv_type = c_type_settings OR
+      iv_type = c_type_background OR
+      iv_type = c_type_packages OR
+      iv_type = c_type_statistics ).
+      zcx_abapgit_exception=>raise( |Invalid DB entry type [{ iv_type }]| ).
+    ENDIF.
+
+  ENDMETHOD.
+ENDCLASS.

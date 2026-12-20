@@ -71,9 +71,9 @@ development one "DEV"). They were told apart by behaviour: the development panel
    acceptance run yet. ..." and has the status "none".
 6. The Devpost text's "What's next" says the external MCP connection still needs an end-to-end trial.
 
-## 2026-12-21 — production 2.1.0: the corrected texts, seen live
+## 2026-12-20, evening — production 2.1.0: the corrected texts, seen live
 
-Production was deployed again on 20 December 2026, late evening, from `feat/submission` at `6dcf268`
+Production was deployed again on 20 December 2026, about 21:15 CET, from `feat/submission` at `6dcf268`
 (version 2.1.0; `forge lint` clean; "Runs on Atlassian"; the installation on the demo site up to
 date). This is not a rehearsal pass: only the points of pass 1's closing list that are app texts were
 looked at again, on the same space.
@@ -85,3 +85,30 @@ looked at again, on the same space.
 
 Still open from pass 1: row 1 (the installation link), and with it pass 2 on the final deployment;
 the app's new name in Atlassian's screens, which the guide now uses.
+
+## 2026-12-20, late evening — the app's new name, and the real-code pair on production 2.1.0
+
+Not a rehearsal pass. Two things were looked at on the demo site on 20 December 2026 between 22:00
+and 22:30 CET, on the same production installation (version 2.1.0).
+
+**The name.** The app was renamed "Drift Gate for ABAP" in the developer console (Settings > General
+settings > Name). Without a deployment the site shows the new name in Atlassian Administration >
+Connected apps, as the app's user in Jira's user list, and as the author of the record page in
+Confluence. The panel, the agent, the rule and the entry in Space settings are still called
+"Drift Gate", as intended. Not looked at yet: the rule dialog.
+
+**The real-code pair** (`docs/samples/real-code-old.zip` and `real-code-new.zip`). Work item SR-7, both
+archives attached, run started in the production panel.
+
+| What | Seen |
+|---|---|
+| Duration of the run | 3.4 seconds (21:27:34 to 21:27:37 UTC) |
+| Gate | "BLOCKED", "Blocked: 3 review(s) waiting for a decision." |
+| Counts | "19 object(s): 0 FAIL · 3 REVIEW · 16 PASS"; "18 changed · 0 new · 0 deleted · 0 unchanged · 1 not compared · 1 not audited"; "Findings: 0 FAIL · 10 REVIEW · 18 INFO" |
+| REVIEW objects | `ZCL_ABAPGIT_PERSISTENCE_DB` (6 REVIEW · 1 INFO), `ZCL_ABAPGIT_PERSISTENCE_USER` (1 REVIEW · 1 INFO), `ZCL_ABAPGIT_PERSIST_MIGRATE` (3 REVIEW · 1 INFO), each with the decision "OPEN" |
+| Other rows | fifteen objects PASS with "1 INFO" and "Not needed"; the last row is `src/persist/package.devc.xml`, "UNKNOWN · not compared", PASS, "not audited", "Not needed" |
+| Approver rule | "Independent approval is on: the person who started a run cannot decide on its REVIEW objects ..." |
+| MCP tools | `gate-status` for SR-7: blocked, reason `reviews_open`, 3 open reviews, 19 objects with 0 fail, 3 review, 16 pass. `object-findings` for `ZCL_ABAPGIT_PERSISTENCE_DB`: five `DR-DB-005`, one `DR-LCK-001`, one `DR-MET-001` |
+
+This is the result that `docs/samples/README.md` states for the pair. The decisions on SR-7 are left
+open: the person who started the run cannot make them while independent approval is on.
