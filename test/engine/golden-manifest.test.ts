@@ -30,11 +30,23 @@ test("hazard inputs are part of the corpus", () => {
       .map((l) => JSON.parse(l).tag as string);
   expect(tags("lex").filter((t) => t.startsWith("extra:text")).length).toBeGreaterThanOrEqual(14);
   expect(tags("parse_zip").filter((t) => t.startsWith("extra:archive")).length).toBeGreaterThanOrEqual(59);
-  expect(tags("run_audit").filter((t) => t.startsWith("extra:wave")).length).toBeGreaterThanOrEqual(6);
+  const waves = tags("run_audit").filter((t) => t.startsWith("extra:wave"));
+  expect(waves).toHaveLength(21);
+  expect(waves).toContain("extra:wave:real_code");
+  expect(waves.indexOf("extra:wave:real_code")).toBe(waves.indexOf("extra:wave:demo_fixed") + 1);
   expect(tags("align_object").filter((t) => t.startsWith("extra:align")).length).toBeGreaterThanOrEqual(31);
   for (const name of ["detector__db_order_by", "detector__db_where_conjunct"]) {
     expect(tags(name).filter((t) => t.startsWith("extra:db")).length, name).toBeGreaterThanOrEqual(18);
   }
+});
+
+test("the published real-code wave contributes 774 calls across the corpus", () => {
+  let count = 0;
+  for (const file of readdirSync("golden/calls")) {
+    const calls = readFileSync(`golden/calls/${file}`, "utf8");
+    count += calls.match(/"tag":"extra:wave:real_code"/g)?.length ?? 0;
+  }
+  expect(count).toBe(774);
 });
 
 test("Unicode hazard characters survive, and the corpus files are pure ASCII", () => {

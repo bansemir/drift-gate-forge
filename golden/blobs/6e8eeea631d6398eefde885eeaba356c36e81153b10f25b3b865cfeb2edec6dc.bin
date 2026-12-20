@@ -1,0 +1,16 @@
+CLASS zcl_abapgit_persist_migrate DEFINITION PUBLIC CREATE PUBLIC.
+
+  PUBLIC SECTION.
+    CLASS-METHODS: run RAISING zcx_abapgit_exception.
+
+ENDCLASS.
+
+
+CLASS zcl_abapgit_persist_migrate IMPLEMENTATION.
+
+  METHOD run.
+    " Static SQL checks the table at activation. Check the named lock before migrating data.
+    lcl_persistence_schema=>check_lock( ).
+  ENDMETHOD.
+
+ENDCLASS.

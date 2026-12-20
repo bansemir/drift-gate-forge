@@ -1,0 +1,18 @@
+" Deploy these Dictionary objects with the application in the same software component.
+" ZABAPGIT has key fields CLIENT (CLNT), TYPE (CHAR 12), VALUE (CHAR 12)
+" and a non-key DATA_STR (STRING). ABAP SQL handles the client automatically.
+" EZABAPGIT locks ZABAPGIT by its full key, with default mode E.
+CLASS lcl_persistence_schema DEFINITION FINAL.
+  PUBLIC SECTION.
+    CLASS-METHODS check_lock RAISING zcx_abapgit_exception.
+ENDCLASS.
+
+CLASS lcl_persistence_schema IMPLEMENTATION.
+  METHOD check_lock.
+    TRY.
+        zcl_abapgit_persist_factory=>get_lock_object( ).
+      CATCH cx_abap_lock_failure INTO DATA(lx_lock).
+        zcx_abapgit_exception=>raise( |Cannot access { zcl_abapgit_persistence_db=>c_lock }: { lx_lock->get_text( ) }| ).
+    ENDTRY.
+  ENDMETHOD.
+ENDCLASS.

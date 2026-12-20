@@ -1,0 +1,55 @@
+CLASS ltcl_packages DEFINITION
+  FOR TESTING
+  RISK LEVEL HARMLESS
+  DURATION SHORT FINAL.
+
+  PRIVATE SECTION.
+    CONSTANTS:
+      c_package    TYPE zif_abapgit_persist_packages=>ty_package-devclass VALUE '$TEST$ABAPGIT$',
+      c_component  TYPE zif_abapgit_persist_packages=>ty_package-component VALUE 'HLB0009083',  "BC-ABA
+      c_comp_posid TYPE zif_abapgit_persist_packages=>ty_package-comp_posid VALUE 'BC-ABA'.
+
+    CLASS-DATA go_environment TYPE REF TO if_osql_test_environment.
+    CLASS-METHODS class_setup RAISING cx_static_check.
+    CLASS-METHODS class_teardown.
+    METHODS setup.
+
+    METHODS test_package FOR TESTING RAISING zcx_abapgit_exception.
+ENDCLASS.
+
+CLASS ltcl_packages IMPLEMENTATION.
+
+  METHOD class_setup.
+    zcl_abapgit_persist_injector=>set_lock_object(
+      CAST if_abap_lock_object( cl_abap_testdouble=>create( 'IF_ABAP_LOCK_OBJECT' ) ) ).
+    go_environment = cl_osql_test_environment=>create( i_dependency_list = VALUE #( ( 'ZABAPGIT' ) ) ).
+  ENDMETHOD.
+
+  METHOD setup.
+    go_environment->clear_doubles( ).
+  ENDMETHOD.
+
+  METHOD class_teardown.
+    zcl_abapgit_persist_injector=>set_lock_object( ).
+    go_environment->destroy( ).
+  ENDMETHOD.
+
+  METHOD test_package.
+    DATA(li_packages) = zcl_abapgit_persist_factory=>get_packages( ).
+    li_packages->modify(
+      iv_package    = c_package
+      iv_component  = c_component
+      iv_comp_posid = c_comp_posid ).
+
+    DATA(ls_package) = li_packages->read( c_package ).
+    cl_abap_unit_assert=>assert_equals( act = ls_package-component exp = c_component ).
+    cl_abap_unit_assert=>assert_equals( act = ls_package-comp_posid exp = c_comp_posid ).
+
+    li_packages->modify( c_package ).
+    ls_package = li_packages->read( c_package ).
+    cl_abap_unit_assert=>assert_equals( act = ls_package-devclass exp = c_package ).
+    cl_abap_unit_assert=>assert_initial( ls_package-component ).
+    cl_abap_unit_assert=>assert_initial( ls_package-comp_posid ).
+  ENDMETHOD.
+
+ENDCLASS.

@@ -55,7 +55,8 @@
 | The ledger records rulings. | How we built it | `docs/build-record/execution-ledger.md` — Rulings. `docs/build-record/README.md` |
 | The port checks parity by replaying the Python reference’s calls and comparing results. | How we built it | `README.md` — Parity with the reference. `test/engine/pipeline.test.ts` — audit replay |
 | The reference at 3e41469 passed 730 tests. | How we built it | `golden/MANIFEST.json` — reference_commit and reference_tests_passed |
-| The corpus has 12,285 calls of 36 kinds. | How we built it | `golden/MANIFEST.json` — sum and count of entries in calls. `README.md` — Parity with the reference |
+| The corpus has 13,059 calls of 36 kinds. | How we built it | `golden/MANIFEST.json` — sum and count of entries in calls. `README.md` — Parity with the reference |
+| One recorded wave compares real open-source ABAP (an abapGit package under the MIT licence) before and after a rewrite by an AI coding agent, and the port and the reference give the same result. | How we built it | `docs/samples/PROVENANCE.md` and `golden/calls/run_audit.jsonl` — extra:wave:real_code |
 | The remaining 13 rules in the catalogue are inactive, with 12 in phase 2 and 1 in phase 3. | What's next | `src/engine/rules/data/drift_rules.json` — phase counts. `README.md` — active rules |
 | Two examples are “FOR ALL ENTRIES without initial-table guard” and “Leftover AI suggestion comments”. | What's next | `src/engine/rules/data/drift_rules.json` — DR-DB-003 (phase 2) and DR-CCM-001 (phase 3) |
 | I haven’t built the Bitbucket integration for pull requests yet. | What's next | `manifest.yml` — Jira and Confluence compatibility, no Bitbucket modules |
