@@ -1,0 +1,26 @@
+name: Attach Drift Gate archives
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  attach:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Attach the base and head commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: |
+          set -eu
+          issue=$(printf '%s\n' "$GITHUB_HEAD_REF" | grep -Eo '[A-Z][A-Z0-9_]*-[0-9]+' | head -n 1)
+          test -n "$issue" || { echo "Include the Jira key in the branch name."; exit 1; }
+          git show "$BASE:docs/pipeline/drift-gate-attach.mjs" > "$RUNNER_TEMP/drift-gate-attach.mjs"
+          node "$RUNNER_TEMP/drift-gate-attach.mjs" --before "$BASE" --after "$HEAD_SHA" --issue "$issue"

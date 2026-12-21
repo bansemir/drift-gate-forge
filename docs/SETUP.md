@@ -178,6 +178,16 @@ What the panel tells you about your pair:
 - An archive the app cannot use (not a .zip file, larger than 20 MiB, or unreadable): the panel refuses the start, or the run fails, and the panel says what to do. For an oversized archive the panel says "An attachment is larger than the limit of 20 MiB per archive. Attach a smaller export and start the run again."
 - Files of types the audit does not cover are listed with the type "UNKNOWN" and "not audited". They need no decision.
 
+### Let a pipeline attach the archives (optional)
+
+If you keep your package in a git repository in abapGit's format, a step in your own pipeline can build both ZIP archives from two commits and attach them to the work item. See [`docs/pipeline/`](pipeline/) for `drift-gate-attach.mjs` and two examples for GitHub Actions and Bitbucket Cloud.
+
+The step needs Node 20 or later and git where it runs, with both commits present in the checkout. Set `JIRA_BASE_URL` to your HTTPS site address, `JIRA_EMAIL` to the e-mail address of an account that may add attachments to the work item and `JIRA_API_TOKEN` to that account's API token. Pass the commits with `--before` and `--after` and the work item key with `--issue`. You can specify the checkout with `--repo`, name the archives with `--name`, preview them with `--dry-run` or see usage with `--help`.
+
+The archives travel from your pipeline to your own Jira site. The app still makes no outbound request. The step does not start the run. Continue at step 3 above, open the "Drift Gate" panel, choose the two attachments and start the run.
+
+As of 21 December 2026 the step has been tested against a stand-in for Jira's interface, not against a live site.
+
 ## Connect Confluence (optional)
 
 This section applies only to the edition installed by link.
