@@ -9,6 +9,8 @@ Drift Gate is a Jira app that gates AI-changed SAP ABAP code. Its tools are avai
 when the user has connected the Drift Gate MCP server (see "Use the tools from an MCP client" in
 Drift Gate's setup guide). This skill tells you when to call them and how to report what they answer.
 
+You may use, copy and adapt this file.
+
 ## The rule
 
 Before you report a change to SAP ABAP code as done, **call `check-object` with the source before and

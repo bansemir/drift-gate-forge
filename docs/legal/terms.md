@@ -10,7 +10,7 @@ Drift Gate for ABAP compares two abapGit exports of an SAP ABAP package on a Jir
 
 Drift Gate reports what its rules detect. A PASS means the rules found nothing to report. The change may still be incorrect, incomplete or unsafe. The Rovo agent explains results. It never decides, approves or changes a verdict.
 
-With the workflow rule in place, the gate blocks the transition until there is a recorded run and identified people have recorded all required decisions. The acceptance record shows the hashes of the archives audited. It does not establish that the two archives are the true before and after states.
+With the workflow rule in place, the gate blocks the transition until there is a recorded run with no failed object and identified people have recorded all required decisions as approvals. A run of the bundled demo counts as a run unless a project admin has switched demo runs off. The acceptance record shows the hashes of the archives audited. It does not establish that the two archives are the true before and after states.
 
 SAP and ABAP are trademarks of SAP SE. Drift Gate is an independent project.
 

@@ -47,6 +47,14 @@ describe("Privacy statement", () => {
     expect(unsupportedClaim(privacy)).toBeNull();
   });
 
+  test("directs requests about stored data to the site administrator", () => {
+    expect(publisher).toContain(
+      "To exercise your rights of access, correction, erasure, restriction, portability or objection, contact [CONTACT EMAIL]. " +
+      "The publisher cannot see or change the data that the app stores in your site's installation. " +
+      "For that data, contact the administrator of your Jira site.",
+    );
+  });
+
   test("matches the setup guide on archives and stored code evidence", () => {
     const guide = readFileSync("docs/SETUP.md", "utf8");
     const storage = guide.split(/^## What the app stores$/m)[1]?.split(/^## /m)[0];
@@ -76,6 +84,11 @@ describe("Privacy statement", () => {
     expect(hosting).toContain("Nothing leaves Atlassian");
     expect(hosting).toContain("no external network access and calls no language model");
     expect(tools).toMatch(/Rovo processes your question.*read-only actions.*line ranges.*no source code/);
+    expect(tools).toContain(
+      "These answers include gate status, verdicts, rule ids, object names, file names and line ranges. " +
+      "For an object that was decided, they also include the decision, its time and the Atlassian account id of the person who decided. " +
+      "They contain no source code and no decision comments.",
+    );
     expect(tools).toContain("never decides, approves or changes a verdict");
     expect(tools).toMatch(/external MCP client.*receives the answers/);
     expect(tools).toContain("six work-item and rule tools return no source code");
@@ -84,6 +97,10 @@ describe("Privacy statement", () => {
 
   test("separates hosted deletion and recovery from customer records", () => {
     expect(retention).toMatch(/soft deleted.*28 days from uninstallation.*then deletes/);
+    expect(retention).toContain(
+      "When you uninstall the app, Atlassian marks the data as deleted (it is soft deleted) and keeps it for its retention period, " +
+      "currently 28 days from uninstallation. Atlassian then deletes it for good.",
+    );
     expect(retention).toMatch(/does not automatically restore.*request recovery.*within 21 days/);
     expect(retention).toContain("requires the app to be uninstalled");
     expect(retention).toMatch(/Jira work items.*record pages in Confluence.*until you delete them/);
@@ -96,6 +113,7 @@ describe("Privacy statement", () => {
       expect(logs).toContain(label);
     }
     expect(logs).toMatch(/work item keys.*permission check results.*timings.*stack traces/);
+    expect(logs).toContain("Log entries can include work item keys and ids; project, space, run, job, attachment and page ids; account type,");
   });
 });
 
@@ -114,6 +132,15 @@ describe("Terms of use", () => {
     expect(terms).toMatch(/blocks the transition.*recorded run.*identified people.*recorded all required decisions/);
     expect(terms).toMatch(/record shows the hashes.*does not establish.*true before and after states/);
     expect(terms).toContain("SAP and ABAP are trademarks of SAP SE. Drift Gate is an independent project.");
+  });
+
+  test("requires approvals and no failed object and explains when the demo counts", () => {
+    const description = terms.split("## What the app does\n")[1]?.split(/^## /m)[0];
+    expect(description).toContain(
+      "With the workflow rule in place, the gate blocks the transition until there is a recorded run with no failed object " +
+      "and identified people have recorded all required decisions as approvals. " +
+      "A run of the bundled demo counts as a run unless a project admin has switched demo runs off.",
+    );
   });
 
   test("rejects a guarantee added to the terms", () => {

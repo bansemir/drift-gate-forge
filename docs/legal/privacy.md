@@ -8,7 +8,7 @@ Last updated [DATE]
 
 [PUBLISHER NAME], a freelance consultant in Germany, publishes Drift Gate for ABAP. Write to [POSTAL ADDRESS] or email [CONTACT EMAIL] for support.
 
-To exercise your rights of access, correction, erasure, restriction, portability or objection, contact [CONTACT EMAIL].
+To exercise your rights of access, correction, erasure, restriction, portability or objection, contact [CONTACT EMAIL]. The publisher cannot see or change the data that the app stores in your site's installation. For that data, contact the administrator of your Jira site.
 
 ## What Drift Gate reads, stores and writes
 
@@ -45,7 +45,7 @@ People who can view the Jira work item can see its panel and attached records. C
 
 ## What Rovo and MCP clients receive
 
-When you ask the Rovo agent a question, Atlassian's Rovo processes your question and the answers from the app's read-only actions. These answers include gate status, rule ids, object names, file names and line ranges. They contain no source code. The agent explains results. It never decides, approves or changes a verdict.
+When you ask the Rovo agent a question, Atlassian's Rovo processes your question and the answers from the app's read-only actions. These answers include gate status, verdicts, rule ids, object names, file names and line ranges. For an object that was decided, they also include the decision, its time and the Atlassian account id of the person who decided. They contain no source code and no decision comments. The agent explains results. It never decides, approves or changes a verdict.
 
 External access through the Model Context Protocol (MCP) is off by default. If an admin enables the tools and you authorise an external MCP client, that client receives the answers it requests through Atlassian. The six work-item and rule tools return no source code. Work-item results are limited to items you may browse.
 
@@ -53,7 +53,7 @@ The seventh tool, `check-object`, audits two versions of a source file you suppl
 
 ## Retention and deletion
 
-Drift Gate keeps its data in your site's Forge storage while installed. When you uninstall the app, the data is first soft deleted and then retained for the rest of Atlassian's retention period, currently 28 days from uninstallation. Atlassian then deletes it.
+Drift Gate keeps its data in your site's Forge storage while installed. When you uninstall the app, Atlassian marks the data as deleted (it is soft deleted) and keeps it for its retention period, currently 28 days from uninstallation. Atlassian then deletes it for good.
 
 Reinstalling creates a new installation and does not automatically restore data. To recover retained data, request recovery from Atlassian within 21 days of the original uninstallation. Recovery depends on eligibility and requires the app to be uninstalled.
 
@@ -65,4 +65,4 @@ Acceptance records attached to Jira work items and record pages in Confluence ar
 
 The publisher has no access to your site or the app's stored data. Atlassian shows the publisher technical logs and metrics unless a site admin turns off the corresponding switches in Atlassian Administration under “Analytics access”, “Logs access” and “Custom metrics access”.
 
-Log entries can include work item keys, project, run, job, attachment and page ids, account type, permission check results, action names, language, outcomes, timings and memory use. Errors can include messages and stack traces. When the app retries a database statement after a transport failure, it logs the first 60 characters of the SQL statement.
+Log entries can include work item keys and ids; project, space, run, job, attachment and page ids; account type, permission check results, action names, language, outcomes, timings and memory use. Errors can include messages and stack traces. When the app retries a database statement after a transport failure, it logs the first 60 characters of the SQL statement.

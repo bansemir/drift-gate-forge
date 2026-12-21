@@ -10,6 +10,10 @@ import { loadCalls } from "../engine/helpers/golden";
 
 const guide = () => readFileSync("docs/SETUP.md", "utf8");
 const samples = "docs/samples";
+const failedPanel = '"BLOCKED" with "Blocked: 2 object(s) failed. Correct the code and run again."';
+const failedSummary = "3 object(s): 2 FAIL \u00b7 0 REVIEW \u00b7 1 PASS";
+const reviewPanel = '"BLOCKED" with "Blocked: 3 review(s) waiting for a decision."';
+const reviewSummary = "19 object(s): 0 FAIL \u00b7 3 REVIEW \u00b7 16 PASS";
 const publishedPair = () => [
   readFileSync(`${samples}/second-wave-old.zip`),
   readFileSync(`${samples}/second-wave-new.zip`),
@@ -43,6 +47,7 @@ describe("published second wave", () => {
     const section = md.split(/^## /m).find((part) => part.startsWith("Second synthetic wave\n")) ?? "";
     expect(section).toContain("synthetic ABAP written for Drift Gate");
     expect(section).toContain("the entrant's own work");
+    expect(section).toContain(`Expected wave verdict: **FAIL**.\nIn the panel: ${failedPanel} and "${failedSummary}".\n`);
     expect(section.split("\n")).toContain("Licence: you may use, copy and modify these files to try and evaluate the app.");
 
     const { args, result } = secondWaveRecord();
@@ -150,6 +155,8 @@ describe("published real-code wave", () => {
   });
 
   test("the sample README matches the wave verdict and all 19 objects including repeated rule IDs", () => {
+    expect(sample).toContain(`Expected wave verdict: **REVIEW**.\nIn the panel: ${reviewPanel} and "${reviewSummary}".\n`);
+    expect(sample).toContain('The package file `src/persist/package.devc.xml` is listed as not audited. The panel shows its row as "UNKNOWN \u00b7 not compared".');
     const { args, result } = records[0]!;
     const actual = verdictSummary(runAudit(oldZip, newZip, args[2] as WaveConfig));
     expect(actual).toEqual(verdictSummary(result as WaveAudit));
@@ -196,6 +203,174 @@ function checkMcpSwitch(step: string) {
 }
 
 describe("setup guide", () => {
+  test("distinguishes both editions at installation and MCP setup", () => {
+    const md = guide();
+    const intro = md.split(/^## /m)[0]!.split("\n\n");
+    expect(intro[2]).toMatch(/^The audit is a deterministic heuristic audit/);
+    expect(intro[3]).toBe(
+      "Drift Gate comes in two editions. The free edition in the Atlassian Marketplace works with Jira alone and declares two permissions. " +
+      "The edition installed by link also works with Confluence and declares six. This guide marks what applies to one edition only.",
+    );
+    const install = section(md, "Install");
+    expect(install.split("\n")[0]).toBe(
+      "1. Open the installation link that comes with this submission. For the Marketplace edition, open the app's listing in the Atlassian Marketplace and install it from there.",
+    );
+    expect(install).toContain(
+      "   - The edition installed by link declares six permissions: `read:jira-work` and `write:jira-work` for Jira, " +
+      "and `read:space:confluence`, `read:page:confluence`, `write:page:confluence` and `search:confluence` for Confluence. " +
+      "The Marketplace edition declares only the two Jira permissions. The consent screen may also list `offline_access`.",
+    );
+    expect(section(md, "Connect Confluence (optional)").split("\n\n")[0]).toBe(
+      "This section applies only to the edition installed by link.",
+    );
+    expect(section(md, "Use the tools from an MCP client (optional)")).toContain(
+      "https://mcp.atlassian.com/forge/27292065-3eeb-4fe6-b8ef-c22818f9ccb4`\n" +
+      "   - The last part of the address is the app's id (`app.id` in `manifest.yml`, without its `ari:cloud:ecosystem::app/` prefix). " +
+      "The address shown is for the edition installed by link. For the Marketplace edition, the last part is `23d2d8b1-3965-49df-8c66-a4a6331163a3`. " +
+      "The tools were not tested on the Marketplace edition.",
+    );
+  });
+
+  test("separates the audit from external answers and publisher diagnostics", () => {
+    const storage = section(guide(), "What the app stores");
+    expect(storage.split("\n\n")[0]).toBe(
+      "The app keeps its data in its own database on Atlassian's Forge platform, inside your site's installation. " +
+      "Nothing leaves Atlassian during the audit: the app declares no outside network access and calls no AI model. " +
+      "Outside the audit, two things reach others: once an admin has turned on the MCP tools, their answers go to the external client that asks for them, " +
+      "and Atlassian shows the publisher technical logs and metrics (see the privacy statement, `docs/legal/privacy.md`). " +
+      "The Rovo agent is Atlassian's Rovo; the app's tools give it no source code.",
+    );
+    expect(storage).toContain("engine and rule catalogue versions");
+  });
+
+  test("explains validator scope, the demo warning and stale gate status", () => {
+    const md = guide();
+    expect(md.split("\n\n")[1]).toContain(
+      "A workflow rule keeps the work item from moving on, on the transitions you add it to, until every object has passed or a person has approved it.",
+    );
+    const rule = section(md, "Block a workflow transition");
+    expect(rule.split("\n")[0]).toContain(
+      'The rule "Drift Gate: acceptance cleared" (a workflow validator; this guide also calls it the validator) refuses a transition until the work item\'s gate is "CLEARED".',
+    );
+    expect(rule).toContain(
+      '\n\nBefore you rely on the rule for real changes, switch "Allow demo runs" off (Space settings > Apps > "Drift Gate"). ' +
+      "While it is on, anyone who may edit and transition a work item can clear its gate with the bundled demo, without an audit of your code.\n\n" +
+      "The validator's message is in English.",
+    );
+    expect(section(md, "Known limits")).toContain(
+      'The `aiGate` property:\n\n- It is a copy of the gate and can lag behind it: after a settings change it can still say "cleared" while the gate is blocked. It is never the source of truth.',
+    );
+  });
+
+  test("distinguishes demo steps from numbered instructions and button labels", () => {
+    const md = guide();
+    const tour = section(md, "Two-minute tour (demo run)");
+    const rule = section(md, "Block a workflow transition");
+    for (const part of [tour, rule]) {
+      expect(part).toContain('"Run the demo (step 1: the AI change)"');
+      expect(part).toContain('"Run the demo (step 2: corrected code)"');
+      expect(part).toContain("the first eight characters of demo step 1's run id");
+      expect(part).not.toMatch(/(?<!demo )(?<!Run the demo \()\bstep [12]\b|\bboth steps\b/i);
+    }
+    expect(tour).toContain("Demo step 1 is an AI change with defects. Demo step 2 is the corrected code.");
+    expect(tour).toMatch(/Step 6 starts a new run.*between demo step 1 and demo step 2/);
+    expect(tour).toContain("Without a decision in demo step 1");
+    expect(tour).toContain("demo step 1's full run id");
+    expect(rule).toContain("as in the tour (step 4)");
+    expect(rule).toContain("in demo step 2 the rows");
+    expect(section(md, "Try your own archives")).toContain("as in the tour (step 8)");
+  });
+
+  test("explains carry-over exceptions for missing hashes and one-sided objects", () => {
+    const limits = section(guide(), "Known limits");
+    const bullet = limits.split("\n").find((line) => line.startsWith("- A decision on an object that has files in both archives"));
+    expect(bullet).toMatch(/A row stored before the file hashes existed never carries\. Neither does a decision on an object that is in one archive only, unless the object is new in both runs or deleted in both runs\.$/);
+    expect(limits).toContain("approvals by the person who started the run do not count");
+  });
+
+  test("explains wave verdicts, reader warnings and input limits", () => {
+    const md = guide();
+    const archives = section(md, "Try your own archives");
+    expect(archives).toContain(
+      '   - "Wave name": optional, one line of at most 120 characters. A wave is the set of objects of one archive pair, audited in one run. ' +
+      "Its verdict is the highest verdict of its objects; the acceptance record shows it, the panel does not.",
+    );
+    expect(archives).toContain(
+      '- The archive reader left files out or could not read them, although objects were audited: the gate is "BLOCKED" with ' +
+      '"the archive reader left files out or could not read them", and the panel lists the warnings. ' +
+      "This happens, for example, with programs outside the starting folder or an unreadable `.abapgit.xml`. Code in those files was not audited. Check the archives and the warnings.",
+    );
+    const limits = section(md, "Known limits");
+    expect(limits).toContain("`reader_warnings` until the run is acknowledged");
+    expect(limits.split("Inputs:\n\n")[1]?.split("\n\n")[0]?.split("\n")).toContain("- A decision's comment may be at most 2,000 characters.");
+    expect(limits).toContain("A package near the limit for the unpacked size (4,000 programs, about 100 MB of source)");
+  });
+
+  test("describes independent approval, work item writes and record versions", () => {
+    const md = guide();
+    expect(section(md, "What you need")).toMatch(/^- For your own run: .*With the default settings a second person decides on the REVIEW objects; the person who started the run cannot\. To test alone, switch "Independent approval" off \(see "Try your own archives"\)\.$/m);
+    expect(section(md, "Install")).toContain(
+      "   - It reads work items and their attachments. It writes to work items in three ways only: a gate status property (`aiGate`); " +
+      "the acceptance record, which is a Markdown file it attaches; and, with Confluence, a link to the record's Confluence page.",
+    );
+    expect(section(md, "Two-minute tour (demo run)")).toContain(
+      '   - If Confluence is connected and a Confluence space is chosen (see "Connect Confluence"), the same step also writes the record page there, ' +
+      'and the section shows "Record page in Confluence:" with a link. Once a run has a record, the button reads "Attach a new record", with or without Confluence.',
+    );
+    const limits = section(md, "Known limits");
+    expect(limits).toContain("The chain links the versions of a record. It is not tamper-proof, and in this version you cannot check it yourself.");
+    expect(limits).toContain("A stored version that was rewritten no longer matches the digest its copies show.");
+    expect(limits).toContain("only the app can recompute it, and this version does so in a developer check only.");
+    expect(limits).not.toContain("The digests link the versions");
+  });
+
+  test("identifies Confluence admins, the documented path and the repeat attachment button", () => {
+    const md = guide();
+    const connect = section(md, "Connect Confluence (optional)");
+    expect(connect).toContain(
+      '1. A site admin connects Confluence to the app, when installing it or later under Atlassian Administration > Apps > Sites > your site > "Connected apps" > "Drift Gate for ABAP". ' +
+      "This path is taken from Atlassian's documentation; the publisher connected Confluence with Atlassian's command-line tool (`forge install -p Confluence`) " +
+      "on its development installation and has not walked it. The app's permissions already include the Confluence ones (see Install).\n   - Expected:",
+    );
+    expect(connect).toContain('chooses a Confluence space under "Confluence space for the acceptance record"');
+    expect(connect).toContain('"You may not create pages in this space."');
+    expect(connect).toContain('"No space: the record is the Markdown file alone"');
+    expect(connect).toContain('3. On a work item with a finished run, select "Attach the acceptance record" ("Attach a new record" if the run already has one).');
+    const pages = section(md, "Known limits").split("The record page in Confluence:\n\n")[1]!.split("\n\n")[0]!;
+    for (const part of [connect.split("2. A project admin")[1]!.split("\n3. ")[0]!, pages]) {
+      expect(part).toContain("In a Confluence space with restricted access, a Confluence space admin must give the app permission to add pages there");
+      expect(part.replace(/"[^"]*"/g, "")).not.toMatch(/(?<!Confluence )\bspaces?\b/);
+    }
+  });
+
+  test("attributes MCP observations and explains account and answer limits", () => {
+    const md = guide();
+    const mcp = section(md, "Use the tools from an MCP client (optional)");
+    expect(mcp).toContain("It returns the verdict, the findings");
+    expect(mcp).toContain("can be verified under your own account");
+    expect(mcp).toContain("In that test the work-item tools answered with the caller's own access.");
+    expect(md).not.toMatch(/\brehearsal\b|the build site|the development installation used to build the app/i);
+    const limits = section(md, "Known limits");
+    expect(limits).toContain(
+      '- The publisher\'s test of 20 December 2026 used a client that was already signed in. See "Use the tools from an MCP client" for the first sign-in steps.',
+    );
+    expect(limits).toContain("on the publisher's test site, 30,000 such characters");
+    expect(limits).toContain("Claude Code hands a tool answer over as a file");
+  });
+
+  test("avoids first-person plural references throughout the guide", () => {
+    expect(guide()).not.toMatch(/\b(?:we|our)\b/i);
+  });
+
+  test("documents skill installation and grants reuse after the opening paragraph", () => {
+    expect(section(guide(), "Use the tools from an MCP client (optional)")).toContain(
+      "For coding agents there is a skill file you may use and adapt, `docs/skill/drift-gate/SKILL.md`: it tells an agent to check every ABAP object it edited " +
+      "with `check-object` before it reports the change as done, and how to report FAIL, REVIEW and PASS. Save it as `drift-gate/SKILL.md` in your agent's skills folder.",
+    );
+    const skill = readFileSync("docs/skill/drift-gate/SKILL.md", "utf8");
+    expect(skill).toContain("how to report what they answer.\n\nYou may use, copy and adapt this file.\n\n## The rule");
+  });
+
   test("describes commit ZIPs in a single sub-item under archive step 1", () => {
     const steps = section(guide(), "Try your own archives");
     const subItem = steps.match(/^1\. [^\n]+\n   - ([^\n]+)\n2\. /m)?.[1];
@@ -237,7 +412,9 @@ describe("setup guide", () => {
     const intro = section(guide(), "Try your own archives").match(/^([\s\S]*?)\n1\. /)?.[1];
     expect(intro).toMatch(/second-wave-old\.zip[^.]*before/);
     expect(intro).toMatch(/second-wave-new\.zip[^.]*after/);
-    expect(intro).toMatch(/wave verdict of FAIL\b/);
+    expect(intro?.split("\n\n")[0]).toContain(
+      `Expect ${failedPanel} and the summary "${failedSummary}": FAIL for \`ZCL_SEC_CHECK\` and \`ZSEC_REPORT\`, PASS for \`ZCL_SEC_SAME\`.`,
+    );
     expect(intro).toMatch(/FAIL for `ZCL_SEC_CHECK` and `ZSEC_REPORT`/);
     expect(intro).toMatch(/PASS for `ZCL_SEC_SAME`/);
   });
@@ -248,7 +425,7 @@ describe("setup guide", () => {
     const pair = intro.at(-1)!;
     expect(pair).toMatch(/real-code-old\.zip[^.]*before.*real-code-new\.zip[^.]*after.*docs\/samples\//);
     expect(pair).toContain("docs/samples/PROVENANCE.md");
-    expect(pair).toContain("wave verdict of REVIEW");
+    expect(pair).toContain(`Expect ${reviewPanel} The panel shows \`${reviewSummary}\`.`);
     expect(pair).toMatch(/named approval.*ZCL_ABAPGIT_PERSISTENCE_DB.*ZCL_ABAPGIT_PERSISTENCE_USER.*ZCL_ABAPGIT_PERSIST_MIGRATE/);
     expect(pair).toContain("19 object(s): 0 FAIL \u00b7 3 REVIEW \u00b7 16 PASS");
     expect(pair).toMatch(/16 counted as PASS include the fifteen other audited objects and the package file `package\.devc\.xml`/);
@@ -271,10 +448,10 @@ describe("setup guide", () => {
     expect(section(md, "What you need")).not.toContain("a shared app");
     const intro = mcp.split(/^1\. /m)[0]!;
     expect(intro).toContain("20 December 2026");
-    expect(intro).toContain("production installation that was not shared");
-    expect(intro).toMatch(/turned on the tools.*client connected using an earlier sign-in/);
+    expect(intro).toContain("On 20 December 2026 the publisher tested MCP access on a production installation on its own test site.");
+    expect(intro).toContain("After the tools were turned on, an MCP client connected using an earlier sign-in.");
     expect(intro).toMatch(/All seven tools answered.*after Confluence was connected/);
-    expect(intro).toContain("did not see a first sign-in or its consent screen");
+    expect(intro).toContain("A first sign-in and its consent screen were not seen.");
     checkMcpSwitch(mcp.split(/^1\. /m)[1]!.split(/^2\. /m)[0]!);
     expect(mcp).toMatch(/The work-item tools.*answered with the caller's own access/);
     expect(mcp).toContain("Drift Gate never falls back to its own identity.");
@@ -284,7 +461,9 @@ describe("setup guide", () => {
     const md = guide();
     expect(md.split("\n\n")[1]).toMatch(/^Drift Gate for ABAP .*guide calls it "Drift Gate"/);
     expect(section(md, "Connect Confluence (optional)")).toMatch(/"Connected apps".*"Drift Gate for ABAP"/);
-    expect(section(md, "Block a workflow transition")).toMatch(/"Add rule".*"Drift Gate: acceptance cleared".*owner.*"Drift Gate for ABAP"/);
+    expect(section(md, "Block a workflow transition")).toContain(
+      '4. In the "Add rule" dialog, choose "Drift Gate: acceptance cleared". The dialog names the app that owns the rule; it should be "Drift Gate for ABAP". Then select "Select".',
+    );
     const tour = section(md, "Two-minute tour (demo run)");
     expect(tour).toMatch(/attachments.*"Drift Gate for ABAP" as the author/);
     expect(tour).toContain('agent switcher, search for "Drift Gate"');
@@ -313,9 +492,11 @@ describe("setup guide", () => {
     expect(body).toMatch(/platform fault.*both Jira and Confluence.*Atlassian Developer Community, thread 103670, 3 November 2026/);
     expect(body).toMatch(/Atlassian staff announced a fix.*release was still unconfirmed/);
     expect(body).toContain("turn the tools on while only Jira is connected and connect Confluence afterwards");
-    expect(body).toMatch(/20 December 2026.*turned the tools on while only Jira was connected.*connected Confluence afterwards/);
+    expect(body).toContain(
+      "In the publisher's test of 20 December 2026, the tools were turned on while only Jira was connected, and Confluence was connected afterwards.",
+    );
     expect(body).toContain("All seven tools answered before and after Confluence was connected.");
-    expect(body).toContain("we did not try connecting Confluence first");
+    expect(body).toContain("The fault did not occur; connecting Confluence first was not tried.");
   });
 
   test("documents UTF-16 outcomes in the last Inputs item under Known limits", () => {

@@ -7,6 +7,7 @@ Use [second-wave-old.zip](second-wave-old.zip) as the before archive and [second
 Licence: you may use, copy and modify these files to try and evaluate the app.
 
 Expected wave verdict: **FAIL**.
+In the panel: "BLOCKED" with "Blocked: 2 object(s) failed. Correct the code and run again." and "3 object(s): 2 FAIL · 0 REVIEW · 1 PASS".
 
 | Object type | Object name | Change | Verdict | Finding rule IDs |
 | --- | --- | --- | --- | --- |
@@ -21,6 +22,7 @@ Use [real-code-old.zip](real-code-old.zip) as the before archive and [real-code-
 Both archives include the MIT licence in `LICENSE`. Copyright (c) 2014 abapGit Contributors.
 
 Expected wave verdict: **REVIEW**.
+In the panel: "BLOCKED" with "Blocked: 3 review(s) waiting for a decision." and "19 object(s): 0 FAIL · 3 REVIEW · 16 PASS".
 
 | Object type | Object name | Change | Verdict | Finding rule IDs |
 | --- | --- | --- | --- | --- |
@@ -44,7 +46,7 @@ Expected wave verdict: **REVIEW**.
 | `INTF` | `ZIF_ABAPGIT_PERSIST_USER` | changed | PASS | `DR-MET-001` |
 | `UNKNOWN` | `src/persist/package.devc.xml` | unchanged | PASS | None |
 
-The package file `src/persist/package.devc.xml` is listed as not audited. The table repeats a rule ID for each finding. Each audited object has one informational finding (`DR-MET-001`) because its metadata changed.
+The package file `src/persist/package.devc.xml` is listed as not audited. The panel shows its row as "UNKNOWN · not compared". The table repeats a rule ID for each finding. Each audited object has one informational finding (`DR-MET-001`) because its metadata changed.
 
 ### What the audit reports for review
 
