@@ -151,6 +151,7 @@ For real code, use `real-code-old.zip` as the before archive and `real-code-new.
 1. In abapGit, export the package as a ZIP file twice: once before the AI change and once after it. Use the same package both times. Each file may be at most 20 MiB.
    - If the package is in a git repository in abapGit's format, you can use two ZIP files from the same repository at two commits in place of the exports. Use the ZIP download the git host offers for a commit (for example, `https://github.com/<owner>/<repository>/archive/<commit>.zip`) or create it with `git archive --format=zip`. Each archive can hold everything under one top-level folder. If everything is under a second folder nested inside the first, no object is audited. Files outside the starting folder, such as documentation and images, are not read and need no decision, but they are part of the archive and count towards its limits.
 2. Attach both ZIP files to a work item.
+   - If the package is in a git repository in abapGit's format, a step in your own pipeline can take over steps 1 and 2: it builds both archives from two commits and attaches them to the work item. See "Let a pipeline attach the archives (optional)" at the end of this section and [`docs/pipeline/`](pipeline/).
 3. In the "Drift Gate" panel, find the form "Audit two attachments". If the work item already has a run, select "Start a new run" to show it.
    - If the lists are empty, the panel says "This work item has no .zip attachment yet." The lists update when the work item changes; otherwise reload the page.
 4. Fill in the form:

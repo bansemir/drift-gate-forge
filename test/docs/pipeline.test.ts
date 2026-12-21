@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { unzipSync } from "fflate";
@@ -412,4 +412,55 @@ test("A8 A9 pipeline guidance closes the archive section with the testing bounda
   expect(guide.trimEnd().endsWith(
     "As of 21 December 2026 the step has been tested against a stand-in for Jira's interface, not against a live site.",
   )).toBe(true);
+});
+
+const pointer = "   - If the package is in a git repository in abapGit's format, a step in your own pipeline can take over steps 1 and 2: it builds both archives from two commits and attaches them to the work item. See \"Let a pipeline attach the archives (optional)\" at the end of this section and [`docs/pipeline/`](pipeline/).";
+
+function attachmentItem(text: string) {
+  return text.match(/^2\. Attach both ZIP files to a work item\.\n([^\n]+)\n3\. /m)?.[1];
+}
+
+test("archive step 2 has only the exact pipeline pointer before step 3", () => {
+  expect(attachmentItem(section)).toBe(pointer);
+});
+
+const withoutPointer = section.replace(pointer + "\n", "");
+test.each([
+  ["missing", withoutPointer],
+  ["one word changed", section.replace(pointer, pointer.replace("both", "some"))],
+  ["under step 1", withoutPointer.replace("\n2. ", "\n" + pointer + "\n2. ")],
+  ["under step 3", withoutPointer.replace("\n4. ", "\n" + pointer + "\n4. ")],
+  ["second sub-item", section.replace(pointer, pointer + "\n   - Another option.")],
+])("rejects a misplaced or altered pipeline pointer (%s)", (_, text) => {
+  expect(attachmentItem(text)).not.toBe(pointer);
+});
+
+function pointsPastSteps(text: string) {
+  const title = attachmentItem(text)?.match(/See "([^"]+)"/)?.[1];
+  const lines = text.split("\n");
+  const index = lines.indexOf("### " + title);
+  return index >= 0 && !lines.slice(index + 1).some(line => /^\d+\. /.test(line));
+}
+
+test("the quoted pipeline heading follows the numbered archive steps in the same section", () => {
+  expect(pointsPastSteps(section)).toBe(true);
+  expect(pointsPastSteps(section.replace(heading, "### Pipeline instructions"))).toBe(false);
+  const start = section.indexOf(heading);
+  expect(pointsPastSteps(section.slice(start) + section.slice(0, start))).toBe(false);
+});
+
+function linksToReadme(item: string, guideDir: string) {
+  const folder = item.match(/\]\(([^)]+)\)/)?.[1];
+  return !!folder && statSync(join(guideDir, folder, "README.md"), { throwIfNoEntry: false })?.isFile() === true;
+}
+
+test("the step 2 link leads to a folder beside the guide with a README.md file", () => {
+  const item = attachmentItem(section)!;
+  expect(linksToReadme(item, "docs")).toBe(true);
+  mkdirSync(join(temp, "pipeline"));
+  writeFileSync(join(temp, "pipeline", "README.md"), "");
+  expect(linksToReadme(item, temp)).toBe(true);
+  mkdirSync(join(temp, "empty"));
+  expect(linksToReadme(item.replace("(pipeline/)", "(missing/)"), temp)).toBe(false);
+  expect(linksToReadme(item.replace("(pipeline/)", "(empty/)"), temp)).toBe(false);
 });
