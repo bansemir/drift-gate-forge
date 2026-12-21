@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { unzipSync, zipSync } from "fflate";
 import { describe, expect, test } from "vitest";
@@ -508,6 +508,170 @@ describe("setup guide", () => {
     expect(lastItem).toMatch(/Without a byte-order mark.*does not recognise the file as UTF-16.*finds no statements/);
     expect(lastItem).toMatch(/only one state.*uses UTF-16 without a byte-order mark.*object is REVIEW/);
     expect(lastItem).toMatch(/both states.*object can be PASS with one info finding.*`DR-HYG-001`.*statements were removed/);
+  });
+});
+
+describe("setup guide pictures", () => {
+  const folder = "docs/images/setup";
+  const tour = "## Two-minute tour (demo run)";
+  const trial = "### Try it";
+  const note =
+    "The pictures in this guide show version 2.1.0 of the app in English, on the publisher's demo site with the bundled demo data, " +
+    "as it looked on 21 December 2026. Where the panel names the person who started the run, a grey bar covers the name.";
+
+  // Consecutive pictures can share the same sub-item. Only Context is running text.
+  const pictures: [file: string, sha256: string, heading: string, step: number | null, after: string][] = [
+    ["panel-no-run.png", "e4339c36aba2e8e2d49e58d168e22ac0d6b1f695260385f97ac31c96cc7bb716",
+      tour, 1, 'Expected: "NO RUN"'],
+    ["demo-step-1-blocked.png", "baba48e276eda32d4628cbf90be0e30310daf6dc62247374a6ae9f7bd9c0fe9d",
+      tour, 2, "The summary reads"],
+    ["object-table.png", "4bf99e438faf88602139a240c096a9909f75b71a1cc191629984669d75002c2f",
+      tour, 2, "The summary reads"],
+    ["details-fail.png", "77514f808d3f328fc4e1367c725c297fad184637a83f7696bf23a27c2e623bcf",
+      tour, 3, 'Under "Decision":'],
+    ["details-before-after.png", "8dd54048355ba57f830e31c9d704b94eeeed8fc97f6490f5d426960ad1c1a290",
+      tour, 3, "Other findings show both sides."],
+    ["details-review-decision.png", "d205614b0926471290fe61f09b3de0d1e84af396a2924957b90c5f5844fd9a7c",
+      tour, 4, 'Expected: the verdict "REVIEW"'],
+    ["decision-recorded.png", "7f5037221461d3008cad859c9f98574179d077f27a2de8b6ce4fb7a8555dea80",
+      tour, 4, 'Expected: "Decision recorded for ZCL_PM_UTIL: APPROVED."'],
+    ["row-approved.png", "0820a6e49adb3b1bdb2a3aadb685f6c0b9830a973cf64ae97b7f7c3567275e43",
+      tour, 4, 'Expected: "Decision recorded for ZCL_PM_UTIL: APPROVED."'],
+    ["gate-cleared.png", "0620d85f0f623295c01104ecd4cef9f6644685bbb8474e94401ae428ab599fdd",
+      tour, 7, 'Expected: "Decision recorded for ZCL_PM_AUTHCHECK: APPROVED."'],
+    ["record-attached.png", "86a6b019e9e6913016efbe0b8375dc568271314aab4ca960cc9258518d82379b",
+      tour, 8, "If Confluence is connected"],
+    ["details-context.png", "642ede3cd705241f7ad60f7050d0b3c1489b994f43e29b1f6d605f81da3d76ef",
+      "### The Context tab", null, "In an object's \"Details\""],
+    ["transition-refused-no-run.png", "2c23c88772f43e8603640630b8a98fc93e9083041d0a9eeca30dddfb82d2d6ac",
+      trial, 1, "Expected: Jira refuses"],
+    ["transition-refused-blocked.png", "7a2e66475ce6e311e8f52763277bd0ad33be1209c7f7a439d139ea5dd21df618",
+      trial, 2, "Expected: refused with"],
+    ["demo-step-2-carried-over.png", "302874c0fc0c13b0a7667286c0c99d94dc8f923dafc1845aa970c65b5b65a2f7",
+      trial, 3, "Expected: in demo step 2 the rows of all three"],
+    ["record-page-hashes.png", "6b5523ad028a05ccc92a2811a0d2f094bcff73e9b7b8df3d3ccdc64c2cedde19",
+      "## Connect Confluence (optional)", 3, "Expected: the record section shows the attached file"],
+  ];
+  const names = pictures.map(([file]) => file);
+  const readPicture = (file: string) => readFileSync(`${folder}/${file}`);
+
+  function checkFiles(files: string[], read = readPicture) {
+    expect([...files].sort()).toEqual([...names].sort());
+    let total = 0;
+    for (const [file, hash] of pictures) {
+      const bytes = read(file);
+      total += bytes.length;
+      expect(bytes.length, file).toBeLessThanOrEqual(400_000);
+      // PNG signature followed by the 13-byte IHDR chunk, which starts with the width.
+      expect(bytes.toString("hex", 0, 16), file).toBe("89504e470d0a1a0a0000000d49484452");
+      expect(bytes.readUInt32BE(16), file).toBeLessThanOrEqual(1600);
+      expect(createHash("sha256").update(bytes).digest("hex"), file).toBe(hash);
+    }
+    expect(total).toBeLessThanOrEqual(3_500_000);
+  }
+
+  function checkNote(md: string) {
+    const paragraphs = md.split("\n\n");
+    const navigation = paragraphs.findIndex((p) => p.startsWith("Jira's navigation calls a project"));
+    expect(navigation).toBeGreaterThan(0);
+    expect(paragraphs[navigation + 1]).toBe(note);
+    expect(md.split(note)).toHaveLength(2);
+  }
+
+  function checkPictures(md: string) {
+    const lines = md.split("\n");
+    const references = lines.flatMap((line, i) => /!\[|<img\b/i.test(line) ? [i] : []);
+    expect(references).toHaveLength(pictures.length);
+    for (const [index, [file, , heading, step, after]] of pictures.entries()) {
+      const i = references[index]!;
+      const image = lines[i]!.match(/^(   - )?!\[([^\[\]"]+)\]\(images\/setup\/([^)]*)\)$/);
+      expect(image, file).not.toBeNull();
+      const [, bullet, alt = "", address] = image!;
+      expect(address).toBe(file);
+      expect(alt.length, file).toBeGreaterThanOrEqual(40);
+      expect(alt.length, file).toBeLessThanOrEqual(250);
+      expect(alt, file).not.toMatch(/^\s*(Screenshot|Picture|Image)/i);
+      // A period inside a filename is not a sentence boundary.
+      expect(alt, file).toMatch(/^\S.*\.$/);
+      expect(alt, file).not.toMatch(/[.!?]\s/);
+
+      if (step === null) {
+        expect(bullet).toBeUndefined();
+        expect(lines[i - 4]).toBe(heading);
+        expect(lines[i - 3]).toBe("");
+        expect(lines[i - 2]?.startsWith(after)).toBe(true);
+        expect(lines[i - 1]).toBe("");
+        expect(lines[i + 1]).toBe("");
+        expect(lines[i + 2]).toMatch(/^- /);
+      } else {
+        expect(bullet).toBe("   - ");
+        const second = pictures[index - 1]?.[4] === after;
+        if (second) expect(references[index - 1], file).toBe(i - 1);
+        const anchor = second ? i - 2 : i - 1;
+        expect(lines[anchor]?.startsWith("   - " + after), file).toBe(true);
+        const preceding = lines.slice(0, anchor).reverse();
+        expect(preceding.find((line) => line.startsWith("#")), file).toBe(heading);
+        expect(preceding.find((line) => /^\d+\. /.test(line)), file).toMatch(new RegExp(`^${step}\\. `));
+        expect(lines[i + 1], file).toMatch(/^(?:$|   - |\d+\. )/);
+      }
+    }
+  }
+
+  test("ships exactly the reviewed PNGs within the width and byte limits", () => {
+    const files = readdirSync(folder, { withFileTypes: true });
+    expect(files.every((file) => file.isFile())).toBe(true);
+    checkFiles(files.map((file) => file.name));
+  });
+
+  test("places each local picture once in order with a one-sentence alternative", () => {
+    checkPictures(guide());
+  });
+
+  test("explains the pictures once immediately after the navigation paragraph", () => {
+    checkNote(guide());
+  });
+
+  test("rejects a missing picture", () => {
+    expect(() => checkFiles(names.slice(1))).toThrow();
+  });
+
+  test("rejects an unreferenced extra file", () => {
+    expect(() => checkFiles([...names, "extra.png"])).toThrow();
+  });
+
+  test("rejects a changed byte with the same header and size", () => {
+    const firstFile = names[0]!;
+    const changed = readPicture(firstFile);
+    changed[100] = changed[100]! ^ 1;
+    expect(() => checkFiles(names, (file) => file === firstFile ? changed : readPicture(file))).toThrow();
+  });
+
+  const md = guide();
+  const [first = "", second, third] = md.split("\n").filter((line) => line.startsWith("   - !["));
+
+  test.each([
+    ["an outside address", md.replace("images/setup/", "../")],
+    ["a duplicate", md.replace(first, first + "\n" + first)],
+    ["a reversed pair", md.replace(`${second}\n${third}`, `${third}\n${second}`)],
+    ["a picture sharing a sub-item with text", md.replace("\n" + first, " " + first.slice(5))],
+    ["a picture after the wrong sub-item", md.replace(first, "   - Another instruction.\n" + first)],
+    ["a Context picture without a paragraph break", md.replace("\n\n![", "\n![")],
+    ["a short alternative", md.replace(/!\[.*?\]/, "![No run.]")],
+    ["a long alternative", md.replace("![", "![" + "x".repeat(251))],
+    ["square brackets", md.replace("![", "![[Panel] ")],
+    ["a Screenshot prefix", md.replace("![", "![Screenshot of ")],
+    ["a double quote", md.replace("![", '!["')],
+    ["two sentences", md.replace("![", "![The panel is open. ")],
+  ])("rejects %s", (_, changed) => {
+    expect(() => checkPictures(changed)).toThrow();
+  });
+
+  test.each([
+    ["moved", md.replace(note + "\n\n", "") + "\n" + note + "\n"],
+    ["reworded", md.replace(note, note.replace("grey", "gray"))],
+    ["repeated", md.replace(note, note + "\n\n" + note)],
+  ])("rejects a %s picture note", (_, changed) => {
+    expect(() => checkNote(changed)).toThrow();
   });
 });
 

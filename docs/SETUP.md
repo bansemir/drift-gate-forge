@@ -10,6 +10,8 @@ Follow the sections in order. Each step says what you should see. Text in quotes
 
 Jira's navigation calls a project a "space". The app's own texts say "project". Both mean the same thing here.
 
+The pictures in this guide show version 2.1.0 of the app in English, on the publisher's demo site with the bundled demo data, as it looked on 21 December 2026. Where the panel names the person who started the run, a grey bar covers the name.
+
 ## What you need
 
 - A Jira Cloud site on which you may install apps (a site admin). A test site or an Atlassian demo site is enough.
@@ -45,21 +47,29 @@ The demo runs the same audit on bundled sample archives of a fictional plant-mai
 
 1. Create a work item for the tour, for example "Drift Gate tour", and open it. Open the "Drift Gate" panel (see Install, step 4).
    - Expected: "NO RUN", "No acceptance run yet.", the line "Deterministic heuristic audit with REVIEW escalation. It is not a proof of correctness.", a form "Audit two attachments" and a section "Try it with the demo".
+   - ![The Drift Gate panel shows NO RUN and ‘No acceptance run yet’ above the ‘Audit two attachments’ form.](images/setup/panel-no-run.png)
 2. Select "Run the demo (step 1: the AI change)".
    - Expected: "The audit is running." for a few seconds. The panel updates by itself.
    - Then: the gate status "BLOCKED" with "Blocked: 6 object(s) failed. Correct the code and run again."
    - The run is marked "DEMO" and "Demo step 1". A notice says "Demo data: bundled sample archives, not your code."
    - The summary reads "11 object(s): 6 FAIL · 3 REVIEW · 2 PASS". The table lists the FAIL objects first.
+   - ![The panel shows BLOCKED for Demo step 1 with the summary ‘11 object(s): 6 FAIL · 3 REVIEW · 2 PASS’.](images/setup/demo-step-1-blocked.png)
+   - ![The object table lists six FAIL rows marked ‘New run needed’, then three REVIEW rows marked OPEN and two PASS rows marked ‘Not needed’, each with a Details button.](images/setup/object-table.png)
 3. Open a FAIL object: select "Details" in the row of `ZCL_PM_AUTH`.
    - Expected: a window titled `ZCL_PM_AUTH` with the verdict "FAIL" and the tabs "Findings", "History" and "Context".
    - The finding shows the rule id `DR-AUTH-001`, its title "AUTHORITY-CHECK removed", the file and line, the removed code under "Before", and links under "Documentation:". A finding about a removed statement has no "After".
    - Under "Decision": "Only REVIEW objects are decided. A FAIL is resolved by a new run with corrected code."
+   - ![The Details window for ZCL_PM_AUTH shows FAIL, DR-AUTH-001 (AUTHORITY-CHECK removed) at line 18 with code under Before, and a note under Decision that a FAIL needs a new run with corrected code.](images/setup/details-fail.png)
    - Select "Close".
    - Other findings show both sides. Open `ZCL_PM_COST_CALC` the same way: its finding `DR-SUP-001` shows the code under "Before" and under "After". Select "Close".
+   - ![For ZCL_PM_COST_CALC, Details shows FAIL and DR-SUP-001 (New check suppression added), with the same SELECT under Before and After and the pseudo comment #EC CI_NOORDER added under After.](images/setup/details-before-after.png)
 4. Open a REVIEW object and approve it: select "Details" in the row of `ZCL_PM_UTIL`.
    - Expected: the verdict "REVIEW", two findings (`DR-AUTH-001` and `DR-HYG-002`), and under "Decision" the buttons "Approve" and "Reject".
+   - ![The Details window for ZCL_PM_UTIL shows REVIEW, findings DR-AUTH-001 and DR-HYG-002, and under Decision the Comment (optional) field and the Approve and Reject buttons.](images/setup/details-review-decision.png)
    - Optionally write a "Comment (optional)", then select "Approve".
    - Expected: "Decision recorded for ZCL_PM_UTIL: APPROVED." The row shows "APPROVED" and "self-approval": the demo lets the person who started it decide. The gate stays "BLOCKED", because the FAIL objects still hold it.
+   - ![The gate stays BLOCKED and a green message reads ‘Decision recorded for ZCL_PM_UTIL: APPROVED’.](images/setup/decision-recorded.png)
+   - ![The ZCL_PM_UTIL row shows APPROVED and self-approval while ZCL_PM_AUTHCHECK and ZCL_PM_LOCK_MGR still show OPEN.](images/setup/row-approved.png)
    - Step 6 starts a new run. This decision carries over to it, because `ZCL_PM_UTIL` does not change between demo step 1 and demo step 2.
 5. Optional, with Rovo: keep the work item open and open Rovo chat. In Rovo's agent switcher, search for "Drift Gate" and select the agent. Choose the conversation starter "Why is this work item blocked?".
    - Expected: an answer that names rule ids such as `DR-AUTH-001`, files and line ranges, and says that the run is demo data. It contains no source code.
@@ -73,15 +83,19 @@ The demo runs the same audit on bundled sample archives of a fictional plant-mai
    - Expected: "Decision recorded for ZCL_PM_LOCK_MGR: APPROVED." The row shows "APPROVED" and "self-approval". The gate reads "Blocked: 1 review(s) waiting for a decision."
    - Then select "Details" in the row of `ZCL_PM_AUTHCHECK`. Its finding `DR-OBJ-002`, "New object — no old state to compare", says that the class is new in this change: no rule compared anything in it, so a person reads it. The finding names the AUTHORITY-CHECK the class contains. Select "Approve".
    - Expected: "Decision recorded for ZCL_PM_AUTHCHECK: APPROVED.", then the gate status "CLEARED" with "Cleared: every object passed or was approved."
+   - ![The Demo step 2 panel shows CLEARED with the message ‘Cleared: every object passed or was approved’.](images/setup/gate-cleared.png)
 8. Under "Acceptance record", select "Attach the acceptance record".
    - Expected: "The record is being written and attached to this work item. The link appears here when it is ready." Then "The acceptance record is attached to this work item." and "Attached record:" with a file named `drift-gate-record-` and eight characters, ending in `.md`.
    - The file is also in the work item's attachments, with "Drift Gate for ABAP" as the author. It lists the run, the gate status, the decisions with the people who made them, the hashes of both archives and the engine's report. The carried decision's note reads "carried over from run" and demo step 1's full run id.
    - In the file, under "Record data", it shows "Record version: 1", its "Record digest (SHA-256)" and "Previous record digest: none, this is the first version". Attaching the record again writes version 2, whose previous record digest is version 1's (see Known limits, "The acceptance record").
    - If Confluence is connected and a Confluence space is chosen (see "Connect Confluence"), the same step also writes the record page there, and the section shows "Record page in Confluence:" with a link. Once a run has a record, the button reads "Attach a new record", with or without Confluence.
+   - ![The Acceptance record section shows the attached file drift-gate-record-a2973a24.md, the ‘Open the page’ link under ‘Record page in Confluence’ and the ‘Attach a new record’ button.](images/setup/record-attached.png)
 
 ### The Context tab
 
 In an object's "Details", the tab "Context" shows where else the object is mentioned: other work items and Confluence pages whose text names the object, at most five of each. Work items come most recently updated first, with their key, summary, status and "updated" time; pages with their title and "updated" time. Each link opens in a new tab. The tab shows no page content.
+
+![The Context tab for ZCL_PM_UTIL lists two work items and five Confluence record pages that mention the object, followed by the notice ‘Searched with your permissions’.](images/setup/details-context.png)
 
 - It searches with your own permissions: only work items and pages you may view appear ("Searched with your permissions ..."). New content can take a minute to be found.
 - The work item itself is left out, and so are its own record pages in Confluence: the panel and the "History" tab show them already. Record pages of other work items stay, since another acceptance touched the same object.
@@ -114,10 +128,13 @@ The rule "Drift Gate: acceptance cleared" (a workflow validator; this guide also
 
 1. Create a new work item and try to move it to Done.
    - Expected: Jira refuses the transition ("Transition failed") with "Drift Gate: no acceptance run yet. Open the Drift Gate panel on this work item and start a run."
+   - ![Jira shows ‘Transition failed’ because there is ‘no acceptance run yet’ and asks you to open the Drift Gate panel on this work item and start a run.](images/setup/transition-refused-no-run.png)
 2. In its "Drift Gate" panel, select "Run the demo (step 1: the AI change)". When the result is there, try the transition again.
    - Expected: refused with "Drift Gate: blocked — 6 failed, 0 rejected, 3 open review(s). Open the Drift Gate panel on this work item."
+   - ![In front of the object table, Jira shows ‘Transition failed’ and reports that Drift Gate is ‘blocked — 6 failed, 0 rejected, 3 open review(s)’.](images/setup/transition-refused-blocked.png)
 3. Approve the three REVIEW objects, `ZCL_PM_AUTHCHECK`, `ZCL_PM_LOCK_MGR` and `ZCL_PM_UTIL`, as in the tour (step 4). Then select "Run the demo (step 2: corrected code)".
    - Expected: in demo step 2 the rows of all three objects, `ZCL_PM_AUTHCHECK`, `ZCL_PM_LOCK_MGR` and `ZCL_PM_UTIL`, show "APPROVED" and "carried over from run" with the first eight characters of demo step 1's run id. `ZCL_PM_AUTHCHECK` is a new class, with no "before" file, and it is the same in both demo steps, so its decision carries over like the others (see Known limits). The gate status is "CLEARED" with "Cleared: every object passed or was approved."
+   - ![In demo step 2, the REVIEW rows for ZCL_PM_AUTHCHECK, ZCL_PM_LOCK_MGR and ZCL_PM_UTIL each show APPROVED, self-approval and ‘carried over from run 2348dee6’.](images/setup/demo-step-2-carried-over.png)
 4. Try the transition again.
    - Expected: the work item moves to Done.
 
@@ -175,6 +192,7 @@ The acceptance record is always attached to the work item as a Markdown file. Wi
    - To stop writing pages, choose "No space: the record is the Markdown file alone".
 3. On a work item with a finished run, select "Attach the acceptance record" ("Attach a new record" if the run already has one).
    - Expected: the record section shows the attached file and "Record page in Confluence:" with a link to the page. The work item links to the page.
+   - ![On the Confluence record page, the Input hashes table lists the Before file drift-gate-demo-old.zip and the After file drift-gate-demo-fixed.zip with their SHA-256 hashes.](images/setup/record-page-hashes.png)
 4. Attach the record again after further decisions.
    - Expected: the same page, with a new version in its page history.
 
