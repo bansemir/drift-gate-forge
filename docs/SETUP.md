@@ -106,6 +106,8 @@ In an object's "Details", the tab "Context" shows where else the object is menti
 
 The rule "Drift Gate: acceptance cleared" (a workflow validator; this guide also calls it the validator) refuses a transition until the work item's gate is "CLEARED". Without it, the panel works, but nothing is blocked.
 
+The rule uses Atlassian's `jira:workflowValidator` module, which Atlassian's documentation lists as Preview (read on 21 December 2026). See Known limits, "The workflow rule".
+
 ### Add the rule (company-managed space)
 
 1. Go to Space settings > Workflows and open the workflow of the work type you use with "Edit workflow".
@@ -313,6 +315,7 @@ Decisions carried over to a new run:
 
 The workflow rule:
 
+- It rests on a Preview module of Atlassian, `jira:workflowValidator`. Atlassian treats a Preview module as stable, but it is still being developed and can be changed or withdrawn on shorter notice than a finished one.
 - Its message is in English only. Jira passes the rule the account id of the user making the transition (Atlassian's documentation, updated 2026-12-01), but not that user's language.
 - It looks up the work item as the app. A work item the app may not see (for example through a security level) blocks every transition that has the rule.
 - It has no time limit of its own; the platform's applies. It makes one extra request to Jira per transition.
@@ -359,6 +362,7 @@ The Rovo agent:
 
 The tools for MCP clients:
 
+- They rest on a Preview module of Atlassian too, `rovo:mcp`. What that means is under "The workflow rule" above.
 - The publisher's test of 20 December 2026 used a client that was already signed in. See "Use the tools from an MCP client" for the first sign-in steps.
 - `check-object` takes sources of at most 100,000 characters each. A source dominated by renamed FORM routines above about 30,000 characters can exceed the tool's 55-second limit (on the publisher's test site, 30,000 such characters took about 32 seconds and 40,000 about 53); check such an object as part of an archive pair.
 - `check-object` is a single-file check for `PROG`, `CLAS` and `INTF`. Other files of the object are not audited.

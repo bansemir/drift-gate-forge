@@ -511,6 +511,88 @@ describe("setup guide", () => {
   });
 });
 
+describe("setup guide Preview modules", () => {
+  const md = guide();
+  const paragraph = "The rule uses Atlassian's `jira:workflowValidator` module, which Atlassian's documentation lists as Preview " +
+    '(read on 21 December 2026). See Known limits, "The workflow rule".';
+  const ruleLabel = "The workflow rule:";
+  const toolsLabel = "The tools for MCP clients:";
+  const ruleItem = "- It rests on a Preview module of Atlassian, `jira:workflowValidator`. Atlassian treats a Preview module as stable, " +
+    "but it is still being developed and can be changed or withdrawn on shorter notice than a finished one.";
+  const toolsItem = '- They rest on a Preview module of Atlassian too, `rovo:mcp`. What that means is under "The workflow rule" above.';
+
+  function checkIntroduction(text: string) {
+    const [opening, notice, heading] = section(text, "Block a workflow transition").split("\n\n");
+    expect(opening).toMatch(/^The rule "Drift Gate: acceptance cleared"[^\n]*$/);
+    expect(notice).toBe(paragraph);
+    expect(heading).toMatch(/^### /);
+  }
+
+  function checkLimits(text: string) {
+    const blocks = section(text, "Known limits").split("\n\n");
+    const rule = blocks.indexOf(ruleLabel);
+    const tools = blocks.indexOf(toolsLabel);
+    expect(rule).toBeGreaterThanOrEqual(0);
+    expect(tools).toBeGreaterThan(rule);
+    expect(blocks[rule + 1]?.split(/\n(?=- )/)[0]).toBe(ruleItem);
+    expect(blocks[tools + 1]?.split(/\n(?=- )/)[0]).toBe(toolsItem);
+  }
+
+  function checkModules(text: string) {
+    const lines = text.split("\n").filter((line) => /\bPreview\b/.test(line));
+    for (const name of ["`jira:workflowValidator`", "`rovo:mcp`"]) {
+      expect(lines.some((line) => line.includes(name)), name).toBe(true);
+    }
+  }
+
+  test("introduces Preview in the second paragraph before the first workflow subheading", () => {
+    checkIntroduction(md);
+  });
+
+  test("opens both Known limits lists with Preview and puts the workflow rule first", () => {
+    checkLimits(md);
+  });
+
+  test("names each module on a line with Preview", () => {
+    checkModules(md);
+  });
+
+  const [opening, , heading] = section(md, "Block a workflow transition").split("\n\n");
+  test.each([
+    ["missing", md.replace(paragraph + "\n\n", "")],
+    ["changed", md.replace(paragraph, paragraph.replace("uses", "needs"))],
+    ["after the subheading", md.replace(paragraph + "\n\n" + heading, heading + "\n\n" + paragraph)],
+    ["before the opening", md.replace(opening + "\n\n" + paragraph, paragraph + "\n\n" + opening)],
+  ] as const)("rejects a workflow paragraph that is %s", (_, changed) => {
+    expect(() => checkIntroduction(changed)).toThrow();
+  });
+
+  for (const [label, item] of [[ruleLabel, ruleItem], [toolsLabel, toolsItem]] as const) {
+    test.each([
+      ["missing", ""],
+      ["changed", item.replace("module", "feature") + "\n"],
+      ["second", "- Another limit.\n" + item + "\n"],
+    ] as const)(`${label} rejects a first item that is %s`, (_, replacement) => {
+      expect(() => checkLimits(md.replace(item + "\n", replacement))).toThrow();
+    });
+  }
+
+  test("rejects the workflow item in another list", () => {
+    const moved = md.replace(ruleItem + "\n", "").replace(toolsItem, toolsItem + "\n" + ruleItem);
+    expect(() => checkLimits(moved)).toThrow();
+  });
+
+  test("rejects the tools list above the workflow list", () => {
+    const reversed = ["## Known limits", toolsLabel, toolsItem, ruleLabel, ruleItem].join("\n\n");
+    expect(() => checkLimits(reversed)).toThrow();
+  });
+
+  test.each(["jira:workflowValidator", "rovo:mcp"])("rejects Preview missing for %s alone", (name) => {
+    const changed = md.split("\n").map((line) => line.includes(name) ? line.replaceAll("Preview", "Stable") : line);
+    expect(() => checkModules(changed.join("\n"))).toThrow();
+  });
+});
+
 describe("setup guide pictures", () => {
   const folder = "docs/images/setup";
   const tour = "## Two-minute tour (demo run)";
