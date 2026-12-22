@@ -217,17 +217,38 @@ function checkMcpSwitch(step: string) {
 }
 
 describe("setup guide", () => {
+  const oldEditions =
+    "Drift Gate comes in two editions. The free edition in the Atlassian Marketplace works with Jira alone and declares two permissions. " +
+    "The edition installed by link also works with Confluence and declares six. This guide marks what applies to one edition only.";
+  const oldInstall =
+    "1. Open the installation link that comes with this submission. For the Marketplace edition, open the app's listing in the Atlassian Marketplace and install it from there.";
+
+  function checkListingStatus(md: string) {
+    expect(md).not.toContain(oldEditions);
+    expect(md).not.toContain(oldInstall);
+  }
+
+  test.each([
+    ["editions paragraph", oldEditions],
+    ["installation step", oldInstall],
+  ])("rejects the old %s even alongside the new text", (_, oldLine) => {
+    expect(() => checkListingStatus(guide() + "\n" + oldLine)).toThrow();
+  });
+
   test("distinguishes both editions at installation and MCP setup", () => {
     const md = guide();
+    checkListingStatus(md);
     const intro = md.split(/^## /m)[0]!.split("\n\n");
     expect(intro[2]).toMatch(/^The audit is a deterministic heuristic audit/);
     expect(intro[3]).toBe(
-      "Drift Gate comes in two editions. The free edition in the Atlassian Marketplace works with Jira alone and declares two permissions. " +
+      "Drift Gate comes in two editions. The free edition for the Atlassian Marketplace works with Jira alone and declares two permissions; " +
+      "it was submitted for listing on 22 December 2026 under the name \"Drift Gate\" and is in Atlassian's review. " +
       "The edition installed by link also works with Confluence and declares six. This guide marks what applies to one edition only.",
     );
     const install = section(md, "Install");
     expect(install.split("\n")[0]).toBe(
-      "1. Open the installation link that comes with this submission. For the Marketplace edition, open the app's listing in the Atlassian Marketplace and install it from there.",
+      "1. Open the installation link that comes with this submission. For the Marketplace edition, once Atlassian has published its listing, " +
+      'open the listing "Drift Gate" in the Atlassian Marketplace and install it from there.',
     );
     expect(install).toContain(
       "   - The edition installed by link declares six permissions: `read:jira-work` and `write:jira-work` for Jira, " +
@@ -997,6 +1018,7 @@ describe("Devpost text", () => {
     expect(md).toContain("Apps for Specialized Industries");
     expect(md).toContain("Best Agents");
     expect(md).toContain("Best app with Atlassian MCP");
+    expect(md).toContain("Best Marketplace published app");
     expect(md).toMatch(/turn on the MCP tools/i);
     expect(md).toContain("abap-mcp");
     expect(md.match(/^## Built before the event\n([\s\S]*?)(?=^## )/m)?.[1]).toContain("Python");
@@ -1670,24 +1692,51 @@ const rehearsal = readFileSync("docs/submission/rehearsal.md", "utf8");
 const passes = rehearsal.split(/(?=^## )/m);
 const passTwo = passes.find((part) => part.startsWith("## 2026-12-22")) ?? "";
 
+const progressFile = "docs/build-record/progress.md";
+const marketplaceSeparator = "\n## 2026-12-22 - Marketplace edition:";
+
 describe("second rehearsal", () => {
-  test.each([
+  const records = [
     {
       file: "docs/submission/rehearsal.md",
       original: "5c8faf02c300bc7706770ef19e2032443240de21808bc892589286a0ebed8064",
       entry: "2011f0db7df7cc858b56c9e0ec876f9a1f45ba7f4018d5bb72bc62fa1a5a9a53",
     },
     {
-      file: "docs/build-record/progress.md",
+      file: progressFile,
       original: "a19758518b84bf270eae75ea8210e83681a04071c1fcada27305486ecf76d5ee",
       entry: "86067aef232b3f99f7748f45f27e8e6160fb9b9c192ead600563398c0ca28506",
     },
-  ])("$file preserves the original, one blank line and the approved entry", ({ file, original, entry }) => {
-    const bytes = readFileSync(file);
+  ] as const;
+
+  function checkRecord(bytes: Buffer, { file, original, entry }: typeof records[number]) {
     const separator = bytes.indexOf("\n## 2026-12-22");
     expect(separator).toBeGreaterThan(0);
     expect(createHash("sha256").update(bytes.subarray(0, separator)).digest("hex")).toBe(original);
-    expect(createHash("sha256").update(bytes.subarray(separator + 1)).digest("hex")).toBe(entry);
+    let end = bytes.length;
+    if (file === progressFile) {
+      end = bytes.indexOf(marketplaceSeparator);
+      expect(end).toBeGreaterThan(separator);
+      expect(createHash("sha256").update(bytes.subarray(end + 1)).digest("hex")).toBe(
+        "283d74238852ffb30a17d6138984ad01c2056dac0302133fb48799365892cd1f",
+      );
+    }
+    expect(createHash("sha256").update(bytes.subarray(separator + 1, end)).digest("hex")).toBe(entry);
+  }
+
+  test.each(records)("$file preserves the original, one blank line and the approved entry", (record) => {
+    checkRecord(readFileSync(record.file), record);
+  });
+
+  test.each([
+    ["second rehearsal", "Two rows stay open."],
+    ["Marketplace", "ECOHELP-201450"],
+  ])("rejects a one-character change in the %s entry", (_, phrase) => {
+    const bytes = readFileSync(progressFile);
+    const offset = bytes.lastIndexOf(phrase);
+    expect(offset).toBeGreaterThan(bytes.indexOf("\n## 2026-12-22"));
+    bytes.write("X", offset);
+    expect(() => checkRecord(bytes, records[1])).toThrow();
   });
 
   function firstTable(pass: string) {
@@ -1761,7 +1810,32 @@ describe("submission checklist", () => {
   }
 
   const md = readFileSync("docs/submission/checklist.md", "utf8");
-  const { rows, items } = parseChecklist(md);
+  const { items } = parseChecklist(md);
+  const ticketLabel = "Marketplace review-ticket link, if submitted";
+  const prizePrefix = "Bonus prize selected with write-up for ";
+  const marketplacePrize = prizePrefix + "Best Marketplace published app";
+  const marketplaceEntry = readFileSync(progressFile, "utf8").split(marketplaceSeparator)[1]!;
+
+  function checkMarketplace(text: string, setup: string, entry: string) {
+    const { items } = parseChecklist(text);
+    const paragraph = setup.split("\n\n")[3]!;
+    const listing = paragraph.match(/under the name "([^"]+)"/)?.[1];
+    expect(listing).toBeDefined();
+    const ticket = items.get(ticketLabel)!;
+    const prize = items.get(marketplacePrize)!;
+    const address = /https:\/\/ecosystem\.atlassian\.net\/browse\/ECOHELP-\d+(?=\s|$)/g;
+    const links = ticket.match(address);
+    expect(links).toHaveLength(1);
+    expect(prize.match(address)).toEqual(links);
+    expect(entry.match(address)).toEqual(links);
+    expect(prize).toBe(
+      `A free edition for Jira alone is submitted for listing in the Atlassian Marketplace under the name "${listing}" ` +
+      `and is in Atlassian's review. Review ticket: ${links![0]}`,
+    );
+    expect(ticket).toBe(`${links![0]} (the Jira-only edition, submitted for listing on 22 December 2026 as "${listing}")`);
+    const labels = [...items.keys()];
+    expect(labels[labels.indexOf(prizePrefix + "Best app with Atlassian MCP") + 1]).toBe(marketplacePrize);
+  }
 
   function checkValues(text: string, pass = passTwo) {
     const { items } = parseChecklist(text);
@@ -1793,19 +1867,38 @@ describe("submission checklist", () => {
     const location = items.get("Public location of the sample pairs");
     expect(location).toBe(base + "samples/");
     expect(location).toBe("https://bansemir.net/drift-gate/samples/");
-    for (const label of [
-      "Devpost's written answer about third-party names filed in `docs/build-record/progress.md`",
-      "Marketplace review-ticket link, if submitted",
-    ]) expect(items.get(label), label).toBe("OPEN");
+    const thirdParty = "Devpost's written answer about third-party names filed in `docs/build-record/progress.md`";
+    expect(items.get(thirdParty)).toBe("OPEN");
+    expect([...items].filter(([, value]) => value === "OPEN")).toEqual([[thirdParty, "OPEN"]]);
+    checkMarketplace(text, guide(), marketplaceEntry);
   }
 
-  test("has one nonempty value per check and keeps external details OPEN", () => {
-    expect(rows).toHaveLength(16);
+  function checkRows(text: string) {
+    const { rows, items } = parseChecklist(text);
+    expect(rows).toHaveLength(17);
     expect(items.size).toBe(rows.length);
     for (const row of rows) expect(row).toMatch(/^\| [^|]+ \| [^|\s][^|]* \|$/);
     expect(rows).toEqual([...items].map(([label, value]) => `| ${label} | ${value} |`));
+  }
+
+  test("has one nonempty value per check, matches the listing and ticket and keeps only third-party names OPEN", () => {
+    checkRows(md);
     checkValues(md);
     expect(items.get("Final app name in the developer console")).toBe("Drift Gate for ABAP");
+  });
+
+  test("rejects a checklist with 16 rows", () => {
+    expect(() => checkRows(md.replace(/^\| Production version judges receive .*$/m, ""))).toThrow();
+  });
+
+  test("rejects a guide naming a different listing", () => {
+    const changed = guide().replace('under the name "Drift Gate"', 'under the name "Another Listing"');
+    expect(() => checkMarketplace(md, changed, marketplaceEntry)).toThrow();
+  });
+
+  test("rejects another ticket in the build record", () => {
+    const changed = marketplaceEntry.replace("ECOHELP-201450", "ECOHELP-201451");
+    expect(() => checkMarketplace(md, guide(), changed)).toThrow();
   });
 
   test("rejects a deployment after the recorded pass", () => {
@@ -1819,9 +1912,39 @@ describe("submission checklist", () => {
     ["a five-minute video", md.replace("2 minutes and 24 seconds", "5 minutes and 0 seconds")],
     ["a duration unlike the script", md.replace("2 minutes and 24 seconds", "2 minutes and 23 seconds")],
     ["a filled third-party answer", md.replace("| OPEN |", "| filed |")],
-    ["a filled review ticket", md.replace("if submitted | OPEN", "if submitted | filed")],
+    ["a review ticket marked filed", md.replace(items.get(ticketLabel)!, "filed")],
+    ["an open review ticket", md.replace(items.get(ticketLabel)!, "OPEN")],
+    ["a duplicate review link", md.replace(/if submitted \| (\S+)/, "if submitted | $1 $1")],
+    ["a second OPEN row", md.replace("Drift Gate for ABAP", "OPEN")],
+    ["another ticket in the prize row", md.replace("ECOHELP-201450", "ECOHELP-201451")],
   ])("rejects %s", (_, changed) => {
     expect(() => checkValues(changed)).toThrow();
+  });
+
+  function checkPrizes(text: string, pitch: string) {
+    const { items } = parseChecklist(text);
+    for (const [prize, topic] of [
+      ["Best Agents", /Rovo agent explains.*never decides, approves or changes a verdict/],
+      ["Best app with Atlassian MCP", /Read-only tools.*file pair/],
+      ["Best Marketplace published app", /submitted for listing/],
+    ] as const) {
+      expect(pitch).toContain(prize);
+      expect(items.get("Bonus prize selected with write-up for " + prize)).toMatch(topic);
+    }
+    expect(section(pitch, "Category and bonus prizes")).toMatch(
+      /^I\u2019m entering Apps for Specialized Industries and targeting Best Agents, Best app with Atlassian MCP and Best Marketplace published app\./,
+    );
+    expect(pitch.trim().split(/\s+/)).toHaveLength(1096);
+  }
+
+  test("rejects a Devpost text naming only two prizes", () => {
+    const changed = devpost().replace("Agents, Best", "Agents and Best").replace(" and Best Marketplace published app", "");
+    expect(() => checkPrizes(md, changed)).toThrow();
+  });
+
+  test("rejects a missing prize write-up even with 17 rows", () => {
+    const changed = md.replace(prizePrefix + "Best Agents", "Unrelated check");
+    expect(() => checkPrizes(changed, devpost())).toThrow();
   });
 
   test("fills the ID, category, prize write-ups, copy sources, sample links and MCP reminder", () => {
@@ -1830,13 +1953,7 @@ describe("submission checklist", () => {
     const category = "Apps for Specialized Industries";
     expect(items.get("Category")).toBe(category);
     expect(devpost()).toContain(category);
-    for (const [prize, topic] of [
-      ["Best Agents", /Rovo agent explains.*never decides, approves or changes a verdict/],
-      ["Best app with Atlassian MCP", /Read-only tools.*file pair/],
-    ] as const) {
-      expect(devpost()).toContain(prize);
-      expect(items.get("Bonus prize selected with write-up for " + prize)).toMatch(topic);
-    }
+    checkPrizes(md, devpost());
     expect(items.get("Project description")).toBe("Devpost text pasted from `docs/submission/devpost.md`");
     expect(items.get("Installation guide")).toBe("Setup instructions pasted from `docs/SETUP.md`");
     expect(items.get("Sample pairs reachable by link")).toBe(

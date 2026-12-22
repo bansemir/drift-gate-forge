@@ -3050,3 +3050,47 @@ Branch `fix/reality-check-2026-12`, uncommitted. Source: the reference's working
 - **Submission checklist** (`docs/submission/checklist.md`): the installation link, the public video,
   the public place of the sample pairs, the rehearsal date and the production version are filled in.
   Two rows stay open.
+
+## 2026-12-22 - Marketplace edition: deployed, walked and submitted for listing
+
+- **Decision.** The publisher keeps the Jira-only Marketplace edition in the submission. What follows
+  was done on 22 December 2026, after the second rehearsal pass.
+- **Branch.** `feat/submission` was merged into `marketplace`. One conflict, an import line in
+  `test/docs/submission.test.ts`, was resolved to the side of `feat/submission`. On the branch the type
+  check, the lint and the byte check were clean, 15,587 tests in 61 files passed, and `forge lint`
+  reported no issues.
+- **Deployment.** The copy (app id `23d2d8b1-3965-49df-8c66-a4a6331163a3`) was deployed to its
+  production environment as version 2.0.0. The edition installed by link (app id
+  `27292065-3eeb-4fe6-b8ef-c22818f9ccb4`, production 2.1.0) was not deployed again.
+- **Walk.** The copy was installed with Atlassian's command-line tool in Jira on the demo site, with
+  the manifest's two scopes, and walked once in a new company-managed space "Marketplace Edition
+  Check" (key MEC), so that the space of the rehearsal stayed as pass 2 left it. Seen: the transition
+  to Done was refused before any run ("Drift Gate: no acceptance run yet. Open the Drift Gate panel on
+  this work item and start a run.") and while the gate was blocked, and went through after clearing.
+  The demo gave 6 FAIL, 3 REVIEW and 2 PASS in step 1, carried one approval over into step 2 and read
+  "CLEARED" after three approvals. The acceptance record was attached as a Markdown file, with the
+  line "Confluence is not connected to this app. The record is attached to the work item as a Markdown
+  file." A run on the real-code pair gave 0 FAIL, 3 REVIEW and 16 PASS, and the person who started it
+  could not decide ("Independent approval is on: the person who started the run cannot decide on it.").
+- **Deviation in the walk.** The rule was put on the transition through Jira's REST interface, not
+  through the workflow editor's dialog: with both editions installed on one site the dialog lists the
+  rule twice with no mark. A site that installs from the listing has one installation.
+- **Not walked on the copy.** The Rovo agent, the tools for MCP clients and the space settings page.
+- **Listing.** The publisher made the Developer Space public and submitted the listing for Atlassian's
+  approval: free, Jira Cloud only, licence type "Commercial - no charge", the app's own terms of use,
+  and "App stores personal data: No" by the form's own rule for apps that store account IDs only.
+  Review ticket: https://ecosystem.atlassian.net/browse/ECOHELP-201450
+- **Decision: the listing's name.** The listing is called "Drift Gate". The app's name inside Jira and
+  in the developer console stays "Drift Gate for ABAP" in both editions.
+- **Deviation in the listing's text.** The form limits the description to 1,000 characters. A short
+  form of 950 characters went in; every sentence of it comes from the approved description, and one
+  opening was shortened. `docs/submission/marketplace.md` on the branch `marketplace` still holds the
+  long description and the earlier name; it follows after the submission.
+- **After the submission.** The developer console shows "Listing status: Submitted" for the copy and
+  "Not currently listed on Marketplace." for the edition installed by link, whose installation link
+  still opens the installation page. The copy's own installation link is gone since the submission,
+  as Atlassian's documentation says.
+- **Texts.** The setup guide said that the free edition is in the Atlassian Marketplace. It now says
+  that the edition was submitted for listing and is in review, and it names the listing. The
+  submission checklist has the ticket's link and the third bonus prize, and the Devpost text names
+  that prize.

@@ -60,6 +60,6 @@ I haven’t built a Bitbucket app that shows the gate on a pull request yet. Con
 
 ## Category and bonus prizes
 
-I’m entering Apps for Specialized Industries and targeting Best Agents and Best app with Atlassian MCP. The Forge app integrates Jira, Confluence and Rovo. To try it from an external client, turn on the MCP tools in Atlassian Administration for your site.
+I’m entering Apps for Specialized Industries and targeting Best Agents, Best app with Atlassian MCP and Best Marketplace published app. The Forge app integrates Jira, Confluence and Rovo. To try it from an external client, turn on the MCP tools in Atlassian Administration for your site.
 
 SAP and ABAP are trademarks of SAP SE. This project is independent and not affiliated with SAP SE.

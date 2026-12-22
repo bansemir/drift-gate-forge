@@ -4,7 +4,7 @@ Drift Gate for ABAP is a Jira app for SAP ABAP code that an AI tool has changed.
 
 The audit is a deterministic heuristic audit with REVIEW escalation, not a proof of correctness. It is rule-based and runs without a language model. A PASS means that its rules found nothing to report. It does not mean that the change is correct, complete or safe.
 
-Drift Gate comes in two editions. The free edition in the Atlassian Marketplace works with Jira alone and declares two permissions. The edition installed by link also works with Confluence and declares six. This guide marks what applies to one edition only.
+Drift Gate comes in two editions. The free edition for the Atlassian Marketplace works with Jira alone and declares two permissions; it was submitted for listing on 22 December 2026 under the name "Drift Gate" and is in Atlassian's review. The edition installed by link also works with Confluence and declares six. This guide marks what applies to one edition only.
 
 Follow the sections in order. Each step says what you should see. Text in quotes is exactly what you see on the screen (English UI), or what you type.
 
@@ -25,7 +25,7 @@ The pictures in this guide show version 2.1.0 of the app in English, on the publ
 
 ## Install
 
-1. Open the installation link that comes with this submission. For the Marketplace edition, open the app's listing in the Atlassian Marketplace and install it from there.
+1. Open the installation link that comes with this submission. For the Marketplace edition, once Atlassian has published its listing, open the listing "Drift Gate" in the Atlassian Marketplace and install it from there.
 2. Choose your Jira site and confirm the installation.
    - The edition installed by link declares six permissions: `read:jira-work` and `write:jira-work` for Jira, and `read:space:confluence`, `read:page:confluence`, `write:page:confluence` and `search:confluence` for Confluence. The Marketplace edition declares only the two Jira permissions. The consent screen may also list `offline_access`.
    - Confluence is optional. The app works with Jira alone, and uses the four Confluence permissions only once Confluence is connected to it.
