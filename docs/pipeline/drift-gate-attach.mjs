@@ -4,6 +4,7 @@
  * commits locally and (except for a dry run) Jira credentials in the environment.
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
@@ -103,7 +104,8 @@ function archives({ repo = ".", before, after, name }, env) {
     return ids.map((id, i) => {
       const suffix = "-" + id.slice(0, 7) + (i ? "-after.zip" : "-before.zip");
       const bytes = git(["archive", "--format=zip", id], failure, scratch, archiveEnv);
-      return { filename: stem.slice(0, 255 - suffix.length) + suffix, bytes };
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      return { filename: stem.slice(0, 255 - suffix.length) + suffix, bytes, hash };
     });
   } finally {
     try {
@@ -130,14 +132,28 @@ function site(address) {
   return base.href.replace(/\/+$/, "");
 }
 
+const unexpected = "Unexpected Jira response. Check the site address and the work item's attachments.";
+
+async function contentHash(body, size) {
+  const hash = createHash("sha256");
+  let remaining = size;
+  for await (const chunk of body) {
+    remaining -= chunk.byteLength;
+    if (remaining < 0) return null; // Leaving the loop cancels the stream.
+    hash.update(chunk);
+  }
+  return remaining === 0 ? hash.digest("hex") : null;
+}
+
 function jira(env, issue, request) {
   for (const key of ["JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"]) {
     if (!env[key]?.trim()) throw new StepError("Set " + key + " in the environment.");
   }
-  const endpoint = site(env.JIRA_BASE_URL) + "/rest/api/3/issue/" + issue;
+  const api = site(env.JIRA_BASE_URL) + "/rest/api/3/";
+  const endpoint = "issue/" + issue;
   const auth = Buffer.from(env.JIRA_EMAIL + ":" + env.JIRA_API_TOKEN).toString("base64");
-  return async (file) => {
-    const headers = { Authorization: "Basic " + auth, Accept: "application/json" };
+  async function send(path, { file, size } = {}) {
+    const headers = { Authorization: "Basic " + auth, Accept: size === undefined ? "application/json" : "*/*" };
     const init = { headers, method: file ? "POST" : "GET", redirect: "manual", signal: AbortSignal.timeout(300_000) };
     if (file) {
       headers["X-Atlassian-Token"] = "no-check";
@@ -146,14 +162,17 @@ function jira(env, issue, request) {
     }
     let response, data;
     try {
-      response = await request(endpoint + (file ? "/attachments" : "?fields=attachment"), init);
-      if (response.status === 200) data = await response.json();
+      response = await request(api + path, init);
+      if (response.status === 200) {
+        if (size !== undefined) return await contentHash(response.body, size);
+        data = await response.json();
+      }
     } catch (error) {
       if (init.signal.aborted || error?.name === "TimeoutError") {
-        throw new StepError("The Jira request took longer than five minutes. Retry the step. It skips files already attached with the same name and size.");
+        throw new StepError("The Jira request took longer than five minutes. Retry the step. It skips files that are already attached with the same content.");
       }
       if (!response) throw new StepError("Cannot reach Jira. Check JIRA_BASE_URL and the connection, then retry.");
-      // An unreadable body fails the attachment checks below.
+      throw new StepError(unexpected);
     }
     if (response.status !== 200) {
       throw new StepError("Jira HTTP " + response.status + ". " +
@@ -162,9 +181,18 @@ function jira(env, issue, request) {
     const attachments = file ? data : data?.fields?.attachment;
     if (!Array.isArray(attachments) || (file && !attachments.length) ||
         !attachments.every(a => typeof a?.filename === "string" && Number.isInteger(a.size) && a.size >= 0)) {
-      throw new StepError("Unexpected Jira response. Check the site address and the work item's attachments.");
+      throw new StepError(unexpected);
     }
     return attachments;
+  }
+  return {
+    list: () => send(endpoint + "?fields=attachment"),
+    upload: file => send(endpoint + "/attachments", { file }),
+    hash({ id, size }) {
+      const validString = typeof id === "string" && id.trim() && id !== "." && id !== "..";
+      if (!validString && !Number.isSafeInteger(id)) throw new StepError(unexpected);
+      return send("attachment/content/" + encodeURIComponent(id) + "?redirect=false", { size });
+    },
   };
 }
 
@@ -172,24 +200,36 @@ async function execute(args, env, request) {
   const opts = options(args);
   if (opts.help) return usage;
   if (opts["dry-run"] && env.JIRA_BASE_URL) site(env.JIRA_BASE_URL);
-  const send = opts["dry-run"] ? null : jira(env, opts.issue, request);
+  const client = opts["dry-run"] ? null : jira(env, opts.issue, request);
   const files = archives(opts, env);
-  if (!send) {
-    return files.map(f => "Would attach " + f.filename + " (" + f.bytes.length + " bytes) to " + opts.issue + ".").join("\n");
+  if (!client) {
+    return files.map(f => "Would attach " + f.filename + " (" + f.bytes.length + " bytes, SHA-256 " +
+      f.hash + ") to " + opts.issue + ".").join("\n");
   }
-  const existing = await send();
+  const existing = await client.list();
+  const attached = new Set();
+  for (const file of files) {
+    for (const attachment of existing) {
+      if (attachment.filename !== file.filename) continue;
+      if (attachment.size !== file.bytes.length || await client.hash(attachment) !== file.hash) {
+        throw new StepError(file.filename + " is on " + opts.issue +
+          " with other content. Remove that attachment or use a fresh --name, then retry.");
+      }
+      attached.add(file.filename);
+    }
+  }
   const lines = [];
   for (const file of files) {
-    if (existing.some(a => a.filename === file.filename && a.size === file.bytes.length)) {
-      lines.push("Already attached (same name and size): " + file.filename);
+    if (attached.has(file.filename)) {
+      lines.push("Already attached (same content, SHA-256 " + file.hash + "): " + file.filename);
     } else {
       try {
-        await send(file);
+        await client.upload(file);
       } catch (error) {
         if (!lines.length) throw error;
         throw new StepError(files[0].filename + " is on " + opts.issue + ". " + error.message);
       }
-      lines.push("Attached " + file.filename);
+      lines.push("Attached " + file.filename + " (SHA-256 " + file.hash + ")");
     }
   }
   return [...lines, 'Open the "Drift Gate" panel on ' + opts.issue +
