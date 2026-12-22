@@ -639,12 +639,22 @@ describe("setup guide pictures", () => {
   const folder = "docs/images/setup";
   const tour = "## Two-minute tour (demo run)";
   const trial = "### Try it";
-  const note =
+  const intro =
     "The pictures in this guide show version 2.1.0 of the app in English, on the publisher's demo site with the bundled demo data, " +
-    "as it looked on 21 December 2026. Where the panel names the person who started the run, a grey bar covers the name.";
+    "as it looked on 21 December 2026. ";
+  const oldNote = intro + "Where the panel names the person who started the run, a grey bar covers the name.";
+  const note = intro +
+    'Five pictures are from 22 December 2026: the installation dialog, the settings page, the "Add rule" dialog of Jira\'s workflow editor, ' +
+    "the form with two sample archives chosen and the tools setting in Atlassian Administration. " +
+    "Where the panel names the person who started the run, or the installation dialog names the publisher, a grey bar covers the name.";
 
   // Consecutive pictures can share the same sub-item. Only Context is running text.
-  const pictures: [file: string, sha256: string, heading: string, step: number | null, after: string][] = [
+  // With a following line specified, the picture comes directly after the numbered step.
+  const pictures: [file: string, sha256: string, heading: string, step: number | null, after: string, following?: string][] = [
+    ["install-dialog.png", "a3a1dd7677e9baa9969288fc4c3fb792d8cfa861e36920ed0579b92b8c216a39",
+      "## Install", 2, "Choose your Jira site and confirm the installation.", "   - The edition installed by link declares six permissions:"],
+    ["settings-page.png", "1bf1bc836cd47d4ff36410f3384a5d323af93b56406cf63f5e571dbaced67ab6",
+      "## Install", 6, 'Expected: the heading "Drift Gate settings" and two toggles.'],
     ["panel-no-run.png", "e4339c36aba2e8e2d49e58d168e22ac0d6b1f695260385f97ac31c96cc7bb716",
       tour, 1, 'Expected: "NO RUN"'],
     ["demo-step-1-blocked.png", "baba48e276eda32d4628cbf90be0e30310daf6dc62247374a6ae9f7bd9c0fe9d",
@@ -667,31 +677,41 @@ describe("setup guide pictures", () => {
       tour, 8, "If Confluence is connected"],
     ["details-context.png", "642ede3cd705241f7ad60f7050d0b3c1489b994f43e29b1f6d605f81da3d76ef",
       "### The Context tab", null, "In an object's \"Details\""],
+    ["add-rule-dialog.png", "cadcded683e1ef0c9b1a1056c4e8181b78fe3bbfad5492b0ec68905a9692a60d",
+      "### Add the rule (company-managed space)", 4, 'In the "Add rule" dialog, choose "Drift Gate: acceptance cleared".', "   - Expected: the page says"],
     ["transition-refused-no-run.png", "2c23c88772f43e8603640630b8a98fc93e9083041d0a9eeca30dddfb82d2d6ac",
       trial, 1, "Expected: Jira refuses"],
     ["transition-refused-blocked.png", "7a2e66475ce6e311e8f52763277bd0ad33be1209c7f7a439d139ea5dd21df618",
       trial, 2, "Expected: refused with"],
     ["demo-step-2-carried-over.png", "302874c0fc0c13b0a7667286c0c99d94dc8f923dafc1845aa970c65b5b65a2f7",
       trial, 3, "Expected: in demo step 2 the rows of all three"],
+    ["form-two-archives.png", "fb6153948dfb4739e600fd890a9f629adc11c66a5b3263d26bf3bfb491a1bcfc",
+      "## Try your own archives", 4, '"Producer (declared, not verified)":'],
     ["record-page-hashes.png", "6b5523ad028a05ccc92a2811a0d2f094bcff73e9b7b8df3d3ccdc64c2cedde19",
       "## Connect Confluence (optional)", 3, "Expected: the record section shows the attached file"],
+    ["mcp-tools-enabled.png", "5aea3c20a8688694b7fe7159fdc5aaa598763f896baacc39959a768ca85a7d5a",
+      "## Use the tools from an MCP client (optional)", 1, 'Expected: the setting reads "Enabled".'],
   ];
   const names = pictures.map(([file]) => file);
   const readPicture = (file: string) => readFileSync(`${folder}/${file}`);
 
+  function checkTotal(sizes: number[]) {
+    expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(4_500_000);
+  }
+
   function checkFiles(files: string[], read = readPicture) {
     expect([...files].sort()).toEqual([...names].sort());
-    let total = 0;
+    const sizes = [];
     for (const [file, hash] of pictures) {
       const bytes = read(file);
-      total += bytes.length;
+      sizes.push(bytes.length);
       expect(bytes.length, file).toBeLessThanOrEqual(400_000);
       // PNG signature followed by the 13-byte IHDR chunk, which starts with the width.
       expect(bytes.toString("hex", 0, 16), file).toBe("89504e470d0a1a0a0000000d49484452");
       expect(bytes.readUInt32BE(16), file).toBeLessThanOrEqual(1600);
       expect(createHash("sha256").update(bytes).digest("hex"), file).toBe(hash);
     }
-    expect(total).toBeLessThanOrEqual(3_500_000);
+    checkTotal(sizes);
   }
 
   function checkNote(md: string) {
@@ -700,13 +720,14 @@ describe("setup guide pictures", () => {
     expect(navigation).toBeGreaterThan(0);
     expect(paragraphs[navigation + 1]).toBe(note);
     expect(md.split(note)).toHaveLength(2);
+    expect(md).not.toContain(oldNote);
   }
 
   function checkPictures(md: string) {
     const lines = md.split("\n");
     const references = lines.flatMap((line, i) => /!\[|<img\b/i.test(line) ? [i] : []);
     expect(references).toHaveLength(pictures.length);
-    for (const [index, [file, , heading, step, after]] of pictures.entries()) {
+    for (const [index, [file, , heading, step, after, following]] of pictures.entries()) {
       const i = references[index]!;
       const image = lines[i]!.match(/^(   - )?!\[([^\[\]"]+)\]\(images\/setup\/([^)]*)\)$/);
       expect(image, file).not.toBeNull();
@@ -732,8 +753,13 @@ describe("setup guide pictures", () => {
         const second = pictures[index - 1]?.[4] === after;
         if (second) expect(references[index - 1], file).toBe(i - 1);
         const anchor = second ? i - 2 : i - 1;
-        expect(lines[anchor]?.startsWith("   - " + after), file).toBe(true);
-        const preceding = lines.slice(0, anchor).reverse();
+        if (following !== undefined) {
+          expect(lines[i - 1]?.startsWith(`${step}. ${after}`), file).toBe(true);
+          expect(lines[i + 1]?.startsWith(following), file).toBe(true);
+        } else {
+          expect(lines[anchor]?.startsWith("   - " + after), file).toBe(true);
+        }
+        const preceding = lines.slice(0, i).reverse();
         expect(preceding.find((line) => line.startsWith("#")), file).toBe(heading);
         expect(preceding.find((line) => /^\d+\. /.test(line)), file).toMatch(new RegExp(`^${step}\\. `));
         expect(lines[i + 1], file).toMatch(/^(?:$|   - |\d+\. )/);
@@ -751,6 +777,11 @@ describe("setup guide pictures", () => {
     checkPictures(guide());
   });
 
+  test("matches the approved setup guide byte for byte", () => {
+    expect(createHash("sha256").update(readFileSync("docs/SETUP.md")).digest("hex"))
+      .toBe("ed7a3f59d5f28b8c97d64f836284bf8ef42eea63efa562c20a6b3904374658fd");
+  });
+
   test("explains the pictures once immediately after the navigation paragraph", () => {
     checkNote(guide());
   });
@@ -763,6 +794,13 @@ describe("setup guide pictures", () => {
     expect(() => checkFiles([...names, "extra.png"])).toThrow();
   });
 
+  test("accepts 4,500,000 bytes together and rejects one byte more", () => {
+    const sizes = names.map(() => 225_000);
+    checkTotal(sizes);
+    sizes[0] = 225_001;
+    expect(() => checkTotal(sizes)).toThrow();
+  });
+
   test("rejects a changed byte with the same header and size", () => {
     const firstFile = names[0]!;
     const changed = readPicture(firstFile);
@@ -771,9 +809,13 @@ describe("setup guide pictures", () => {
   });
 
   const md = guide();
-  const [first = "", second, third] = md.split("\n").filter((line) => line.startsWith("   - !["));
+  const [install = "", settings = "", first = "", second, third] = md.split("\n").filter((line) => line.startsWith("   - !["));
 
   test.each([
+    ["a missing settings picture", md.replace(settings + "\n", "")],
+    ["an installation picture after a sub-item", md.replace(install, "   - Another instruction.\n" + install)],
+    ["an installation picture under step 1", md.replace(install + "\n", "").replace("\n2. Choose your Jira site", "\n" + install + "\n2. Choose your Jira site")],
+    ["a different first instruction after the installation picture", md.replace(install, install + "\n   - Another instruction.")],
     ["an outside address", md.replace("images/setup/", "../")],
     ["a duplicate", md.replace(first, first + "\n" + first)],
     ["a reversed pair", md.replace(`${second}\n${third}`, `${third}\n${second}`)],
@@ -791,6 +833,7 @@ describe("setup guide pictures", () => {
   });
 
   test.each([
+    ["superseded", md.replace(note, oldNote)],
     ["moved", md.replace(note + "\n\n", "") + "\n" + note + "\n"],
     ["reworded", md.replace(note, note.replace("grey", "gray"))],
     ["repeated", md.replace(note, note + "\n\n" + note)],
