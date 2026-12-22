@@ -3158,3 +3158,22 @@ Branch `fix/reality-check-2026-12`, uncommitted. Source: the reference's working
   commit `78b6e91`, the state of the repository at the submission.
 - **Not done.** The pipeline step has not run against a live Jira site. The branch `marketplace`
   does not have the commits after its last merge.
+
+## 2026-12-22 - Apache License 2.0
+
+After the submission the publisher decided to license this repository under the Apache License,
+Version 2.0. Until then it carried no licence, so all rights were reserved.
+
+- **Why this licence.** It is permissive like MIT, it grants patent rights explicitly, and it gives
+  no right to use the product's name. The GPL family was ruled out because the app builds on
+  Atlassian's `@forge/*` packages, which carry no open-source licence.
+- **Third-party texts.** `THIRD_PARTY_LICENSES.md` named the origins but the repository did not hold
+  the licence texts. The folder `licenses` now holds those of CPython 3.12.13, zlib 1.2.12, Expat
+  2.7.4 and abapGit, copied from the projects' own repositories. Expat, `xml.etree.ElementTree` and
+  the abapGit samples were not in the table before.
+- **Samples.** The second synthetic wave comes under the same licence. Its earlier note allowed use
+  only for trying and evaluating the app.
+- **What stays closed.** The Python reference is not public, so only the publisher can record the
+  corpus again. The recorded corpus is part of this repository.
+- **Unchanged.** No file under `src` changed, the app was not deployed again, and the submitted text
+  and the tags `v1.0.0-codegeist` and `v1.0.1-codegeist` stay as they are.

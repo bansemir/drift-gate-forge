@@ -47,7 +47,7 @@ describe("published second wave", () => {
     expect(section).toContain("synthetic ABAP written for Drift Gate");
     expect(section).toContain("the entrant's own work");
     expect(section).toContain(`Expected wave verdict: **FAIL**.\nIn the panel: ${failedPanel} and "${failedSummary}".\n`);
-    expect(section.split("\n")).toContain("Licence: you may use, copy and modify these files to try and evaluate the app.");
+    expect(section.split("\n")).toContain("Licence: [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).");
 
     const { args, result } = secondWaveRecord();
     const [oldZip, newZip] = publishedPair();
@@ -853,9 +853,9 @@ const wordCount = (text: string) => text.trim().split(/\s+/).length;
 const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
 test.each([
-  ["README.md", "6d23c08ca89df0a5c79926b83e76c8e787ba4f304fddb70fd7ef0e77f7797cda"],
+  ["README.md", "daf37697ad3b996ed62ee3b6a9b653ca66f964a225174ed333e864e704681de1"],
   ["docs/submission/checklist.md", "b42009f70886d220140fac4a2c383ae4a6d4a1c5757b0c3da6c6b56d45d2021c"],
-])("preserves %s at submission", (file, digest) => {
+])("pins the text of %s", (file, digest) => {
   expect(sha256(readFileSync(file))).toBe(digest);
 });
 
@@ -1813,6 +1813,7 @@ const passTwo = passes.find((part) => part.startsWith("## 2026-12-22")) ?? "";
 const progressFile = "docs/build-record/progress.md";
 const marketplaceSeparator = "\n## 2026-12-22 - Marketplace edition:";
 const submissionSeparator = "\n## 2026-12-22 - Submitted on Devpost";
+const licenceSeparator = "\n## 2026-12-22 - Apache License 2.0";
 
 describe("second rehearsal", () => {
   const records = [
@@ -1841,7 +1842,9 @@ describe("second rehearsal", () => {
       expect(sha256(bytes.subarray(end + 1, submitted))).toBe(
         "283d74238852ffb30a17d6138984ad01c2056dac0302133fb48799365892cd1f",
       );
-      expect(sha256(bytes.subarray(submitted + 1))).toBe(
+      const licence = bytes.indexOf(licenceSeparator);
+      expect(licence).toBeGreaterThan(submitted);
+      expect(sha256(bytes.subarray(submitted + 1, licence))).toBe(
         "cc9d6ac75199bc06c0c168cb5a2a92eda18f6e2288f420ff9d70f33b589d3ed1",
       );
     }

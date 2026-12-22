@@ -1,0 +1,10 @@
+Drift Gate for ABAP
+Copyright 2026 Carsten Bansemir
+
+This product includes TypeScript code that follows algorithms of CPython
+(Copyright (c) 2001-2023 Python Software Foundation), zlib (Copyright (C)
+1995-2022 Jean-loup Gailly and Mark Adler) and Expat (Copyright (c) 1998-2000
+Thai Open Source Software Center Ltd and Clark Cooper, Copyright (c) 2001-2025
+Expat maintainers), and test data made from ABAP code of the abapGit project
+(Copyright (c) 2014 abapGit Contributors). THIRD_PARTY_LICENSES.md says which
+files these are; the licence texts are in the folder licenses.

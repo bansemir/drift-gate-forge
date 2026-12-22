@@ -229,5 +229,16 @@ Every one is also in `docs/build-record/progress.md`.
 - `npm test` runs the Vitest suite.
 - `npm run typecheck` runs `tsc --noEmit`.
 - `npm run lint` runs ESLint.
-- `npm run golden` regenerates the golden corpus from the reference implementation.
+- `npm run golden` regenerates the golden corpus from the reference implementation. The reference is not public, so only the publisher can run this script. The recorded corpus is part of this repository, and `npm test` does not need the reference.
 - `npm run build:demo` writes `src/app/demo/demoWave.ts`, the bundled demo archives, from the corpus (run it after `npm run golden`).
+
+To deploy a copy of your own, run `npx forge register` first: `manifest.yml` carries the publisher's app id.
+
+## Licence
+
+Copyright 2026 Carsten Bansemir. This repository is licensed under the [Apache License, Version 2.0](LICENSE); the attribution notices are in [`NOTICE`](NOTICE).
+
+- **Third-party material.** Some engine files follow algorithms of CPython, zlib and Expat, and the real-code samples and the corpus records made from them contain ABAP code of the abapGit project. [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) names the files; the licence texts are in [`licenses/`](licenses).
+- **Atlassian's packages.** The `@forge/*` packages are not part of this repository. `npm` fetches them, and they come under the Atlassian Developer Terms.
+- **The name.** The licence gives no right to use the name "Drift Gate" beyond saying where the work comes from (section 6 of the licence).
+- **The installed app.** The [terms of use](https://bansemir.net/drift-gate/terms/) apply to the app as the publisher provides it, not to this source code.
