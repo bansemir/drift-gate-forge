@@ -47,7 +47,7 @@ describe("published second wave", () => {
     expect(section).toContain("synthetic ABAP written for Drift Gate");
     expect(section).toContain("the entrant's own work");
     expect(section).toContain(`Expected wave verdict: **FAIL**.\nIn the panel: ${failedPanel} and "${failedSummary}".\n`);
-    expect(section.split("\n")).toContain("Licence: you may use, copy and modify these files to try and evaluate the app.");
+    expect(section.split("\n")).toContain("Licence: [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).");
 
     const { args, result } = secondWaveRecord();
     const [oldZip, newZip] = publishedPair();
@@ -217,17 +217,38 @@ function checkMcpSwitch(step: string) {
 }
 
 describe("setup guide", () => {
+  const oldEditions =
+    "Drift Gate comes in two editions. The free edition in the Atlassian Marketplace works with Jira alone and declares two permissions. " +
+    "The edition installed by link also works with Confluence and declares six. This guide marks what applies to one edition only.";
+  const oldInstall =
+    "1. Open the installation link that comes with this submission. For the Marketplace edition, open the app's listing in the Atlassian Marketplace and install it from there.";
+
+  function checkListingStatus(md: string) {
+    expect(md).not.toContain(oldEditions);
+    expect(md).not.toContain(oldInstall);
+  }
+
+  test.each([
+    ["editions paragraph", oldEditions],
+    ["installation step", oldInstall],
+  ])("rejects the old %s even alongside the new text", (_, oldLine) => {
+    expect(() => checkListingStatus(guide() + "\n" + oldLine)).toThrow();
+  });
+
   test("distinguishes both editions at installation and MCP setup", () => {
     const md = guide();
+    checkListingStatus(md);
     const intro = md.split(/^## /m)[0]!.split("\n\n");
     expect(intro[2]).toMatch(/^The audit is a deterministic heuristic audit/);
     expect(intro[3]).toBe(
-      "Drift Gate comes in two editions. The free edition in the Atlassian Marketplace works with Jira alone and declares two permissions. " +
+      "Drift Gate comes in two editions. The free edition for the Atlassian Marketplace works with Jira alone and declares two permissions; " +
+      "it was submitted for listing on 22 December 2026 under the name \"Drift Gate\" and is in Atlassian's review. " +
       "The edition installed by link also works with Confluence and declares six. This guide marks what applies to one edition only.",
     );
     const install = section(md, "Install");
     expect(install.split("\n")[0]).toBe(
-      "1. Open the installation link that comes with this submission. For the Marketplace edition, open the app's listing in the Atlassian Marketplace and install it from there.",
+      "1. Open the installation link that comes with this submission. For the Marketplace edition, once Atlassian has published its listing, " +
+      'open the listing "Drift Gate" in the Atlassian Marketplace and install it from there.',
     );
     expect(install).toContain(
       "   - The edition installed by link declares six permissions: `read:jira-work` and `write:jira-work` for Jira, " +
@@ -618,12 +639,22 @@ describe("setup guide pictures", () => {
   const folder = "docs/images/setup";
   const tour = "## Two-minute tour (demo run)";
   const trial = "### Try it";
-  const note =
+  const intro =
     "The pictures in this guide show version 2.1.0 of the app in English, on the publisher's demo site with the bundled demo data, " +
-    "as it looked on 21 December 2026. Where the panel names the person who started the run, a grey bar covers the name.";
+    "as it looked on 21 December 2026. ";
+  const oldNote = intro + "Where the panel names the person who started the run, a grey bar covers the name.";
+  const note = intro +
+    'Five pictures are from 22 December 2026: the installation dialog, the settings page, the "Add rule" dialog of Jira\'s workflow editor, ' +
+    "the form with two sample archives chosen and the tools setting in Atlassian Administration. " +
+    "Where the panel names the person who started the run, or the installation dialog names the publisher, a grey bar covers the name.";
 
   // Consecutive pictures can share the same sub-item. Only Context is running text.
-  const pictures: [file: string, sha256: string, heading: string, step: number | null, after: string][] = [
+  // With a following line specified, the picture comes directly after the numbered step.
+  const pictures: [file: string, sha256: string, heading: string, step: number | null, after: string, following?: string][] = [
+    ["install-dialog.png", "a3a1dd7677e9baa9969288fc4c3fb792d8cfa861e36920ed0579b92b8c216a39",
+      "## Install", 2, "Choose your Jira site and confirm the installation.", "   - The edition installed by link declares six permissions:"],
+    ["settings-page.png", "1bf1bc836cd47d4ff36410f3384a5d323af93b56406cf63f5e571dbaced67ab6",
+      "## Install", 6, 'Expected: the heading "Drift Gate settings" and two toggles.'],
     ["panel-no-run.png", "e4339c36aba2e8e2d49e58d168e22ac0d6b1f695260385f97ac31c96cc7bb716",
       tour, 1, 'Expected: "NO RUN"'],
     ["demo-step-1-blocked.png", "baba48e276eda32d4628cbf90be0e30310daf6dc62247374a6ae9f7bd9c0fe9d",
@@ -646,31 +677,41 @@ describe("setup guide pictures", () => {
       tour, 8, "If Confluence is connected"],
     ["details-context.png", "642ede3cd705241f7ad60f7050d0b3c1489b994f43e29b1f6d605f81da3d76ef",
       "### The Context tab", null, "In an object's \"Details\""],
+    ["add-rule-dialog.png", "cadcded683e1ef0c9b1a1056c4e8181b78fe3bbfad5492b0ec68905a9692a60d",
+      "### Add the rule (company-managed space)", 4, 'In the "Add rule" dialog, choose "Drift Gate: acceptance cleared".', "   - Expected: the page says"],
     ["transition-refused-no-run.png", "2c23c88772f43e8603640630b8a98fc93e9083041d0a9eeca30dddfb82d2d6ac",
       trial, 1, "Expected: Jira refuses"],
     ["transition-refused-blocked.png", "7a2e66475ce6e311e8f52763277bd0ad33be1209c7f7a439d139ea5dd21df618",
       trial, 2, "Expected: refused with"],
     ["demo-step-2-carried-over.png", "302874c0fc0c13b0a7667286c0c99d94dc8f923dafc1845aa970c65b5b65a2f7",
       trial, 3, "Expected: in demo step 2 the rows of all three"],
+    ["form-two-archives.png", "fb6153948dfb4739e600fd890a9f629adc11c66a5b3263d26bf3bfb491a1bcfc",
+      "## Try your own archives", 4, '"Producer (declared, not verified)":'],
     ["record-page-hashes.png", "6b5523ad028a05ccc92a2811a0d2f094bcff73e9b7b8df3d3ccdc64c2cedde19",
       "## Connect Confluence (optional)", 3, "Expected: the record section shows the attached file"],
+    ["mcp-tools-enabled.png", "5aea3c20a8688694b7fe7159fdc5aaa598763f896baacc39959a768ca85a7d5a",
+      "## Use the tools from an MCP client (optional)", 1, 'Expected: the setting reads "Enabled".'],
   ];
   const names = pictures.map(([file]) => file);
   const readPicture = (file: string) => readFileSync(`${folder}/${file}`);
 
+  function checkTotal(sizes: number[]) {
+    expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(4_500_000);
+  }
+
   function checkFiles(files: string[], read = readPicture) {
     expect([...files].sort()).toEqual([...names].sort());
-    let total = 0;
+    const sizes = [];
     for (const [file, hash] of pictures) {
       const bytes = read(file);
-      total += bytes.length;
+      sizes.push(bytes.length);
       expect(bytes.length, file).toBeLessThanOrEqual(400_000);
       // PNG signature followed by the 13-byte IHDR chunk, which starts with the width.
       expect(bytes.toString("hex", 0, 16), file).toBe("89504e470d0a1a0a0000000d49484452");
       expect(bytes.readUInt32BE(16), file).toBeLessThanOrEqual(1600);
       expect(createHash("sha256").update(bytes).digest("hex"), file).toBe(hash);
     }
-    expect(total).toBeLessThanOrEqual(3_500_000);
+    checkTotal(sizes);
   }
 
   function checkNote(md: string) {
@@ -679,13 +720,14 @@ describe("setup guide pictures", () => {
     expect(navigation).toBeGreaterThan(0);
     expect(paragraphs[navigation + 1]).toBe(note);
     expect(md.split(note)).toHaveLength(2);
+    expect(md).not.toContain(oldNote);
   }
 
   function checkPictures(md: string) {
     const lines = md.split("\n");
     const references = lines.flatMap((line, i) => /!\[|<img\b/i.test(line) ? [i] : []);
     expect(references).toHaveLength(pictures.length);
-    for (const [index, [file, , heading, step, after]] of pictures.entries()) {
+    for (const [index, [file, , heading, step, after, following]] of pictures.entries()) {
       const i = references[index]!;
       const image = lines[i]!.match(/^(   - )?!\[([^\[\]"]+)\]\(images\/setup\/([^)]*)\)$/);
       expect(image, file).not.toBeNull();
@@ -711,8 +753,13 @@ describe("setup guide pictures", () => {
         const second = pictures[index - 1]?.[4] === after;
         if (second) expect(references[index - 1], file).toBe(i - 1);
         const anchor = second ? i - 2 : i - 1;
-        expect(lines[anchor]?.startsWith("   - " + after), file).toBe(true);
-        const preceding = lines.slice(0, anchor).reverse();
+        if (following !== undefined) {
+          expect(lines[i - 1]?.startsWith(`${step}. ${after}`), file).toBe(true);
+          expect(lines[i + 1]?.startsWith(following), file).toBe(true);
+        } else {
+          expect(lines[anchor]?.startsWith("   - " + after), file).toBe(true);
+        }
+        const preceding = lines.slice(0, i).reverse();
         expect(preceding.find((line) => line.startsWith("#")), file).toBe(heading);
         expect(preceding.find((line) => /^\d+\. /.test(line)), file).toMatch(new RegExp(`^${step}\\. `));
         expect(lines[i + 1], file).toMatch(/^(?:$|   - |\d+\. )/);
@@ -730,6 +777,11 @@ describe("setup guide pictures", () => {
     checkPictures(guide());
   });
 
+  test("matches the approved setup guide byte for byte", () => {
+    expect(createHash("sha256").update(readFileSync("docs/SETUP.md")).digest("hex"))
+      .toBe("ed7a3f59d5f28b8c97d64f836284bf8ef42eea63efa562c20a6b3904374658fd");
+  });
+
   test("explains the pictures once immediately after the navigation paragraph", () => {
     checkNote(guide());
   });
@@ -742,6 +794,13 @@ describe("setup guide pictures", () => {
     expect(() => checkFiles([...names, "extra.png"])).toThrow();
   });
 
+  test("accepts 4,500,000 bytes together and rejects one byte more", () => {
+    const sizes = names.map(() => 225_000);
+    checkTotal(sizes);
+    sizes[0] = 225_001;
+    expect(() => checkTotal(sizes)).toThrow();
+  });
+
   test("rejects a changed byte with the same header and size", () => {
     const firstFile = names[0]!;
     const changed = readPicture(firstFile);
@@ -750,9 +809,13 @@ describe("setup guide pictures", () => {
   });
 
   const md = guide();
-  const [first = "", second, third] = md.split("\n").filter((line) => line.startsWith("   - !["));
+  const [install = "", settings = "", first = "", second, third] = md.split("\n").filter((line) => line.startsWith("   - !["));
 
   test.each([
+    ["a missing settings picture", md.replace(settings + "\n", "")],
+    ["an installation picture after a sub-item", md.replace(install, "   - Another instruction.\n" + install)],
+    ["an installation picture under step 1", md.replace(install + "\n", "").replace("\n2. Choose your Jira site", "\n" + install + "\n2. Choose your Jira site")],
+    ["a different first instruction after the installation picture", md.replace(install, install + "\n   - Another instruction.")],
     ["an outside address", md.replace("images/setup/", "../")],
     ["a duplicate", md.replace(first, first + "\n" + first)],
     ["a reversed pair", md.replace(`${second}\n${third}`, `${third}\n${second}`)],
@@ -770,6 +833,7 @@ describe("setup guide pictures", () => {
   });
 
   test.each([
+    ["superseded", md.replace(note, oldNote)],
     ["moved", md.replace(note + "\n\n", "") + "\n" + note + "\n"],
     ["reworded", md.replace(note, note.replace("grey", "gray"))],
     ["repeated", md.replace(note, note + "\n\n" + note)],
@@ -778,11 +842,22 @@ describe("setup guide pictures", () => {
   });
 });
 
+const newSections = ["Challenges we ran into", "Accomplishments that we're proud of", "What we learned"];
+const nextHeading = "What's next for Drift Gate for ABAP";
 const sections = [
   "Inspiration", "What it does", "How it works", "What already exists, and what this adds",
-  "Honest limits", "Built before the event", "How we built it", "What's next", "Category and bonus prizes",
+  "Honest limits", "Built before the event", "How we built it", ...newSections, nextHeading, "Category and bonus prizes",
 ];
 const devpost = () => readFileSync("docs/submission/devpost.md", "utf8");
+const wordCount = (text: string) => text.trim().split(/\s+/).length;
+const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+
+test.each([
+  ["README.md", "daf37697ad3b996ed62ee3b6a9b653ca66f964a225174ed333e864e704681de1"],
+  ["docs/submission/checklist.md", "b42009f70886d220140fac4a2c383ae4a6d4a1c5757b0c3da6c6b56d45d2021c"],
+])("pins the text of %s", (file, digest) => {
+  expect(sha256(readFileSync(file))).toBe(digest);
+});
 
 const callCounts: Record<string, number> = JSON.parse(readFileSync("golden/MANIFEST.json", "utf8")).calls;
 const callTotal = Object.values(callCounts).reduce((sum, n) => sum + n, 0);
@@ -877,9 +952,13 @@ describe("Devpost text", () => {
 
   const voiceSample = "## How we built it\n\nI used the demo.";
 
-  test("uses one voice outside the nine headings", () => {
+  test("uses one voice outside the twelve headings", () => {
     checkVoice(md);
     checkVoice(voiceSample);
+  });
+
+  test("rejects we in the body of What we learned", () => {
+    expect(() => checkVoice(md.replace("I also learned", "Together we learned"))).toThrow();
   });
 
   test.each([
@@ -943,17 +1022,45 @@ describe("Devpost text", () => {
   });
 
   test("rejects the old Bitbucket sentence even alongside the new one", () => {
-    const next = section(md, "What's next");
+    const next = section(md, nextHeading);
     expect(() => checkBitbucket(next.replace(bitbucket, oldBitbucket))).toThrow();
     expect(() => checkBitbucket(next + " " + oldBitbucket)).toThrow();
   });
 
-  test("has the nine sections in order and at most 1,100 words", () => {
-    const md = devpost();
-    const parts = md.split(/^ {0,3}##(?:[ \t]+|$)/m).slice(1);
+  function checkStory(text: string) {
+    expect(sha256(text)).toBe("100712f579fc90f1ac1a9e19319cb3a66c9ec5cac67cf3d163f6fe0a9316c474");
+  }
+
+  test("matches the submitted Devpost text byte for byte", () => {
+    checkStory(md);
+  });
+
+  test("rejects a one-character change to the submitted text", () => {
+    expect(() => checkStory(md.replace("The port had", "The Port had"))).toThrow();
+  });
+
+  function checkStructure(text: string) {
+    const parts = text.split(/^ {0,3}##(?:[ \t]+|$)/m).slice(1);
     expect(parts.map((part) => part.split("\n")[0]!.trim())).toEqual(sections);
     for (const part of parts) expect(part.split("\n").slice(1).join("").trim()).not.toBe("");
-    expect(md.trim().split(/\s+/).length).toBeLessThanOrEqual(1100);
+    expect(wordCount(text)).toBeLessThanOrEqual(1500);
+  }
+
+  test("has the twelve sections in order and at most 1,500 words", () => {
+    checkStructure(md);
+  });
+
+  test("rejects swapped sections, the old heading and an empty section", () => {
+    const changed = md.replace(/(## Challenges we ran into\n[\s\S]*?)(## Accomplishments [\s\S]*?)(?=## What we learned)/, "$2$1");
+    expect(() => checkStructure(changed)).toThrow();
+    expect(() => checkStructure(md.replace(nextHeading, "What's next"))).toThrow();
+    expect(() => checkStructure(md.replace(section(md, "What we learned"), ""))).toThrow();
+  });
+
+  test("accepts 1,500 words and rejects 1,501", () => {
+    const limit = md + "word ".repeat(1500 - wordCount(md));
+    checkStructure(limit);
+    expect(() => checkStructure(limit + "word")).toThrow();
   });
 
   test("matches both demo verdict summaries and the three named findings to the corpus", () => {
@@ -997,6 +1104,7 @@ describe("Devpost text", () => {
     expect(md).toContain("Apps for Specialized Industries");
     expect(md).toContain("Best Agents");
     expect(md).toContain("Best app with Atlassian MCP");
+    expect(md).toContain("Best Marketplace published app");
     expect(md).toMatch(/turn on the MCP tools/i);
     expect(md).toContain("abap-mcp");
     expect(md.match(/^## Built before the event\n([\s\S]*?)(?=^## )/m)?.[1]).toContain("Python");
@@ -1042,6 +1150,38 @@ function checkClaim(row: string) {
 describe("Devpost claims", () => {
   const table = readFileSync("docs/submission/claims.md", "utf8").trim().split("\n").slice(2);
 
+  function checkAddedClaims(lines: string[]) {
+    const headings = lines.map((line) => line.split("|")[2]!.trim());
+    const before = headings.lastIndexOf("How we built it");
+    const after = headings.indexOf(nextHeading);
+    expect(before).toBeGreaterThanOrEqual(0);
+    for (const heading of newSections) expect(headings.slice(before + 1, after)).toContain(heading);
+    const added = lines.slice(before + 1, after);
+    expect(added).toHaveLength(18);
+    expect(sha256(added.join("\n") + "\n")).toBe("a741545f6d168baf8fde6058326aed175abe1d32e1165f7dc48d6575316128bb");
+  }
+
+  test("keeps the 18 submitted claims between How we built it and the future work", () => {
+    checkAddedClaims(table);
+    expect(table).toHaveLength(90);
+    expect(sha256(readFileSync("docs/submission/claims.md"))).toBe(
+      "3b2a2c500b37fb8927c8110a2c59e961d08ccbfac33367a63cac225958a9eebe",
+    );
+  });
+
+  test.each(newSections)("rejects a table without claims for %s", (heading) => {
+    expect(() => checkAddedClaims(table.filter((line) => !line.includes(`| ${heading} |`)))).toThrow();
+  });
+
+  test("rejects the old heading and missing evidence in a new section", () => {
+    const future = table.find((line) => line.includes(`| ${nextHeading} |`))!;
+    const challenge = table.find((line) => line.includes("| Challenges we ran into |"))!;
+    const old = future.replace(nextHeading, "What's next");
+    const missing = challenge.replace("README.md", "docs/missing-evidence.md");
+    expect(() => checkClaim(old)).toThrow();
+    expect(() => checkClaim(missing)).toThrow("docs/missing-evidence.md");
+  });
+
   function checkRows(lines: string[]) {
     const rows = lines.map((line) => line.split("|").map((cell) => cell.trim()));
 
@@ -1074,7 +1214,7 @@ describe("Devpost claims", () => {
       [preview, "`manifest.yml`", "jira:workflowValidator", "rovo:mcp", setup, "Known limits", "The workflow rule", "The tools for MCP clients"],
       [notice, setup, "Known limits", "The workflow rule"],
     ]);
-    between("Two examples are", "Connecting acceptance records", "What's next", [
+    between("Two examples are", "Connecting acceptance records", nextHeading, [
       [bitbucket, "`manifest.yml`", "no Bitbucket modules"],
     ]);
   }
@@ -1111,7 +1251,7 @@ describe("Devpost claims", () => {
   });
 
   test("matches What's next and its evidence to the inactive catalogue and missing integrations", () => {
-    const next = section(devpost(), "What's next");
+    const next = section(devpost(), nextHeading);
     expect(next).not.toMatch(/end[- ]to[- ]end|MCP/i);
     const catalogue = "src/engine/rules/data/drift_rules.json";
     const rules: { phase: string; rule_id: string; title_en: string }[] = JSON.parse(readFileSync(catalogue, "utf8")).rules;
@@ -1121,7 +1261,7 @@ describe("Devpost claims", () => {
     expect(moduleKeys.filter((key) => /^bitbucket/i.test(key))).toEqual([]);
     expect(next).toMatch(/Teamwork Graph .*future work/);
     const rows = readFileSync("docs/submission/claims.md", "utf8").split("\n")
-      .filter((line) => line.includes("| What's next |")).map((line) => line.split("|").map((cell) => cell.trim()));
+      .filter((line) => line.includes(`| ${nextHeading} |`)).map((line) => line.split("|").map((cell) => cell.trim()));
     expect(rows.map((row) => row[1]).join(" ")).toBe(next.replace(/\s+/g, " "));
     expect(rows).toHaveLength(4);
     for (const phase of ["2", "3"]) {
@@ -1670,24 +1810,85 @@ const rehearsal = readFileSync("docs/submission/rehearsal.md", "utf8");
 const passes = rehearsal.split(/(?=^## )/m);
 const passTwo = passes.find((part) => part.startsWith("## 2026-12-22")) ?? "";
 
+const progressFile = "docs/build-record/progress.md";
+const marketplaceSeparator = "\n## 2026-12-22 - Marketplace edition:";
+const submissionSeparator = "\n## 2026-12-22 - Submitted on Devpost";
+const licenceSeparator = "\n## 2026-12-22 - Apache License 2.0";
+
 describe("second rehearsal", () => {
-  test.each([
+  const records = [
     {
       file: "docs/submission/rehearsal.md",
       original: "5c8faf02c300bc7706770ef19e2032443240de21808bc892589286a0ebed8064",
       entry: "2011f0db7df7cc858b56c9e0ec876f9a1f45ba7f4018d5bb72bc62fa1a5a9a53",
     },
     {
-      file: "docs/build-record/progress.md",
+      file: progressFile,
       original: "a19758518b84bf270eae75ea8210e83681a04071c1fcada27305486ecf76d5ee",
       entry: "86067aef232b3f99f7748f45f27e8e6160fb9b9c192ead600563398c0ca28506",
     },
-  ])("$file preserves the original, one blank line and the approved entry", ({ file, original, entry }) => {
-    const bytes = readFileSync(file);
+  ] as const;
+
+  function checkRecord(bytes: Buffer, { file, original, entry }: typeof records[number]) {
     const separator = bytes.indexOf("\n## 2026-12-22");
     expect(separator).toBeGreaterThan(0);
     expect(createHash("sha256").update(bytes.subarray(0, separator)).digest("hex")).toBe(original);
-    expect(createHash("sha256").update(bytes.subarray(separator + 1)).digest("hex")).toBe(entry);
+    let end = bytes.length;
+    if (file === progressFile) {
+      end = bytes.indexOf(marketplaceSeparator);
+      expect(end).toBeGreaterThan(separator);
+      const submitted = bytes.indexOf(submissionSeparator);
+      expect(submitted).toBeGreaterThan(end);
+      expect(sha256(bytes.subarray(end + 1, submitted))).toBe(
+        "283d74238852ffb30a17d6138984ad01c2056dac0302133fb48799365892cd1f",
+      );
+      const licence = bytes.indexOf(licenceSeparator);
+      expect(licence).toBeGreaterThan(submitted);
+      expect(sha256(bytes.subarray(submitted + 1, licence))).toBe(
+        "cc9d6ac75199bc06c0c168cb5a2a92eda18f6e2288f420ff9d70f33b589d3ed1",
+      );
+    }
+    expect(createHash("sha256").update(bytes.subarray(separator + 1, end)).digest("hex")).toBe(entry);
+  }
+
+  test.each(records)("$file preserves the original, one blank line and the approved entry", (record) => {
+    checkRecord(readFileSync(record.file), record);
+  });
+
+  test.each([
+    ["second rehearsal", "Two rows stay open."],
+    ["Marketplace", "Listing status: Submitted"],
+    ["Devpost", "5/5 steps done"],
+  ])("rejects a one-character change in the %s entry", (_, phrase) => {
+    const bytes = readFileSync(progressFile);
+    const offset = bytes.lastIndexOf(phrase);
+    expect(offset).toBeGreaterThan(bytes.indexOf("\n## 2026-12-22"));
+    bytes.write("X", offset);
+    expect(() => checkRecord(bytes, records[1])).toThrow();
+  });
+
+  test("rejects a missing blank line before the submission", () => {
+    const changed = readFileSync(progressFile, "utf8").replace("\n" + submissionSeparator, submissionSeparator);
+    expect(() => checkRecord(Buffer.from(changed), records[1])).toThrow();
+  });
+
+  function checkSubmission(entry: string, story: string) {
+    expect(entry).toContain("https://devpost.com/software/drift-gate-for-abap.");
+    expect(story.match(/^## /gm)).toHaveLength(12);
+    expect(wordCount(story)).toBe(1478);
+    expect(entry).toContain(`The submitted text has twelve sections and ${wordCount(story).toLocaleString("en-US")} words.`);
+    expect(entry).toContain("its SHA-256,\n  `" + sha256(story) + "`");
+  }
+
+  const submission = readFileSync(progressFile, "utf8").split(submissionSeparator)[1]!;
+
+  test("matches the project address, sections, word count and digest to the submission", () => {
+    checkSubmission(submission, devpost());
+  });
+
+  test("rejects a recorded word count different from the story", () => {
+    const changed = submission.replace("1,478 words", "1,479 words");
+    expect(() => checkSubmission(changed, devpost())).toThrow();
   });
 
   function firstTable(pass: string) {
@@ -1761,7 +1962,32 @@ describe("submission checklist", () => {
   }
 
   const md = readFileSync("docs/submission/checklist.md", "utf8");
-  const { rows, items } = parseChecklist(md);
+  const { items } = parseChecklist(md);
+  const ticketLabel = "Marketplace review-ticket link, if submitted";
+  const prizePrefix = "Bonus prize selected with write-up for ";
+  const marketplacePrize = prizePrefix + "Best Marketplace published app";
+  const marketplaceEntry = readFileSync(progressFile, "utf8").split(marketplaceSeparator)[1]!.split(submissionSeparator)[0]!;
+
+  function checkMarketplace(text: string, setup: string, entry: string) {
+    const { items } = parseChecklist(text);
+    const paragraph = setup.split("\n\n")[3]!;
+    const listing = paragraph.match(/under the name "([^"]+)"/)?.[1];
+    expect(listing).toBeDefined();
+    const ticket = items.get(ticketLabel)!;
+    const prize = items.get(marketplacePrize)!;
+    const address = /https:\/\/ecosystem\.atlassian\.net\/browse\/ECOHELP-\d+(?=\s|$)/g;
+    const links = ticket.match(address);
+    expect(links).toHaveLength(1);
+    expect(prize.match(address)).toEqual(links);
+    expect(entry.match(address)).toEqual(links);
+    expect(prize).toBe(
+      `A free edition for Jira alone is submitted for listing in the Atlassian Marketplace under the name "${listing}" ` +
+      `and is in Atlassian's review. Review ticket: ${links![0]}`,
+    );
+    expect(ticket).toBe(`${links![0]} (the Jira-only edition, submitted for listing on 22 December 2026 as "${listing}")`);
+    const labels = [...items.keys()];
+    expect(labels[labels.indexOf(prizePrefix + "Best app with Atlassian MCP") + 1]).toBe(marketplacePrize);
+  }
 
   function checkValues(text: string, pass = passTwo) {
     const { items } = parseChecklist(text);
@@ -1793,19 +2019,38 @@ describe("submission checklist", () => {
     const location = items.get("Public location of the sample pairs");
     expect(location).toBe(base + "samples/");
     expect(location).toBe("https://bansemir.net/drift-gate/samples/");
-    for (const label of [
-      "Devpost's written answer about third-party names filed in `docs/build-record/progress.md`",
-      "Marketplace review-ticket link, if submitted",
-    ]) expect(items.get(label), label).toBe("OPEN");
+    const thirdParty = "Devpost's written answer about third-party names filed in `docs/build-record/progress.md`";
+    expect(items.get(thirdParty)).toBe("OPEN");
+    expect([...items].filter(([, value]) => value === "OPEN")).toEqual([[thirdParty, "OPEN"]]);
+    checkMarketplace(text, guide(), marketplaceEntry);
   }
 
-  test("has one nonempty value per check and keeps external details OPEN", () => {
-    expect(rows).toHaveLength(16);
+  function checkRows(text: string) {
+    const { rows, items } = parseChecklist(text);
+    expect(rows).toHaveLength(17);
     expect(items.size).toBe(rows.length);
     for (const row of rows) expect(row).toMatch(/^\| [^|]+ \| [^|\s][^|]* \|$/);
     expect(rows).toEqual([...items].map(([label, value]) => `| ${label} | ${value} |`));
+  }
+
+  test("has one nonempty value per check, matches the listing and ticket and keeps only third-party names OPEN", () => {
+    checkRows(md);
     checkValues(md);
     expect(items.get("Final app name in the developer console")).toBe("Drift Gate for ABAP");
+  });
+
+  test("rejects a checklist with 16 rows", () => {
+    expect(() => checkRows(md.replace(/^\| Production version judges receive .*$/m, ""))).toThrow();
+  });
+
+  test("rejects a guide naming a different listing", () => {
+    const changed = guide().replace('under the name "Drift Gate"', 'under the name "Another Listing"');
+    expect(() => checkMarketplace(md, changed, marketplaceEntry)).toThrow();
+  });
+
+  test("rejects another ticket in the build record", () => {
+    const changed = marketplaceEntry.replace("ECOHELP-201450", "ECOHELP-201451");
+    expect(() => checkMarketplace(md, guide(), changed)).toThrow();
   });
 
   test("rejects a deployment after the recorded pass", () => {
@@ -1819,9 +2064,39 @@ describe("submission checklist", () => {
     ["a five-minute video", md.replace("2 minutes and 24 seconds", "5 minutes and 0 seconds")],
     ["a duration unlike the script", md.replace("2 minutes and 24 seconds", "2 minutes and 23 seconds")],
     ["a filled third-party answer", md.replace("| OPEN |", "| filed |")],
-    ["a filled review ticket", md.replace("if submitted | OPEN", "if submitted | filed")],
+    ["a review ticket marked filed", md.replace(items.get(ticketLabel)!, "filed")],
+    ["an open review ticket", md.replace(items.get(ticketLabel)!, "OPEN")],
+    ["a duplicate review link", md.replace(/if submitted \| (\S+)/, "if submitted | $1 $1")],
+    ["a second OPEN row", md.replace("Drift Gate for ABAP", "OPEN")],
+    ["another ticket in the prize row", md.replace("ECOHELP-201450", "ECOHELP-201451")],
   ])("rejects %s", (_, changed) => {
     expect(() => checkValues(changed)).toThrow();
+  });
+
+  function checkPrizes(text: string, pitch: string) {
+    const { items } = parseChecklist(text);
+    for (const [prize, topic] of [
+      ["Best Agents", /Rovo agent explains.*never decides, approves or changes a verdict/],
+      ["Best app with Atlassian MCP", /Read-only tools.*file pair/],
+      ["Best Marketplace published app", /submitted for listing/],
+    ] as const) {
+      expect(pitch).toContain(prize);
+      expect(items.get("Bonus prize selected with write-up for " + prize)).toMatch(topic);
+    }
+    expect(section(pitch, "Category and bonus prizes")).toMatch(
+      /^I\u2019m entering Apps for Specialized Industries and targeting Best Agents, Best app with Atlassian MCP and Best Marketplace published app\./,
+    );
+    expect(pitch.trim().split(/\s+/)).toHaveLength(1478);
+  }
+
+  test("rejects a Devpost text naming only two prizes", () => {
+    const changed = devpost().replace("Agents, Best", "Agents and Best").replace(" and Best Marketplace published app", "");
+    expect(() => checkPrizes(md, changed)).toThrow();
+  });
+
+  test("rejects a missing prize write-up even with 17 rows", () => {
+    const changed = md.replace(prizePrefix + "Best Agents", "Unrelated check");
+    expect(() => checkPrizes(changed, devpost())).toThrow();
   });
 
   test("fills the ID, category, prize write-ups, copy sources, sample links and MCP reminder", () => {
@@ -1829,13 +2104,7 @@ describe("submission checklist", () => {
     const category = "Apps for Specialized Industries";
     expect(items.get("Category")).toBe(category);
     expect(devpost()).toContain(category);
-    for (const [prize, topic] of [
-      ["Best Agents", /Rovo agent explains.*never decides, approves or changes a verdict/],
-      ["Best app with Atlassian MCP", /Read-only tools.*file pair/],
-    ] as const) {
-      expect(devpost()).toContain(prize);
-      expect(items.get("Bonus prize selected with write-up for " + prize)).toMatch(topic);
-    }
+    checkPrizes(md, devpost());
     expect(items.get("Project description")).toBe("Devpost text pasted from `docs/submission/devpost.md`");
     expect(items.get("Installation guide")).toBe("Setup instructions pasted from `docs/SETUP.md`");
     expect(items.get("Sample pairs reachable by link")).toBe(

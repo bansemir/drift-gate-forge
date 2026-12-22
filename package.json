@@ -2,6 +2,7 @@
   "name": "drift-gate-forge",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Deterministic heuristic drift audit engine (TypeScript port) for a Forge app",
   "engines": {
     "node": ">=22"

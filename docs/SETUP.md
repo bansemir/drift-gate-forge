@@ -4,13 +4,13 @@ Drift Gate for ABAP is a Jira app for SAP ABAP code that an AI tool has changed.
 
 The audit is a deterministic heuristic audit with REVIEW escalation, not a proof of correctness. It is rule-based and runs without a language model. A PASS means that its rules found nothing to report. It does not mean that the change is correct, complete or safe.
 
-Drift Gate comes in two editions. The free edition in the Atlassian Marketplace works with Jira alone and declares two permissions. The edition installed by link also works with Confluence and declares six. This guide marks what applies to one edition only.
+Drift Gate comes in two editions. The free edition for the Atlassian Marketplace works with Jira alone and declares two permissions; it was submitted for listing on 22 December 2026 under the name "Drift Gate" and is in Atlassian's review. The edition installed by link also works with Confluence and declares six. This guide marks what applies to one edition only.
 
 Follow the sections in order. Each step says what you should see. Text in quotes is exactly what you see on the screen (English UI), or what you type.
 
 Jira's navigation calls a project a "space". The app's own texts say "project". Both mean the same thing here.
 
-The pictures in this guide show version 2.1.0 of the app in English, on the publisher's demo site with the bundled demo data, as it looked on 21 December 2026. Where the panel names the person who started the run, a grey bar covers the name.
+The pictures in this guide show version 2.1.0 of the app in English, on the publisher's demo site with the bundled demo data, as it looked on 21 December 2026. Five pictures are from 22 December 2026: the installation dialog, the settings page, the "Add rule" dialog of Jira's workflow editor, the form with two sample archives chosen and the tools setting in Atlassian Administration. Where the panel names the person who started the run, or the installation dialog names the publisher, a grey bar covers the name.
 
 ## What you need
 
@@ -25,8 +25,9 @@ The pictures in this guide show version 2.1.0 of the app in English, on the publ
 
 ## Install
 
-1. Open the installation link that comes with this submission. For the Marketplace edition, open the app's listing in the Atlassian Marketplace and install it from there.
+1. Open the installation link that comes with this submission. For the Marketplace edition, once Atlassian has published its listing, open the listing "Drift Gate" in the Atlassian Marketplace and install it from there.
 2. Choose your Jira site and confirm the installation.
+   - ![The installation dialog asks for a site under ‘Select a site to install this app on’, names Jira under ‘This app will be installed on’ and offers Confluence as an additional app with an unticked box.](images/setup/install-dialog.png)
    - The edition installed by link declares six permissions: `read:jira-work` and `write:jira-work` for Jira, and `read:space:confluence`, `read:page:confluence`, `write:page:confluence` and `search:confluence` for Confluence. The Marketplace edition declares only the two Jira permissions. The consent screen may also list `offline_access`.
    - Confluence is optional. The app works with Jira alone, and uses the four Confluence permissions only once Confluence is connected to it.
    - It reads work items and their attachments. It writes to work items in three ways only: a gate status property (`aiGate`); the acceptance record, which is a Markdown file it attaches; and, with Confluence, a link to the record's Confluence page.
@@ -39,6 +40,7 @@ The pictures in this guide show version 2.1.0 of the app in English, on the publ
    - Expected: the panel shows the gate status "NO RUN" and the text "No acceptance run yet."
 6. Optional: open the settings page under Space settings > Apps > "Drift Gate".
    - Expected: the heading "Drift Gate settings" and two toggles. "Independent approval" is on. "Allow demo runs" is on.
+   - ![The settings page shows the heading ‘Drift Gate settings’, the toggles ‘Independent approval’ and ‘Allow demo runs’, both on, and the list ‘Confluence space for the acceptance record’, which appears once Confluence is connected.](images/setup/settings-page.png)
    - Leave both on for the demo.
 
 ## Two-minute tour (demo run)
@@ -114,6 +116,7 @@ The rule uses Atlassian's `jira:workflowValidator` module, which Atlassian's doc
 2. Select the transition that marks the change as accepted, for example the transition to Done. Do not choose the Create transition (see Known limits).
 3. In the "Rules" panel, select the plus next to "Validate details".
 4. In the "Add rule" dialog, choose "Drift Gate: acceptance cleared". The dialog names the app that owns the rule; it should be "Drift Gate for ABAP". Then select "Select".
+   - ![In the ‘Add rule’ dialog, ‘Drift Gate: acceptance cleared’ is selected at the top of the ‘Validate details’ rules, and the left column lists ‘Drift Gate for ABAP’ under ‘MARKETPLACE RULES’.](images/setup/add-rule-dialog.png)
    - Expected: the page says "This rule requires no configuration."
 5. Select "Add", then "Update workflow".
    - Expected: "Workflow updated". The transition's rules list "Drift Gate: acceptance cleared" with the description "Blocks the transition until the Drift Gate acceptance verdict allows it."
@@ -161,6 +164,7 @@ For real code, use `real-code-old.zip` as the before archive and `real-code-new.
    - "After: the export from after the AI change": choose the newer ZIP file.
    - "Wave name": optional, one line of at most 120 characters. A wave is the set of objects of one archive pair, audited in one run. Its verdict is the highest verdict of its objects; the acceptance record shows it, the panel does not.
    - "Producer (declared, not verified)": the tool that made the change, or "Not declared". The app records it as you declare it and does not check it.
+   - ![The form ‘Audit two attachments’ has real-code-old.zip chosen under Before and real-code-new.zip under After, the wave name ‘Persistence rewrite’, the producer ‘Not declared’ and the button ‘Start the acceptance run’.](images/setup/form-two-archives.png)
 5. Select "Start the acceptance run".
    - Expected: "The audit is running.", then the result: the gate status, the summary lines and the table of objects, 20 per page.
    - A large package takes longer. A run of 1,000 objects took about one and a half minutes.
@@ -223,6 +227,7 @@ On 20 December 2026 the publisher tested MCP access on a production installation
 
 1. **Turn the tools on** (a site or organization admin, once per site). In Atlassian Administration open Apps > Sites > your site > "Connected apps", choose "Drift Gate for ABAP", then "View app details". On the "Details" tab, find the "TOOLS" section. Under "Expose tools to MCP-compatible apps", select "Enable tools" and confirm with "Enable".
    - Expected: the setting reads "Enabled".
+   - ![In Atlassian Administration, the section TOOLS on the Details tab of the app shows ‘Expose tools to MCP-compatible apps’ marked Enabled, with the button ‘Disable tools’ below it.](images/setup/mcp-tools-enabled.png)
    - External access is off by default and is set per site. Atlassian's documentation has you turn on the tools you want to expose. Turn on all seven that the app offers to follow the steps below.
 2. **Add the server to your client.** In Claude Code:
    `claude mcp add --transport http drift-gate https://mcp.atlassian.com/forge/27292065-3eeb-4fe6-b8ef-c22818f9ccb4`

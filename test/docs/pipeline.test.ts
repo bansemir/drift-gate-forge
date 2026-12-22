@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
@@ -48,6 +49,9 @@ let before: string;
 let after: string;
 const first = () => "Test package-" + before.slice(0, 7) + "-before.zip";
 const second = () => "Test package-" + after.slice(0, 7) + "-after.zip";
+const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+let beforeZip: Buffer;
+let afterZip: Buffer;
 
 beforeAll(() => {
   const git = process.env.PATH!.split(delimiter).map(p => join(p, "git")).find(p => existsSync(p))!;
@@ -119,15 +123,34 @@ beforeAll(() => {
             deadline.timer.abort(new DOMException("Deadline expired", "TimeoutError"));
             init.signal.throwIfAborted();
           };
-          return sim.error === "timeout" ? expire() : { status: 200, json: expire };
+          return sim.error === "timeout" ? expire() : {
+            status: 200, json: expire, body: new ReadableStream({ pull: expire }, { highWaterMark: 0 }),
+          };
         }
         if (sim.error === "offline") throw new Error(token);
         if (sim.error === "invalid") return new Response(token);
         if (sim.error) return new Response(token, {status: sim.error, headers: {Location: "https://other.invalid"}});
       }
+      if (url.includes("/attachment/content/")) {
+        const id = new URL(url).pathname.split("/").pop();
+        const bytes = Buffer.from(sim.content[id], "base64");
+        const size = sim.existing.find(a => a.id === id).size;
+        return new Response(new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes.subarray(0, -1));
+            controller.enqueue(bytes.subarray(-1));
+            if (bytes.length <= size) controller.close();
+          },
+          // An oversized response must be abandoned at the first excess byte.
+          pull() { throw new Error("Read past excess byte"); },
+        }, { highWaterMark: 0 }));
+      }
       return Response.json(file ? [attachment] : { fields: { attachment: sim.existing ?? [] } });
     };
   `);
+  success(cli());
+  beforeZip = readFileSync(log + "1");
+  afterZip = readFileSync(log + "2");
 }, 15000);
 
 afterAll(() => {
@@ -142,7 +165,8 @@ interface Simulation {
   bytes?: number;
   error?: number | "offline" | "invalid" | "timeout" | "body-timeout";
   failAt?: number;
-  existing?: { filename: string; size: number }[];
+  existing?: { filename: string; size: number; id?: string; content?: string }[];
+  content?: Record<string, string>;
 }
 
 function cli(argv = args, sim: Simulation = {}, overrides: NodeJS.ProcessEnv = {}) {
@@ -193,7 +217,7 @@ test("A1 A2 dry run accepts short IDs, custom repo and a long name without crede
   const lines = success(result).split("\n");
   expect(lines).toHaveLength(2);
   for (const [i, expected] of [first(), second()].entries()) {
-    const filename = lines[i]!.match(/^Would attach (.+) \([1-9]\d* bytes\) to TEAM-123\.$/)?.[1];
+    const filename = lines[i]!.match(/^Would attach (.+) \([1-9]\d* bytes, SHA-256 [a-f0-9]{64}\) to TEAM-123\.$/)?.[1];
     expect(filename).toHaveLength(255);
     expect(filename).toBe(expected.slice("Test package".length).padStart(255, "a"));
   }
@@ -202,7 +226,8 @@ test("A1 A2 dry run accepts short IDs, custom repo and a long name without crede
 test("A2 A3 A4 A6 full IDs produce whole committed trees and the engine reports the removed check", () => {
   const result = cli(["--before", before, "--after", after, "--issue", "TEAM-123"]);
   expect(success(result)).toBe([
-    "Attached " + first(), "Attached " + second(),
+    "Attached " + first() + " (SHA-256 " + sha256(beforeZip) + ")",
+    "Attached " + second() + " (SHA-256 " + sha256(afterZip) + ")",
     'Open the "Drift Gate" panel on TEAM-123, choose the two attachments and start the run.',
   ].join("\n"));
   const endpoint = credentials.JIRA_BASE_URL + "rest/api/3/issue/TEAM-123";
@@ -211,6 +236,7 @@ test("A2 A3 A4 A6 full IDs produce whole committed trees and the engine reports 
     Accept: "application/json",
   };
   const zips = [readFileSync(log + "1"), readFileSync(log + "2")] as const;
+  expect(zips).toEqual([beforeZip, afterZip]);
   expect(result.calls).toEqual([
     { url: endpoint + "?fields=attachment", method: "GET", headers, redirect: "manual" },
     ...zips.map((zip, i) => ({
@@ -229,20 +255,105 @@ test("A2 A3 A4 A6 full IDs produce whole committed trees and the engine reports 
   }]);
 });
 
-test("A2 tag and branch skip only a matching name and size", () => {
+test("S24 dry run prints both uploaded ZIP hashes without requests", () => {
+  const dry = cli([...args, "--dry-run"]);
+  expect(dry.calls).toEqual([]);
+  expect(success(dry)).toBe([beforeZip, afterZip].map((zip, i) =>
+    "Would attach " + (i ? second() : first()) + " (" + zip.length + " bytes, SHA-256 " +
+    sha256(zip) + ") to TEAM-123.").join("\n"));
+});
+
+function contentRequest(id: string, site = credentials.JIRA_BASE_URL) {
+  return {
+    url: site + "rest/api/3/attachment/content/" + id + "?redirect=false",
+    method: "GET", redirect: "manual",
+    headers: {
+      Authorization: "Basic " + Buffer.from(credentials.JIRA_EMAIL + ":" + token).toString("base64"),
+      Accept: "*/*",
+    },
+  };
+}
+
+test("A2 tag and branch skip only matching content", () => {
   const result = cli();
   success(result);
-  const repeat = cli(args, { existing: [result.calls[1].attachment, { filename: second(), size: 1 }] },
-    { JIRA_BASE_URL: "https://team.example.invalid/" });
-  expect(success(repeat)).toContain("Already attached (same name and size): " + first() + "\nAttached " + second());
-  expect(repeat.calls).toHaveLength(2);
+  const site = "https://team.example.invalid/";
+  const repeat = cli(args, {
+    existing: [
+      { ...result.calls[1].attachment, id: "17", content: "https://other.invalid/file" },
+      { filename: "unrelated.zip", size: 1 },
+    ],
+    content: { "17": beforeZip.toString("base64") },
+  }, { JIRA_BASE_URL: site });
+  expect(success(repeat)).toBe([
+    "Already attached (same content, SHA-256 " + sha256(beforeZip) + "): " + first(),
+    "Attached " + second() + " (SHA-256 " + sha256(afterZip) + ")",
+    'Open the "Drift Gate" panel on TEAM-123, choose the two attachments and start the run.',
+  ].join("\n"));
+  expect(repeat.calls).toHaveLength(3);
   expect(repeat.calls[0].url).toBe("https://team.example.invalid/rest/api/3/issue/TEAM-123?fields=attachment");
-  expect(repeat.calls[1].attachment).toEqual(result.calls[2].attachment);
+  expect(repeat.calls[1]).toEqual(contentRequest("17", site));
+  expect(repeat.calls[2].attachment).toEqual(result.calls[2].attachment);
+  expect(repeat.calls[2].method).toBe("POST");
+  expect(readFileSync(log + "2")).toEqual(afterZip);
+});
+
+const conflict = () => second() + " is on TEAM-123 with other content. Remove that attachment or use a fresh --name, then retry.";
+const existingAfter = () => ({ filename: second(), size: afterZip.length, id: "18" });
+
+test("S24 wrong size stops before any download or upload", () => {
+  failure(cli(args, { existing: [{ ...existingAfter(), size: 1 }] }), conflict(), 1);
+});
+
+test.each(["different bytes", "one extra byte", "one byte short", "conflicting duplicate"])(
+  "S24 second archive blocks both uploads for %s", scenario => {
+    let other = Buffer.from(afterZip);
+    if (scenario === "one extra byte") other = Buffer.concat([afterZip, Buffer.of(0)]);
+    else if (scenario === "one byte short") other = other.subarray(0, -1);
+    else other[0] = other[0]! ^ 1;
+    const existing = [existingAfter()];
+    if (scenario === "conflicting duplicate") existing.unshift({ ...existingAfter(), id: "17" });
+    const result = cli(args, { existing, content: { "17": afterZip.toString("base64"), "18": other.toString("base64") } });
+    failure(result, conflict(), 1 + existing.length);
+    expect(result.calls.slice(1)).toEqual(existing.map(a => contentRequest(a.id)));
+    expect(result.calls.every(call => call.method === "GET")).toBe(true);
+  },
+);
+
+test("S24 all identical copies skip both files", () => {
+  const result = cli(args, {
+    existing: [{ filename: first(), size: beforeZip.length, id: "16" }, existingAfter(), { ...existingAfter(), id: "19" }],
+    content: { "16": beforeZip.toString("base64"), "18": afterZip.toString("base64"), "19": afterZip.toString("base64") },
+  });
+  expect(success(result)).toBe([
+    "Already attached (same content, SHA-256 " + sha256(beforeZip) + "): " + first(),
+    "Already attached (same content, SHA-256 " + sha256(afterZip) + "): " + second(),
+    'Open the "Drift Gate" panel on TEAM-123, choose the two attachments and start the run.',
+  ].join("\n"));
+  expect(result.calls.slice(1)).toEqual(["16", "18", "19"].map(id => contentRequest(id)));
+});
+
+test("S24 matching name without an id stops before reading content", () => {
+  failure(cli(args, { existing: [{ filename: second(), size: afterZip.length }] }),
+    "Unexpected Jira response. Check the site address and the work item's attachments.", 1);
+});
+
+const timeout = "The Jira request took longer than five minutes. Retry the step. It skips files that are already attached with the same content.";
+test.each([
+  [302, "Jira HTTP 302. Check JIRA_BASE_URL and Jira availability, then retry."],
+  [401, "Jira HTTP 401. Check the account e-mail and API token."],
+  ["timeout", timeout],
+  ["body-timeout", timeout],
+] as const)("S24 content request stops safely on %s", (error, message) => {
+  const result = cli(args, { existing: [existingAfter()], failAt: 1, error });
+  failure(result, message, 2);
+  expect(result.calls[1]).toEqual(contentRequest("18"));
+  expect(result.calls[0].url).toBe(credentials.JIRA_BASE_URL + "rest/api/3/issue/TEAM-123?fields=attachment");
 });
 
 test("A2 A5 inclusive size limit on the second ZIP before any request", () => {
   const result = cli([...args, "--dry-run"], { bytes: 20_971_520 });
-  expect(success(result)).toContain(second() + " (20971520 bytes)");
+  expect(success(result)).toContain(second() + " (20971520 bytes, SHA-256 " + sha256(Buffer.alloc(20_971_520)) + ")");
   expect(result.calls).toEqual([]);
   failure(cli(args, { bytes: 20_971_521 }),
     "Drift Gate would refuse a ZIP over 20 MiB (20,971,520 bytes). Use a smaller export.");
@@ -329,7 +440,7 @@ test("A5 partial upload names the first file", () => {
 });
 
 test("R2 A5 each request has five minutes including the response body", () => {
-  const message = "The Jira request took longer than five minutes. Retry the step. It skips files already attached with the same name and size.";
+  const message = timeout;
   failure(cli(args, { error: "timeout", failAt: 2 }), first() + " is on TEAM-123. " + message, 3);
   failure(cli(args, { error: "body-timeout" }), message, 1);
 }, 15000);
@@ -353,6 +464,9 @@ test("R1 R2 A7 README explains git configuration and the request timeout", () =>
 test("A7 A9 four published files, matching options, variables and instructions", () => {
   expect(readdirSync(dir).sort()).toEqual(["README.md", bitbucket, step, github].sort());
   const source = read(step);
+  for (const match of source.matchAll(/\b(?:from\s+|import\s*\(?\s*|require\s*\(\s*)["']([^"']+)["']/g)) {
+    expect(match[1]).toMatch(/^node:/);
+  }
   expect([...source.matchAll(/(\w+): \{ type: "(?:string|boolean)" \}/g)].map(m => "--" + m[1]))
     .toEqual(options.filter(o => o !== "--dry-run"));
   expect(source).toContain('"dry-run": { type: "boolean" }');
@@ -364,10 +478,17 @@ test("A7 A9 four published files, matching options, variables and instructions",
   for (const phrase of [
     github, bitbucket, "samples to adapt", "not been run on GitHub or Bitbucket", "Node 20 or later", "git",
     "starts no run, makes no decision, writes no comment and changes no field",
-    "only lists attachments and adds files", "only from the environment", "HTTP Basic authentication over HTTPS",
+    "it changes and deletes nothing", "only from the environment", "HTTP Basic authentication over HTTPS",
     "never prints it or passes it to git", "git archive --format=zip", "curl --proto '=https'", "X-Atlassian-Token: no-check",
     '--form "file=@$file"', "/rest/api/3/issue/$issue/attachments",
   ]) expect(readme).toContain(phrase);
+});
+
+test("S24 README pins the dry run, comparison and Bitbucket guidance", () => {
+  const lines = readme.split("\n");
+  expect(lines[8]).toContain("A dry run builds both ZIPs in memory and prints their names, sizes and SHA-256 values without a request.");
+  expect(lines[18]).toBe("The step runs `git archive` against the local objects with archive exclusions and file conversions disabled. It refuses either ZIP over 20 MiB before contacting Jira. It lists attachments, reads an attachment that carries the name of one of its files, and adds files; it changes and deletes nothing. If the work item already has an attachment with a file's name, the step compares it with its own file by size and SHA-256: if they are the same it says so and skips the file, which makes a retry after a partial upload possible; if they differ it stops and uploads nothing. Remove the other attachment or use a fresh `--name`, then run the step again. The step prints the SHA-256 of each file it builds, so that you can compare it with the hashes in the acceptance record.");
+  expect(lines[27]).toBe("- Adapt [bitbucket-pipelines.yml](bitbucket-pipelines.yml) at the repository root for Bitbucket Cloud. Set all three as secured repository variables. The pipeline uses the merge base with the destination branch and the source commit and reads the script from the destination branch. On Bitbucket a branch can change the pipeline file itself, so these variables are within reach of every branch that may open a pull request; where that is not acceptable, keep them in a deployment environment that only trusted branches may use and name it in the step, or run the step on the destination branch after the merge.");
 });
 
 test("A7 GitHub pull request uses base, head, branch key and repository secrets", () => {
@@ -395,7 +516,15 @@ test("A7 Bitbucket pull request uses merge base, source commit, branch key and s
   expect(script).toContain('issue=$(printf \'%s\\n\' "$BITBUCKET_BRANCH" | grep -Eo \'[A-Z][A-Z0-9_]*-[0-9]+\'');
   expect(script).toContain('git fetch origin "refs/heads/$BITBUCKET_PR_DESTINATION_BRANCH"');
   expect(script).toContain('base=$(git merge-base FETCH_HEAD "$BITBUCKET_COMMIT")');
-  expect(script).toContain('node docs/pipeline/drift-gate-attach.mjs --before "$base" --after "$BITBUCKET_COMMIT" --issue "$issue"');
+  expect(script).toContain("# A branch can change this file itself. See docs/pipeline/README.md for where to keep the variables.");
+  expect(script.trimEnd().split("\n").slice(-5)).toEqual([
+    'git fetch origin "refs/heads/$BITBUCKET_PR_DESTINATION_BRANCH"',
+    'base=$(git merge-base FETCH_HEAD "$BITBUCKET_COMMIT")',
+    'tmp=$(mktemp -d)',
+    'git show "FETCH_HEAD:docs/pipeline/drift-gate-attach.mjs" > "$tmp/drift-gate-attach.mjs"',
+    'node "$tmp/drift-gate-attach.mjs" --before "$base" --after "$BITBUCKET_COMMIT" --issue "$issue" --name "$BITBUCKET_REPO_SLUG"',
+  ]);
+  expect(read(bitbucket)).not.toMatch(/\bnode\s+.*docs\/pipeline\/drift-gate-attach\.mjs/);
 });
 
 test("A8 A9 pipeline guidance closes the archive section with the testing boundary", () => {

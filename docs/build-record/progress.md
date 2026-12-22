@@ -3050,3 +3050,130 @@ Branch `fix/reality-check-2026-12`, uncommitted. Source: the reference's working
 - **Submission checklist** (`docs/submission/checklist.md`): the installation link, the public video,
   the public place of the sample pairs, the rehearsal date and the production version are filled in.
   Two rows stay open.
+
+## 2026-12-22 - Marketplace edition: deployed, walked and submitted for listing
+
+- **Decision.** The publisher keeps the Jira-only Marketplace edition in the submission. What follows
+  was done on 22 December 2026, after the second rehearsal pass.
+- **Branch.** `feat/submission` was merged into `marketplace`. One conflict, an import line in
+  `test/docs/submission.test.ts`, was resolved to the side of `feat/submission`. On the branch the type
+  check, the lint and the byte check were clean, 15,587 tests in 61 files passed, and `forge lint`
+  reported no issues.
+- **Deployment.** The copy (app id `23d2d8b1-3965-49df-8c66-a4a6331163a3`) was deployed to its
+  production environment as version 2.0.0. The edition installed by link (app id
+  `27292065-3eeb-4fe6-b8ef-c22818f9ccb4`, production 2.1.0) was not deployed again.
+- **Walk.** The copy was installed with Atlassian's command-line tool in Jira on the demo site, with
+  the manifest's two scopes, and walked once in a new company-managed space "Marketplace Edition
+  Check" (key MEC), so that the space of the rehearsal stayed as pass 2 left it. Seen: the transition
+  to Done was refused before any run ("Drift Gate: no acceptance run yet. Open the Drift Gate panel on
+  this work item and start a run.") and while the gate was blocked, and went through after clearing.
+  The demo gave 6 FAIL, 3 REVIEW and 2 PASS in step 1, carried one approval over into step 2 and read
+  "CLEARED" after three approvals. The acceptance record was attached as a Markdown file, with the
+  line "Confluence is not connected to this app. The record is attached to the work item as a Markdown
+  file." A run on the real-code pair gave 0 FAIL, 3 REVIEW and 16 PASS, and the person who started it
+  could not decide ("Independent approval is on: the person who started the run cannot decide on it.").
+- **Deviation in the walk.** The rule was put on the transition through Jira's REST interface, not
+  through the workflow editor's dialog: with both editions installed on one site the dialog lists the
+  rule twice with no mark. A site that installs from the listing has one installation.
+- **Not walked on the copy.** The Rovo agent, the tools for MCP clients and the space settings page.
+- **Listing.** The publisher made the Developer Space public and submitted the listing for Atlassian's
+  approval: free, Jira Cloud only, licence type "Commercial - no charge", the app's own terms of use,
+  and "App stores personal data: No" by the form's own rule for apps that store account IDs only.
+  Review ticket: https://ecosystem.atlassian.net/browse/ECOHELP-201450
+- **Decision: the listing's name.** The listing is called "Drift Gate". The app's name inside Jira and
+  in the developer console stays "Drift Gate for ABAP" in both editions.
+- **Deviation in the listing's text.** The form limits the description to 1,000 characters. A short
+  form of 950 characters went in; every sentence of it comes from the approved description, and one
+  opening was shortened. `docs/submission/marketplace.md` on the branch `marketplace` still holds the
+  long description and the earlier name; it follows after the submission.
+- **After the submission.** The developer console shows "Listing status: Submitted" for the copy and
+  "Not currently listed on Marketplace." for the edition installed by link, whose installation link
+  still opens the installation page. The copy's own installation link is gone since the submission,
+  as Atlassian's documentation says.
+- **Texts.** The setup guide said that the free edition is in the Atlassian Marketplace. It now says
+  that the edition was submitted for listing and is in review, and it names the listing. The
+  submission checklist has the ticket's link and the third bonus prize, and the Devpost text names
+  that prize.
+
+## 2026-12-22 - Submitted on Devpost
+
+- **Submission.** The publisher submitted the project to Codegeist 2026 on 22 December 2026 at about
+  16:15 CET; the form closed at 21:00 CET. Project page:
+  https://devpost.com/software/drift-gate-for-abap. After the submission Devpost showed "SUBMITTED"
+  and "5/5 steps done".
+- **What the form holds.** Read back from the form and from the public page after the submission.
+  Submitter type: Individual. Category: "Apps for Specialized Industries". Bonus prize: "Best app
+  with Atlassian MCP". The form's list takes one bonus prize; the Devpost text still names three as
+  targets, and the review ticket https://ecosystem.atlassian.net/browse/ECOHELP-201450 stands in the
+  form's own field for the Marketplace prize. App id: `27292065-3eeb-4fe6-b8ef-c22818f9ccb4`, with
+  the installation link of the edition installed by link. Video: https://youtu.be/h1LWROHNgA8. Start
+  date: 21 November 2026, the day of this repository's first commit. To the question whether the
+  project is new or existed before 27 October 2026 the answer is "New": the project is the Forge
+  app, and the Python tool whose engine it ports was private and unpublished. The Devpost text says
+  what existed, under "Built before the event". The three "Try it out" links lead to the guide and
+  the samples on the publisher's site, because the installation link was too long for that field.
+  The testing instructions are nine steps taken from the setup guide. The gallery has fourteen
+  pictures with captions, made from the guide's pictures.
+- **Devpost text.** The submitted text has twelve sections and 1,478 words. Devpost's form asks for
+  what was learned and for the challenges, and its template has seven headings. On the day of the
+  submission the text therefore gained three sections, "Challenges we ran into", "Accomplishments
+  that we're proud of" and "What we learned", and its section "What's next" got the template's
+  heading "What's next for Drift Gate for ABAP". `docs/submission/devpost.md` is the submitted text
+  with a line break at its end: its SHA-256,
+  `100712f579fc90f1ac1a9e19319cb3a66c9ec5cac67cf3d163f6fe0a9316c474`, was compared with the text in
+  the form's field after the submission.
+- **Outside test.** Earlier on 22 December 2026 the publisher installed the edition installed by
+  link through the installation link, with a second Atlassian account, on a new free Jira site.
+  Seen there: the panel with its form and the notice that the work item has no .zip attachment yet;
+  demo step 1 with "11 object(s): 6 FAIL · 3 REVIEW · 2 PASS"; an approval; the workflow rule added
+  to the transition to Done; the move to Done refused with "Drift Gate: blocked — 6 failed, 0
+  rejected, 2 open review(s). Open the Drift Gate panel on this work item." Jira's own heading over
+  that message read "We couldn't move your work item" on that site; the guide and two of its
+  pictures show "Transition failed", as seen on the demo site. Why the two sites differ was not
+  looked into. Not tested there: an approval by a second person, and a user who may only view. The
+  sentence on a second Atlassian account in "Accomplishments that we're proud of" rests on this
+  test.
+- **An account from outside this repository.** The sentence in "What we learned" on an earlier
+  generator, which passed 1,681 unit tests while the code it generated had syntax errors, is the
+  publisher's account of a review of another tool of the publisher's toolkit on 2 July 2026. That
+  review is not part of this repository.
+- **Guide pictures.** Commit `707a3b0` added five pictures to the setup guide: the installation
+  dialog, the settings page, the "Add rule" dialog, the form with two sample archives and the tools
+  setting in Atlassian Administration. The guide says which pictures are from 22 December 2026.
+- **Freeze.** On 22 December 2026 at 15:05 CET the tag `v1.0.0-codegeist` was set on commit
+  `707a3b0`, and `main` was moved to the same commit. On that commit the type check, the lint and
+  the byte check were clean, 15,599 tests in 60 files passed, and `forge lint` reported no issues.
+- **Pipeline step after the freeze.** An automated security review of the pushed repository named
+  two points in the optional pipeline step. The step skipped an upload when the work item already
+  had an attachment of the same name and size, and the Bitbucket sample ran the script of the pull
+  request's checkout while the token was in the environment. Both were true, and the step's README
+  warned of both. The publisher decided to fix them the same day, before the submission.
+  Commit `78b6e91`: the step skips a file only when the attachment on the work item has the same
+  size and SHA-256, read from the same site without following a redirect, and stops before any
+  upload when one differs; it prints the SHA-256 of each archive; the Bitbucket sample runs the
+  script of the destination branch. The app's code did not change, and the production app 2.1.0 was
+  not deployed again. On that commit the type check, the lint and the byte check were clean, 15,612
+  tests in 60 files passed, and `forge lint` reported no issues. The step's request for an
+  attachment's content has only met the tests' stand-in for Jira. The tag `v1.0.1-codegeist` marks
+  commit `78b6e91`, the state of the repository at the submission.
+- **Not done.** The pipeline step has not run against a live Jira site. The branch `marketplace`
+  does not have the commits after its last merge.
+
+## 2026-12-22 - Apache License 2.0
+
+After the submission the publisher decided to license this repository under the Apache License,
+Version 2.0. Until then it carried no licence, so all rights were reserved.
+
+- **Why this licence.** It is permissive like MIT, it grants patent rights explicitly, and it gives
+  no right to use the product's name. The GPL family was ruled out because the app builds on
+  Atlassian's `@forge/*` packages, which carry no open-source licence.
+- **Third-party texts.** `THIRD_PARTY_LICENSES.md` named the origins but the repository did not hold
+  the licence texts. The folder `licenses` now holds those of CPython 3.12.13, zlib 1.2.12, Expat
+  2.7.4 and abapGit, copied from the projects' own repositories. Expat, `xml.etree.ElementTree` and
+  the abapGit samples were not in the table before.
+- **Samples.** The second synthetic wave comes under the same licence. Its earlier note allowed use
+  only for trying and evaluating the app.
+- **What stays closed.** The Python reference is not public, so only the publisher can record the
+  corpus again. The recorded corpus is part of this repository.
+- **Unchanged.** No file under `src` changed, the app was not deployed again, and the submitted text
+  and the tags `v1.0.0-codegeist` and `v1.0.1-codegeist` stay as they are.

@@ -4,7 +4,7 @@
 
 Use [second-wave-old.zip](second-wave-old.zip) as the before archive and [second-wave-new.zip](second-wave-new.zip) as the after archive. Both abapGit archives contain the three objects listed below. They contain synthetic ABAP written for Drift Gate and are the entrant's own work.
 
-Licence: you may use, copy and modify these files to try and evaluate the app.
+Licence: [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
 
 Expected wave verdict: **FAIL**.
 In the panel: "BLOCKED" with "Blocked: 2 object(s) failed. Correct the code and run again." and "3 object(s): 2 FAIL · 0 REVIEW · 1 PASS".
