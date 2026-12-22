@@ -3033,3 +3033,20 @@ Branch `fix/reality-check-2026-12`, uncommitted. Source: the reference's working
   `test/app/record-page.test.ts` (cause shown: with the previous bundled demo the digest was the previous pin).
 - Parked: `test/engine/align.test.ts` replays `moved_index_build` on `_hashes` only; `_production_hashes` is not
   compared against the corpus.
+
+## 2026-12-22 - Second rehearsal pass and the submission checklist
+
+- **Rehearsal pass 2** (`docs/submission/rehearsal.md`, the section of 2026-12-22): the production app was
+  uninstalled and installed again through the installation link, and the setup guide was followed. All
+  ten rows are ok.
+- **What the pass found.** An uninstall removes the stored runs and leaves the work items' `aiGate`
+  property, the attached records and the record pages in place. The workflow rule stays on its
+  transition. A stale "cleared" property does not open the gate: the rule asks the app, which has no
+  run. After a new installation the MCP tools are off until an admin turns them on. The link's dialog
+  refuses a site that still has the development installation; that one was uninstalled for the pass.
+- **Two statements follow the pass.** The setup guide no longer says that the later way of connecting
+  Confluence was not walked. The privacy statement no longer says that it was not checked whether
+  `aiGate` stays after an uninstall.
+- **Submission checklist** (`docs/submission/checklist.md`): the installation link, the public video,
+  the public place of the sample pairs, the rehearsal date and the production version are filled in.
+  Two rows stay open.

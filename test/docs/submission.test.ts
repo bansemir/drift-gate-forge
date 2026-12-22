@@ -191,6 +191,21 @@ function section(md: string, heading: string) {
   return md.split(/^## /m).find((part) => part.startsWith(heading + "\n"))!.slice(heading.length).trim();
 }
 
+const confluenceStep =
+  "1. A site admin connects Confluence to the app: when installing it, with the box \"Confluence\" in the installation " +
+  "dialog, or later under Atlassian Administration > Apps > Sites > your site > \"Connected apps\" > \"Drift Gate for " +
+  "ABAP\" > \"View app details\" > \"Manage connections\". The publisher connected Confluence the later way on 22 December " +
+  "2026 and saw the box in the dialog without ticking it. The app's permissions already include the Confluence ones " +
+  "(see Install).";
+
+function checkConfluenceStep(connect: string) {
+  expect(connect.match(/^1\. .*$/gm)).toEqual([confluenceStep]);
+  expect(connect).toContain(confluenceStep + "\n   - Expected:");
+  const step = connect.split("\n2. ")[0]!;
+  expect(step).not.toContain("has not walked it");
+  expect(step).not.toContain("taken from Atlassian's documentation");
+}
+
 function checkMcpSwitch(step: string) {
   expect(step).toMatch(/Atlassian Administration.*Apps > Sites > your site/);
   expect(step).toMatch(/Details["\u201d] tab.*TOOLS.*confirm with.*Enable/);
@@ -326,11 +341,7 @@ describe("setup guide", () => {
   test("identifies Confluence admins, the documented path and the repeat attachment button", () => {
     const md = guide();
     const connect = section(md, "Connect Confluence (optional)");
-    expect(connect).toContain(
-      '1. A site admin connects Confluence to the app, when installing it or later under Atlassian Administration > Apps > Sites > your site > "Connected apps" > "Drift Gate for ABAP". ' +
-      "This path is taken from Atlassian's documentation; the publisher connected Confluence with Atlassian's command-line tool (`forge install -p Confluence`) " +
-      "on its development installation and has not walked it. The app's permissions already include the Confluence ones (see Install).\n   - Expected:",
-    );
+    checkConfluenceStep(connect);
     expect(connect).toContain('chooses a Confluence space under "Confluence space for the acceptance record"');
     expect(connect).toContain('"You may not create pages in this space."');
     expect(connect).toContain('"No space: the record is the Markdown file alone"');
@@ -340,6 +351,17 @@ describe("setup guide", () => {
       expect(part).toContain("In a Confluence space with restricted access, a Confluence space admin must give the app permission to add pages there");
       expect(part.replace(/"[^"]*"/g, "")).not.toMatch(/(?<!Confluence )\bspaces?\b/);
     }
+  });
+
+  test("rejects the old Confluence instructions", () => {
+    const oldStep =
+      "1. A site admin connects Confluence to the app, when installing it or later under Atlassian Administration > Apps > " +
+      "Sites > your site > \"Connected apps\" > \"Drift Gate for ABAP\". This path is taken from Atlassian's documentation; " +
+      "the publisher connected Confluence with Atlassian's command-line tool (`forge install -p Confluence`) on its " +
+      "development installation and has not walked it. The app's permissions already include the Confluence ones (see " +
+      "Install).";
+    const changed = guide().replace(confluenceStep, oldStep);
+    expect(() => checkConfluenceStep(section(changed, "Connect Confluence (optional)"))).toThrow();
   });
 
   test("attributes MCP observations and explains account and answer limits", () => {
@@ -1644,28 +1666,162 @@ describe("German wording", () => {
   });
 });
 
+const rehearsal = readFileSync("docs/submission/rehearsal.md", "utf8");
+const passes = rehearsal.split(/(?=^## )/m);
+const passTwo = passes.find((part) => part.startsWith("## 2026-12-22")) ?? "";
+
+describe("second rehearsal", () => {
+  test.each([
+    {
+      file: "docs/submission/rehearsal.md",
+      original: "5c8faf02c300bc7706770ef19e2032443240de21808bc892589286a0ebed8064",
+      entry: "2011f0db7df7cc858b56c9e0ec876f9a1f45ba7f4018d5bb72bc62fa1a5a9a53",
+    },
+    {
+      file: "docs/build-record/progress.md",
+      original: "a19758518b84bf270eae75ea8210e83681a04071c1fcada27305486ecf76d5ee",
+      entry: "86067aef232b3f99f7748f45f27e8e6160fb9b9c192ead600563398c0ca28506",
+    },
+  ])("$file preserves the original, one blank line and the approved entry", ({ file, original, entry }) => {
+    const bytes = readFileSync(file);
+    const separator = bytes.indexOf("\n## 2026-12-22");
+    expect(separator).toBeGreaterThan(0);
+    expect(createHash("sha256").update(bytes.subarray(0, separator)).digest("hex")).toBe(original);
+    expect(createHash("sha256").update(bytes.subarray(separator + 1)).digest("hex")).toBe(entry);
+  });
+
+  function firstTable(pass: string) {
+    const table = pass.split("\n\n").find((paragraph) => paragraph.startsWith("|"))!;
+    const [header, divider, ...rows] = table.split("\n");
+    expect(divider).toBe("|---|---|---|---|");
+    expect(rows).toHaveLength(10);
+    const cells = rows.map((row) => {
+      expect(row).toMatch(/^\| [^|]+ \| [^|]+ \| [^|]+ \| [^|]+ \|$/);
+      return row.slice(2, -2).split(" | ");
+    });
+    return { header, rows: cells };
+  }
+
+  const first = passes.find((part) => part.startsWith("## 2026-12-20 \u2014 pass 1:"))!;
+  function checkPass(pass: string) {
+    const baseline = firstTable(first);
+    const current = firstTable(pass);
+    expect(baseline.header).toBe("| # | Check | Expected | Seen |");
+    expect(current.header).toBe(baseline.header);
+    current.rows.forEach((cells, index) => {
+      expect(cells[0]).toBe(String(index + 1));
+      expect(cells.slice(0, 3)).toEqual(baseline.rows[index]!.slice(0, 3));
+      expect(cells[3]).toMatch(/^\*\*ok\.\*\*/);
+    });
+  }
+
+  test("pass 2 records ok for all ten checks from pass 1", () => {
+    expect(passTwo.split("\n")[0]).toMatch(/^## 2026-12-22 .*pass 2:.*production 2\.1\.0$/);
+    checkPass(passTwo);
+  });
+
+  test.each([
+    ["nine rows", passTwo.replace(/^\| 10 \| .*$/m, "")],
+    ["an open row", passTwo.replace("**ok.**", "**open.**")],
+    ["a changed check", passTwo.replace("| Run the demo |", "| Skip the demo |")],
+  ])("rejects pass 2 with %s", (_, changed) => {
+    expect(() => checkPass(changed)).toThrow();
+  });
+
+  const privacy = readFileSync("docs/legal/privacy.md", "utf8");
+  const property =
+    "Jira stores the `aiGate` property on the work item. It stays there after uninstallation, with the value it had; the " +
+    "publisher saw this on 22 December 2026. It contains no personal data.";
+
+  function checkPrivacy(text: string) {
+    expect(text.split("\n\n")).toContain(property);
+    expect(text).not.toContain("has not checked whether it remains");
+  }
+
+  test("privacy records the retained aiGate value", () => {
+    checkPrivacy(privacy);
+  });
+
+  test("rejects the old privacy statement about aiGate", () => {
+    const oldProperty =
+      "Jira stores the `aiGate` property on the work item, and the publisher has not checked whether it remains there " +
+      "after uninstallation. It contains no personal data.";
+    expect(() => checkPrivacy(privacy.replace(property, oldProperty))).toThrow();
+  });
+});
+
 describe("submission checklist", () => {
+  function parseChecklist(text: string) {
+    const rows = text.split(/\r?\n/).filter((line) => line.startsWith("|")).slice(2);
+    const items = new Map(rows.map((line) => {
+      const [, label, value] = line.split("|").map((cell) => cell.trim());
+      return [label, value];
+    }));
+    return { rows, items };
+  }
+
   const md = readFileSync("docs/submission/checklist.md", "utf8");
-  const rows = md.split(/\r?\n/).filter((line) => line.startsWith("|")).slice(2);
-  const items = new Map(rows.map((line) => {
-    const [, label, value] = line.split("|").map((cell) => cell.trim());
-    return [label, value];
-  }));
+  const { rows, items } = parseChecklist(md);
+
+  function checkValues(text: string, pass = passTwo) {
+    const { items } = parseChecklist(text);
+    expect(items.get("Installation link from the developer console (Distribution \u2192 Sharing) opened in a private window and working"))
+      .toBe("ok on 22 December 2026: opened without a sign-in, then installed through it (rehearsal pass 2, row 1)");
+
+    const [heading, introduction] = pass.split("\n\n");
+    const date = heading!.match(/^## (\d{4}-\d{2}-\d{2}) /)![1]!;
+    const deployed = introduction!.match(/deployed on (\d{4}-\d{2}-\d{2})/)![1]!;
+    const version = heading!.match(/production (\d+\.\d+\.\d+)$/)![1]!;
+    const rehearsalDate = items.get('Rehearsal date on or after the last deployment with all rows "ok"')!;
+    const day = new Date(date).toLocaleDateString("en-GB", { dateStyle: "long", timeZone: "UTC" });
+    expect(Date.parse(date)).toBeGreaterThanOrEqual(Date.parse(deployed));
+    expect(rehearsalDate).toBe(day + " (pass 2)");
+    expect(rehearsalDate).toBe("22 December 2026 (pass 2)");
+    expect(items.get("Production version judges receive")).toBe(version);
+    expect(version).toBe("2.1.0");
+
+    const video = items.get("Public YouTube link and video length under five minutes")!;
+    const duration = video.match(/^https:\/\/youtu\.be\/[\w-]{11}, ((\d+) minutes and (\d+) seconds)$/);
+    expect(duration).not.toBeNull();
+    expect(Number(duration![2]) * 60 + Number(duration![3])).toBeLessThan(300);
+    const intro = readFileSync("docs/submission/video-script.md", "utf8").split("\n\n")[1]!;
+    expect(intro.match(/^The video is (.+?) long\b/)?.[1]).toBe(duration![1]);
+    expect(video).toBe("https://youtu.be/h1LWROHNgA8, 2 minutes and 24 seconds");
+
+    const start = section(readFileSync("README.md", "utf8"), "Where to start");
+    const base = start.match(/https:\/\/[^\s>)]+/)![0];
+    const location = items.get("Public location of the sample pairs");
+    expect(location).toBe(base + "samples/");
+    expect(location).toBe("https://bansemir.net/drift-gate/samples/");
+    for (const label of [
+      "Devpost's written answer about third-party names filed in `docs/build-record/progress.md`",
+      "Marketplace review-ticket link, if submitted",
+    ]) expect(items.get(label), label).toBe("OPEN");
+  }
 
   test("has one nonempty value per check and keeps external details OPEN", () => {
     expect(rows).toHaveLength(16);
     expect(items.size).toBe(rows.length);
     for (const row of rows) expect(row).toMatch(/^\| [^|]+ \| [^|\s][^|]* \|$/);
-    for (const label of [
-      "Installation link from the developer console (Distribution \u2192 Sharing) opened in a private window and working",
-      "Public YouTube link and video length under five minutes",
-      "Public location of the sample pairs",
-      "Devpost's written answer about third-party names filed in `docs/build-record/progress.md`",
-      "Marketplace review-ticket link, if submitted",
-      'Rehearsal date on or after the last deployment with all rows "ok"',
-      "Production version judges receive",
-    ]) expect(items.get(label), label).toBe("OPEN");
+    expect(rows).toEqual([...items].map(([label, value]) => `| ${label} | ${value} |`));
+    checkValues(md);
     expect(items.get("Final app name in the developer console")).toBe("Drift Gate for ABAP");
+  });
+
+  test("rejects a deployment after the recorded pass", () => {
+    const changed = passTwo.replace("deployed on 2026-12-20", "deployed on 2026-12-23");
+    expect(() => checkValues(md, changed)).toThrow();
+  });
+
+  test.each([
+    ["a rehearsal before deployment", md.replace("22 December 2026 (pass 2)", "19 December 2026 (pass 2)")],
+    ["an older version", md.replace("2.1.0", "2.0.0")],
+    ["a five-minute video", md.replace("2 minutes and 24 seconds", "5 minutes and 0 seconds")],
+    ["a duration unlike the script", md.replace("2 minutes and 24 seconds", "2 minutes and 23 seconds")],
+    ["a filled third-party answer", md.replace("| OPEN |", "| filed |")],
+    ["a filled review ticket", md.replace("if submitted | OPEN", "if submitted | filed")],
+  ])("rejects %s", (_, changed) => {
+    expect(() => checkValues(changed)).toThrow();
   });
 
   test("fills the ID, category, prize write-ups, copy sources, sample links and MCP reminder", () => {

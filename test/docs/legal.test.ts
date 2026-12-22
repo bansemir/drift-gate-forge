@@ -43,7 +43,7 @@ function checkLength(text: string, limit: number) {
 
 describe("Reviewed drafts", () => {
   test.each([
-    ["privacy", "704f16fa16d0c1187cbd00b180ecaa0528803daf18ec354c903637475a0dc2ad"],
+    ["privacy", "809911ddd0b27bc21a29c6579039359c003944467a194b6fc10f0d6acfa1f6ce"],
     ["terms", "6183a19a319d32c2711dcad44e4c3676f770be262f6663a2e5e3133f128a1acb"],
   ])("%s matches the reviewed file including its draft comment", (name, digest) => {
     const bytes = readFileSync("docs/legal/" + name + ".md");

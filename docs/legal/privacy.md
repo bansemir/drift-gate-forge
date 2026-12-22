@@ -103,7 +103,7 @@ If you already reinstalled, data in the replacement installation will not carry 
 
 Acceptance records attached to Jira work items and record pages in Confluence are your site's content. They stay there after uninstallation until you delete them in Jira or Confluence.
 
-Jira stores the `aiGate` property on the work item, and the publisher has not checked whether it remains there after uninstallation. It contains no personal data.
+Jira stores the `aiGate` property on the work item. It stays there after uninstallation, with the value it had; the publisher saw this on 22 December 2026. It contains no personal data.
 
 The publisher deletes messages you send as soon as the matter is settled unless the law requires the publisher to keep them. Atlassian keeps technical logs for its own retention periods.
 

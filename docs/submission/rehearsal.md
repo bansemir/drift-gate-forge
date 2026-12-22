@@ -143,3 +143,61 @@ and the commit, including files that are no ABAP objects (documentation, scripts
   that the object files sit outside the starting folder, and lists no object.
 - Files outside the starting folder (documentation, images, licence) are not listed and not read.
   They are part of the archive, so they count towards its size and file limits.
+
+## 2026-12-22 — pass 2: uninstalled and installed through the link, production 2.1.0
+
+**What was rehearsed.** The production app, version 2.1.0 (deployed on 2026-12-20; nothing was
+deployed since), was uninstalled from `one-atlas-ctzy.atlassian.net` and installed again through the
+installation link, opened from the install step of the setup guide on the website. The guide was then
+followed in the space "Submission Rehearsal" (key SR) of pass 1, on 22 December 2026 between 07:22
+and 08:04 CET. Confluence was left out at installation and connected afterwards. One account did
+everything: it is a site admin, a Jira admin and the space's admin.
+
+**Before the installation.** Jira's page "Manage apps" no longer lists apps. It reads "App management
+has moved to Administration" and has a button "Take me there", which opens Atlassian Administration,
+"Connected apps". There the app was one row that opened into two installations, one marked "DEV" and
+one without a mark. "View app details" of the one without a mark showed version 2.1.0, "Installed on
+Dec 20, 2026", the connections "Jira Apps" (Required) and "Confluence", and the button "Uninstall".
+With that installation uninstalled and the development installation still on the site, the link's
+dialog refused the site: "App already installed on this site", beside Jira and beside Confluence
+"Installation already exists on this product", and "Install" was disabled. The development
+installation was uninstalled as well, and the dialog then offered the site. A site that never had the
+app is not affected.
+
+| # | Check | Expected | Seen |
+|---|---|---|---|
+| 1 | Install through the installation link | App appears in Jira; no error; scopes listed match the manifest | **ok.** The link opens Atlassian's page "Drift Gate for ABAP", "For Jira, Confluence", with "Get app" and six entries under "Permissions": "View Jira issue data", "Create and manage issues", "Search Confluence content and space summaries", "View spaces", "View pages", "Create and update pages". They are the manifest's six scopes; `offline_access` is not listed. "Get app" opens "Install 'Drift Gate for ABAP'": the site is chosen from a list ("This only lists sites that you are an admin of."), "This app will be installed on" Jira, and an unticked box "Confluence" stands under "Select any additional Atlassian apps that you would like to connect this app to". Installed with the box unticked; no error. `forge install list` afterwards: one installation, production, the site, Jira, up to date |
+| 2 | Open a work item in a company-managed project | Panel shows the empty state with the demo-run button | **ok.** SR-6: the panel is not shown at first; "View app actions" offers "Drift Gate" and "Add apps"; the panel opens with a spinner for about ten seconds, then "NO RUN", "No acceptance run yet.", the line on the audit's limit, the form "Audit two attachments", the section "Try it with the demo". No consent prompt appeared: the account had given its consent before the uninstall. Space settings > Apps > "Drift Gate": "Drift Gate settings", "Independent approval" and "Allow demo runs" both on, no choice of a Confluence space |
+| 3 | Run the demo | Result within 60 seconds; wave verdict and per-object verdicts equal the corpus record | **ok.** New work item SR-17. "Run the demo (step 1: the AI change)": "The audit is running.", the result after 5 seconds: "BLOCKED", "Blocked: 6 object(s) failed. Correct the code and run again.", "DEMO", "Demo step 1", "Demo data: bundled sample archives, not your code.", "11 object(s): 6 FAIL · 3 REVIEW · 2 PASS". FAIL rows first (`ZCL_PM_AUTH`, `ZCL_PM_COST_CALC`, `ZCL_PM_NOTIF`, `ZCL_PM_ORDER_MGR`, `ZPM_CORE`, `Z_PM_AGING_REPORT`), then REVIEW (`ZCL_PM_AUTHCHECK`, `ZCL_PM_LOCK_MGR`, `ZCL_PM_UTIL`), then PASS (`ZCL_PM_CLEAN`, `ZIF_PM_TYPES`) |
+| 4 | Open a FAIL object and a REVIEW object | Findings with rule id, title, location and both excerpts | **ok.** `ZCL_PM_AUTH`: "FAIL", tabs "Findings", "History", "Context"; `DR-AUTH-001`, "AUTHORITY-CHECK removed", `zcl_pm_auth.clas.abap, line 18`, the removed statement under "Before", no "After", "Documentation:", and "Only REVIEW objects are decided. A FAIL is resolved by a new run with corrected code." `ZCL_PM_COST_CALC`: `DR-SUP-001`, "New check suppression added", the same statement under "Before" and "After", with `"#EC CI_NOORDER` added. `ZCL_PM_ORDER_MGR`: `DR-DB-002` with `AND werks = @iv_werks`, `zcl_pm_order_mgr.clas.abap, line 21`. `ZCL_PM_UTIL`: "REVIEW", `DR-AUTH-001` and `DR-HYG-002`, "Comment (optional)", "Approve" and "Reject" |
+| 5 | Approve every REVIEW object | Each decision shows who and when; the demo run allows the same person | **ok.** "Decision recorded for ZCL_PM_UTIL: APPROVED."; a moment later the row shows "APPROVED" and "self-approval"; the gate stays "BLOCKED". Demo step 2, result after 5 seconds: "Blocked: 2 review(s) waiting for a decision.", "Demo step 2", "11 object(s): 0 FAIL · 3 REVIEW · 8 PASS"; `ZCL_PM_UTIL` reads "carried over from run 95df848f" (the first eight characters of step 1's run id), "APPROVED", "self-approval". `ZCL_PM_LOCK_MGR` (`DR-LCK-001`) approved: "Blocked: 1 review(s) waiting for a decision." `ZCL_PM_AUTHCHECK` (`DR-OBJ-002`, "New object — no old state to compare") approved: "CLEARED", "Cleared: every object passed or was approved." Who and when was read in the record: its table "Decisions" lists the three decisions with the person's account id and the time in UTC |
+| 6 | Try the gated transition before and after clearing | Blocked with a message naming the open items; allowed after | **ok.** The rule was not added again: after the uninstall and the new installation it is still on the workflow's transition to Done. Before any approval the transition of SR-17 to Done is refused with "Drift Gate: blocked — 6 failed, 0 rejected, 3 open review(s). Open the Drift Gate panel on this work item."; the status stays Backlog. After the gate is cleared the transition goes through; status Done. Both were tried through Jira's interface for transitions (REST), not by a click |
+| 7 | Create the record | Markdown attached to the work item, Confluence page linked | **ok.** Without Confluence: "Confluence is not connected to this app. The record is attached to the work item as a Markdown file."; "Attach the acceptance record": after 5 seconds "The acceptance record is attached to this work item.", "Attached record:" `drift-gate-record-c01bad62.md` (9,400 bytes, author "Drift Gate for ABAP"; "Record version: 1", its digest, "Previous record digest: none, this is the first version"; the carried decision's note with step 1's full run id); the button then reads "Attach a new record". With Confluence connected afterwards (see below): "Record page in Confluence:" with "Open the page", which leads to "Drift Gate record — SR-17 — wave — c01bad62" in the Confluence space "Drift Gate records"; the work item links to the page. A second "Attach a new record" writes version 2 of the same page; the attached files are record versions 2 and 3 |
+| 8 | Ask the Rovo agent the first conversation starter | An answer that cites rule ids and contains no source code | **ok.** On SR-7 after the real-code run of row 9: "Ask Rovo", "Change agent", "Switch to another agent", "Drift Gate" typed into the search, the agent "Drift Gate" chosen. Three starters: "Explain rule DR-AUTH-001", "Which objects still need a decision?", "Why is this work item blocked?". The answer to the third after about 24 seconds: three objects with a REVIEW verdict wait for a person's decision, there is no FAIL object; `DR-DB-005` and `DR-LCK-001` with files and lines for the three classes; "Only a person can approve or reject these findings; I cannot change the status."; no source code. The agent did not ask to verify access |
+| 9 | Attach the second sample pair and run it | A result that differs from the demo; the approver rule blocks self-approval and says why | **ok.** SR-3, whose run of pass 1 was gone ("NO RUN") and whose two attachments were still there: `second-wave-old.zip` as before, `second-wave-new.zip` as after; result after 5 seconds: "BLOCKED", "Blocked: 2 object(s) failed. Correct the code and run again.", "3 object(s): 2 FAIL · 0 REVIEW · 1 PASS", no "DEMO". SR-7 with `real-code-old.zip` and `real-code-new.zip`: after 5 seconds "Blocked: 3 review(s) waiting for a decision.", "19 object(s): 0 FAIL · 3 REVIEW · 16 PASS", "18 changed · 0 new · 0 deleted · 0 unchanged · 1 not compared · 1 not audited". The panel says "Independent approval is on: the person who started a run cannot decide on its REVIEW objects; another person who may edit and transition the work item approves them. A project admin can switch independent approval off in the project settings."; "Details" of a REVIEW object has no "Approve" button and reads "Independent approval is on: the person who started the run cannot decide on it." |
+| 10 | Enable MCP access, connect an MCP client, call the single-object check | A verdict for the supplied source | **ok.** After the new installation the tools were off: a call of `gate-status` from the client that was connected in pass 1 was refused with "App ari:cloud:ecosystem::app/27292065-3eeb-4fe6-b8ef-c22818f9ccb4 is not allowed to expose its tools over the external MCP endpoint on this site. An admin must enable external MCP access for this app." After "Enable tools" on the app's "Details" tab, without a new sign-in of the client: `gate-status` for SR-7 answers blocked, `reviews_open`, 19 objects with 0 fail, 3 review, 16 pass; `check-object` with a three-line program whose AUTHORITY-CHECK is removed answers verdict fail, `DR-AUTH-001`, `zdemo.prog.abap` line 2 |
+
+**What an uninstall leaves behind** (read between the uninstall and the new installation, and after
+it):
+
+| What | Seen |
+|---|---|
+| Work items | All 16 work items of the space, their status unchanged |
+| The `aiGate` property | Still on the 14 work items that had it, with the same values (six cleared, eight blocked) |
+| Attachments | All 27, among them the six acceptance records; the links to the record pages in Confluence too |
+| Stored runs | Gone: SR-12, cleared and Done with a record before, shows "NO RUN" and "No acceptance run yet." after the new installation |
+| The workflow rule | Still on the transition (row 6) |
+| A stale `aiGate` | SR-8 carries "cleared" from before and has no run: its transition to Done is refused with "Drift Gate: no acceptance run yet. Open the Drift Gate panel on this work item and start a run." |
+| Settings | Both toggles on; no Confluence space chosen |
+| The MCP switch | Off (row 10) |
+
+**Confluence connected afterwards** (the guide's "Connect Confluence", the path "later"): in Atlassian
+Administration, "Connected apps", the app, "View app details", "Manage connections". `forge install
+list` then shows "Jira (required)" and "Confluence". On a work item the record section reads "No
+Confluence space is chosen for this project, so the record is the Markdown file alone. A project admin
+chooses a space in the project settings." The settings page shows "Confluence space for the acceptance
+record"; with "Drift Gate records (DGR)" chosen it answers "Saved: records go to the Confluence space
+Drift Gate records (DGR)."
+
+**Not walked in this pass.** Adding the rule in the workflow editor (it was still there), the bad
+inputs and the edge cases of pass 1, a team-managed space, and an approval by a second person.
