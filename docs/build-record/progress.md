@@ -3094,3 +3094,67 @@ Branch `fix/reality-check-2026-12`, uncommitted. Source: the reference's working
   that the edition was submitted for listing and is in review, and it names the listing. The
   submission checklist has the ticket's link and the third bonus prize, and the Devpost text names
   that prize.
+
+## 2026-12-22 - Submitted on Devpost
+
+- **Submission.** The publisher submitted the project to Codegeist 2026 on 22 December 2026 at about
+  16:15 CET; the form closed at 21:00 CET. Project page:
+  https://devpost.com/software/drift-gate-for-abap. After the submission Devpost showed "SUBMITTED"
+  and "5/5 steps done".
+- **What the form holds.** Read back from the form and from the public page after the submission.
+  Submitter type: Individual. Category: "Apps for Specialized Industries". Bonus prize: "Best app
+  with Atlassian MCP". The form's list takes one bonus prize; the Devpost text still names three as
+  targets, and the review ticket https://ecosystem.atlassian.net/browse/ECOHELP-201450 stands in the
+  form's own field for the Marketplace prize. App id: `27292065-3eeb-4fe6-b8ef-c22818f9ccb4`, with
+  the installation link of the edition installed by link. Video: https://youtu.be/h1LWROHNgA8. Start
+  date: 21 November 2026, the day of this repository's first commit. To the question whether the
+  project is new or existed before 27 October 2026 the answer is "New": the project is the Forge
+  app, and the Python tool whose engine it ports was private and unpublished. The Devpost text says
+  what existed, under "Built before the event". The three "Try it out" links lead to the guide and
+  the samples on the publisher's site, because the installation link was too long for that field.
+  The testing instructions are nine steps taken from the setup guide. The gallery has fourteen
+  pictures with captions, made from the guide's pictures.
+- **Devpost text.** The submitted text has twelve sections and 1,478 words. Devpost's form asks for
+  what was learned and for the challenges, and its template has seven headings. On the day of the
+  submission the text therefore gained three sections, "Challenges we ran into", "Accomplishments
+  that we're proud of" and "What we learned", and its section "What's next" got the template's
+  heading "What's next for Drift Gate for ABAP". `docs/submission/devpost.md` is the submitted text
+  with a line break at its end: its SHA-256,
+  `100712f579fc90f1ac1a9e19319cb3a66c9ec5cac67cf3d163f6fe0a9316c474`, was compared with the text in
+  the form's field after the submission.
+- **Outside test.** Earlier on 22 December 2026 the publisher installed the edition installed by
+  link through the installation link, with a second Atlassian account, on a new free Jira site.
+  Seen there: the panel with its form and the notice that the work item has no .zip attachment yet;
+  demo step 1 with "11 object(s): 6 FAIL · 3 REVIEW · 2 PASS"; an approval; the workflow rule added
+  to the transition to Done; the move to Done refused with "Drift Gate: blocked — 6 failed, 0
+  rejected, 2 open review(s). Open the Drift Gate panel on this work item." Jira's own heading over
+  that message read "We couldn't move your work item" on that site; the guide and two of its
+  pictures show "Transition failed", as seen on the demo site. Why the two sites differ was not
+  looked into. Not tested there: an approval by a second person, and a user who may only view. The
+  sentence on a second Atlassian account in "Accomplishments that we're proud of" rests on this
+  test.
+- **An account from outside this repository.** The sentence in "What we learned" on an earlier
+  generator, which passed 1,681 unit tests while the code it generated had syntax errors, is the
+  publisher's account of a review of another tool of the publisher's toolkit on 2 July 2026. That
+  review is not part of this repository.
+- **Guide pictures.** Commit `707a3b0` added five pictures to the setup guide: the installation
+  dialog, the settings page, the "Add rule" dialog, the form with two sample archives and the tools
+  setting in Atlassian Administration. The guide says which pictures are from 22 December 2026.
+- **Freeze.** On 22 December 2026 at 15:05 CET the tag `v1.0.0-codegeist` was set on commit
+  `707a3b0`, and `main` was moved to the same commit. On that commit the type check, the lint and
+  the byte check were clean, 15,599 tests in 60 files passed, and `forge lint` reported no issues.
+- **Pipeline step after the freeze.** An automated security review of the pushed repository named
+  two points in the optional pipeline step. The step skipped an upload when the work item already
+  had an attachment of the same name and size, and the Bitbucket sample ran the script of the pull
+  request's checkout while the token was in the environment. Both were true, and the step's README
+  warned of both. The publisher decided to fix them the same day, before the submission.
+  Commit `78b6e91`: the step skips a file only when the attachment on the work item has the same
+  size and SHA-256, read from the same site without following a redirect, and stops before any
+  upload when one differs; it prints the SHA-256 of each archive; the Bitbucket sample runs the
+  script of the destination branch. The app's code did not change, and the production app 2.1.0 was
+  not deployed again. On that commit the type check, the lint and the byte check were clean, 15,612
+  tests in 60 files passed, and `forge lint` reported no issues. The step's request for an
+  attachment's content has only met the tests' stand-in for Jira. The tag `v1.0.1-codegeist` marks
+  commit `78b6e91`, the state of the repository at the submission.
+- **Not done.** The pipeline step has not run against a live Jira site. The branch `marketplace`
+  does not have the commits after its last merge.

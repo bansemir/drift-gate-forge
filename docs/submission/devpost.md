@@ -52,7 +52,27 @@ I used AI coding agents with review gates. One agent implemented each task and a
 
 I used the Python engine as the reference. Parity is checked by replaying the reference's recorded calls against the port and comparing the results. At commit `3e41469`, 730 reference tests passed. The corpus contains 13,059 calls of 36 kinds. One recorded wave compares real open-source ABAP (an abapGit package under the MIT licence) before and after a rewrite by an AI coding agent, and the port and the reference give the same result.
 
-## What's next
+## Challenges we ran into
+
+The port had to behave exactly like the Python engine. Two regular expressions in the lexer, copied as text, matched differently in JavaScript, for example in what counts as whitespace. The recorded calls held no such characters, so the replay stayed green with either version. Hand-written tests now pin these cases, and a review compared both expressions on every Unicode code point.
+
+Forge was the second challenge. Its function ran the engine 3 to 6 times slower than my machine, and the platform ends a call after a fixed time. Archive runs therefore go through a queue. A run that never reports back counts as failed, so the gate stays closed. The single-object check accepts at most 100,000 characters per source.
+
+A security review of one commit found that an object's history listed work items the reader may not browse. The app now reads each work item as the user and shows only what Jira lets that user see.
+
+## Accomplishments that we're proud of
+
+The whole path works on a production installation: the panel, the workflow rule that blocks the transition, the acceptance record, the Confluence record page, the Rovo agent and seven MCP tools. A second Atlassian account installed the app through the link on a fresh Jira site and ran the demo, and the workflow rule refused the move to Done.
+
+The port gives the same result as the reference on all 13,059 recorded calls. The gate itself uses no LLM: the same two archives give the same verdict every time.
+
+## What we learned
+
+Drift Gate rests on one idea: the one who produces a change should not be the one who accepts it. Building it taught me the same for my own work. In an earlier tool of my SAP toolkit, a generator passed 1,681 unit tests while the code it generated had syntax errors. So here one agent implemented and another reviewed, and the port was compared with a reference it could not influence.
+
+I also learned that a replay shows only what was recorded. Differential runs on generated archives against the live reference now back the corpus. And I learned to measure on the platform itself, because timings on my machine said little about Forge.
+
+## What's next for Drift Gate for ABAP
 
 The remaining 13 rules in the catalogue are inactive, with 12 in phase 2 and 1 in phase 3. Two examples are “FOR ALL ENTRIES without initial-table guard” and “Leftover AI suggestion comments”.
 

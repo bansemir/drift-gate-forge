@@ -842,11 +842,22 @@ describe("setup guide pictures", () => {
   });
 });
 
+const newSections = ["Challenges we ran into", "Accomplishments that we're proud of", "What we learned"];
+const nextHeading = "What's next for Drift Gate for ABAP";
 const sections = [
   "Inspiration", "What it does", "How it works", "What already exists, and what this adds",
-  "Honest limits", "Built before the event", "How we built it", "What's next", "Category and bonus prizes",
+  "Honest limits", "Built before the event", "How we built it", ...newSections, nextHeading, "Category and bonus prizes",
 ];
 const devpost = () => readFileSync("docs/submission/devpost.md", "utf8");
+const wordCount = (text: string) => text.trim().split(/\s+/).length;
+const sha256 = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
+
+test.each([
+  ["README.md", "6d23c08ca89df0a5c79926b83e76c8e787ba4f304fddb70fd7ef0e77f7797cda"],
+  ["docs/submission/checklist.md", "b42009f70886d220140fac4a2c383ae4a6d4a1c5757b0c3da6c6b56d45d2021c"],
+])("preserves %s at submission", (file, digest) => {
+  expect(sha256(readFileSync(file))).toBe(digest);
+});
 
 const callCounts: Record<string, number> = JSON.parse(readFileSync("golden/MANIFEST.json", "utf8")).calls;
 const callTotal = Object.values(callCounts).reduce((sum, n) => sum + n, 0);
@@ -941,9 +952,13 @@ describe("Devpost text", () => {
 
   const voiceSample = "## How we built it\n\nI used the demo.";
 
-  test("uses one voice outside the nine headings", () => {
+  test("uses one voice outside the twelve headings", () => {
     checkVoice(md);
     checkVoice(voiceSample);
+  });
+
+  test("rejects we in the body of What we learned", () => {
+    expect(() => checkVoice(md.replace("I also learned", "Together we learned"))).toThrow();
   });
 
   test.each([
@@ -1007,17 +1022,45 @@ describe("Devpost text", () => {
   });
 
   test("rejects the old Bitbucket sentence even alongside the new one", () => {
-    const next = section(md, "What's next");
+    const next = section(md, nextHeading);
     expect(() => checkBitbucket(next.replace(bitbucket, oldBitbucket))).toThrow();
     expect(() => checkBitbucket(next + " " + oldBitbucket)).toThrow();
   });
 
-  test("has the nine sections in order and at most 1,100 words", () => {
-    const md = devpost();
-    const parts = md.split(/^ {0,3}##(?:[ \t]+|$)/m).slice(1);
+  function checkStory(text: string) {
+    expect(sha256(text)).toBe("100712f579fc90f1ac1a9e19319cb3a66c9ec5cac67cf3d163f6fe0a9316c474");
+  }
+
+  test("matches the submitted Devpost text byte for byte", () => {
+    checkStory(md);
+  });
+
+  test("rejects a one-character change to the submitted text", () => {
+    expect(() => checkStory(md.replace("The port had", "The Port had"))).toThrow();
+  });
+
+  function checkStructure(text: string) {
+    const parts = text.split(/^ {0,3}##(?:[ \t]+|$)/m).slice(1);
     expect(parts.map((part) => part.split("\n")[0]!.trim())).toEqual(sections);
     for (const part of parts) expect(part.split("\n").slice(1).join("").trim()).not.toBe("");
-    expect(md.trim().split(/\s+/).length).toBeLessThanOrEqual(1100);
+    expect(wordCount(text)).toBeLessThanOrEqual(1500);
+  }
+
+  test("has the twelve sections in order and at most 1,500 words", () => {
+    checkStructure(md);
+  });
+
+  test("rejects swapped sections, the old heading and an empty section", () => {
+    const changed = md.replace(/(## Challenges we ran into\n[\s\S]*?)(## Accomplishments [\s\S]*?)(?=## What we learned)/, "$2$1");
+    expect(() => checkStructure(changed)).toThrow();
+    expect(() => checkStructure(md.replace(nextHeading, "What's next"))).toThrow();
+    expect(() => checkStructure(md.replace(section(md, "What we learned"), ""))).toThrow();
+  });
+
+  test("accepts 1,500 words and rejects 1,501", () => {
+    const limit = md + "word ".repeat(1500 - wordCount(md));
+    checkStructure(limit);
+    expect(() => checkStructure(limit + "word")).toThrow();
   });
 
   test("matches both demo verdict summaries and the three named findings to the corpus", () => {
@@ -1107,6 +1150,38 @@ function checkClaim(row: string) {
 describe("Devpost claims", () => {
   const table = readFileSync("docs/submission/claims.md", "utf8").trim().split("\n").slice(2);
 
+  function checkAddedClaims(lines: string[]) {
+    const headings = lines.map((line) => line.split("|")[2]!.trim());
+    const before = headings.lastIndexOf("How we built it");
+    const after = headings.indexOf(nextHeading);
+    expect(before).toBeGreaterThanOrEqual(0);
+    for (const heading of newSections) expect(headings.slice(before + 1, after)).toContain(heading);
+    const added = lines.slice(before + 1, after);
+    expect(added).toHaveLength(18);
+    expect(sha256(added.join("\n") + "\n")).toBe("a741545f6d168baf8fde6058326aed175abe1d32e1165f7dc48d6575316128bb");
+  }
+
+  test("keeps the 18 submitted claims between How we built it and the future work", () => {
+    checkAddedClaims(table);
+    expect(table).toHaveLength(90);
+    expect(sha256(readFileSync("docs/submission/claims.md"))).toBe(
+      "3b2a2c500b37fb8927c8110a2c59e961d08ccbfac33367a63cac225958a9eebe",
+    );
+  });
+
+  test.each(newSections)("rejects a table without claims for %s", (heading) => {
+    expect(() => checkAddedClaims(table.filter((line) => !line.includes(`| ${heading} |`)))).toThrow();
+  });
+
+  test("rejects the old heading and missing evidence in a new section", () => {
+    const future = table.find((line) => line.includes(`| ${nextHeading} |`))!;
+    const challenge = table.find((line) => line.includes("| Challenges we ran into |"))!;
+    const old = future.replace(nextHeading, "What's next");
+    const missing = challenge.replace("README.md", "docs/missing-evidence.md");
+    expect(() => checkClaim(old)).toThrow();
+    expect(() => checkClaim(missing)).toThrow("docs/missing-evidence.md");
+  });
+
   function checkRows(lines: string[]) {
     const rows = lines.map((line) => line.split("|").map((cell) => cell.trim()));
 
@@ -1139,7 +1214,7 @@ describe("Devpost claims", () => {
       [preview, "`manifest.yml`", "jira:workflowValidator", "rovo:mcp", setup, "Known limits", "The workflow rule", "The tools for MCP clients"],
       [notice, setup, "Known limits", "The workflow rule"],
     ]);
-    between("Two examples are", "Connecting acceptance records", "What's next", [
+    between("Two examples are", "Connecting acceptance records", nextHeading, [
       [bitbucket, "`manifest.yml`", "no Bitbucket modules"],
     ]);
   }
@@ -1176,7 +1251,7 @@ describe("Devpost claims", () => {
   });
 
   test("matches What's next and its evidence to the inactive catalogue and missing integrations", () => {
-    const next = section(devpost(), "What's next");
+    const next = section(devpost(), nextHeading);
     expect(next).not.toMatch(/end[- ]to[- ]end|MCP/i);
     const catalogue = "src/engine/rules/data/drift_rules.json";
     const rules: { phase: string; rule_id: string; title_en: string }[] = JSON.parse(readFileSync(catalogue, "utf8")).rules;
@@ -1186,7 +1261,7 @@ describe("Devpost claims", () => {
     expect(moduleKeys.filter((key) => /^bitbucket/i.test(key))).toEqual([]);
     expect(next).toMatch(/Teamwork Graph .*future work/);
     const rows = readFileSync("docs/submission/claims.md", "utf8").split("\n")
-      .filter((line) => line.includes("| What's next |")).map((line) => line.split("|").map((cell) => cell.trim()));
+      .filter((line) => line.includes(`| ${nextHeading} |`)).map((line) => line.split("|").map((cell) => cell.trim()));
     expect(rows.map((row) => row[1]).join(" ")).toBe(next.replace(/\s+/g, " "));
     expect(rows).toHaveLength(4);
     for (const phase of ["2", "3"]) {
@@ -1737,6 +1812,7 @@ const passTwo = passes.find((part) => part.startsWith("## 2026-12-22")) ?? "";
 
 const progressFile = "docs/build-record/progress.md";
 const marketplaceSeparator = "\n## 2026-12-22 - Marketplace edition:";
+const submissionSeparator = "\n## 2026-12-22 - Submitted on Devpost";
 
 describe("second rehearsal", () => {
   const records = [
@@ -1760,8 +1836,13 @@ describe("second rehearsal", () => {
     if (file === progressFile) {
       end = bytes.indexOf(marketplaceSeparator);
       expect(end).toBeGreaterThan(separator);
-      expect(createHash("sha256").update(bytes.subarray(end + 1)).digest("hex")).toBe(
+      const submitted = bytes.indexOf(submissionSeparator);
+      expect(submitted).toBeGreaterThan(end);
+      expect(sha256(bytes.subarray(end + 1, submitted))).toBe(
         "283d74238852ffb30a17d6138984ad01c2056dac0302133fb48799365892cd1f",
+      );
+      expect(sha256(bytes.subarray(submitted + 1))).toBe(
+        "cc9d6ac75199bc06c0c168cb5a2a92eda18f6e2288f420ff9d70f33b589d3ed1",
       );
     }
     expect(createHash("sha256").update(bytes.subarray(separator + 1, end)).digest("hex")).toBe(entry);
@@ -1773,13 +1854,38 @@ describe("second rehearsal", () => {
 
   test.each([
     ["second rehearsal", "Two rows stay open."],
-    ["Marketplace", "ECOHELP-201450"],
+    ["Marketplace", "Listing status: Submitted"],
+    ["Devpost", "5/5 steps done"],
   ])("rejects a one-character change in the %s entry", (_, phrase) => {
     const bytes = readFileSync(progressFile);
     const offset = bytes.lastIndexOf(phrase);
     expect(offset).toBeGreaterThan(bytes.indexOf("\n## 2026-12-22"));
     bytes.write("X", offset);
     expect(() => checkRecord(bytes, records[1])).toThrow();
+  });
+
+  test("rejects a missing blank line before the submission", () => {
+    const changed = readFileSync(progressFile, "utf8").replace("\n" + submissionSeparator, submissionSeparator);
+    expect(() => checkRecord(Buffer.from(changed), records[1])).toThrow();
+  });
+
+  function checkSubmission(entry: string, story: string) {
+    expect(entry).toContain("https://devpost.com/software/drift-gate-for-abap.");
+    expect(story.match(/^## /gm)).toHaveLength(12);
+    expect(wordCount(story)).toBe(1478);
+    expect(entry).toContain(`The submitted text has twelve sections and ${wordCount(story).toLocaleString("en-US")} words.`);
+    expect(entry).toContain("its SHA-256,\n  `" + sha256(story) + "`");
+  }
+
+  const submission = readFileSync(progressFile, "utf8").split(submissionSeparator)[1]!;
+
+  test("matches the project address, sections, word count and digest to the submission", () => {
+    checkSubmission(submission, devpost());
+  });
+
+  test("rejects a recorded word count different from the story", () => {
+    const changed = submission.replace("1,478 words", "1,479 words");
+    expect(() => checkSubmission(changed, devpost())).toThrow();
   });
 
   function firstTable(pass: string) {
@@ -1857,7 +1963,7 @@ describe("submission checklist", () => {
   const ticketLabel = "Marketplace review-ticket link, if submitted";
   const prizePrefix = "Bonus prize selected with write-up for ";
   const marketplacePrize = prizePrefix + "Best Marketplace published app";
-  const marketplaceEntry = readFileSync(progressFile, "utf8").split(marketplaceSeparator)[1]!;
+  const marketplaceEntry = readFileSync(progressFile, "utf8").split(marketplaceSeparator)[1]!.split(submissionSeparator)[0]!;
 
   function checkMarketplace(text: string, setup: string, entry: string) {
     const { items } = parseChecklist(text);
@@ -1977,7 +2083,7 @@ describe("submission checklist", () => {
     expect(section(pitch, "Category and bonus prizes")).toMatch(
       /^I\u2019m entering Apps for Specialized Industries and targeting Best Agents, Best app with Atlassian MCP and Best Marketplace published app\./,
     );
-    expect(pitch.trim().split(/\s+/)).toHaveLength(1096);
+    expect(pitch.trim().split(/\s+/)).toHaveLength(1478);
   }
 
   test("rejects a Devpost text naming only two prizes", () => {
