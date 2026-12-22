@@ -1,125 +1,71 @@
 # Drift Gate video script
 
-English title cards and captions only. Each title card has a row of its own. Keep captions clear of the code, verdicts and buttons throughout. Cover the account's name and avatar in every picture.
+The video is 2 minutes and 24 seconds long: 22 scenes with English captions and music. A label in the top right corner of a scene says what the picture is: “Illustration”, “App capture, demo data”, “App capture and illustration” or “App capture, real-code sample”. The title card and the closing card carry no label. In every capture the account's name and avatar are covered.
 
 | # | Seconds | On screen | Caption |
 | --- | --- | --- | --- |
-| 1 | 7 | Title card. | AI tools can now rewrite ABAP, SAP's programming language, a batch of programs at a time. |
-| 2 | 8 | Title card. | In the demo, one rewritten query lost its plant filter. Who signs off on reading orders from other plants? |
-| 3 | 8 | Title card with the name Drift Gate for ABAP. | For QA, transport owners and development leads who manage SAP changes in Jira. |
-| 4 | 7 | Jira work item, first try at Done, Transition failed. | This work item carries an AI change. Jira refuses Done: nothing has been audited yet. |
-| 5 | 7 | Drift Gate panel, NO RUN, the two attachment fields. | The panel takes two archives of one package: before and after the AI change. |
-| 6 | 7 | Demo step 1 selected, the audit is running. | The demo runs the same audit on a fictional plant maintenance package. |
-| 7 | 8 | BLOCKED, 11 objects: 6 FAIL, 3 REVIEW, 2 PASS. | Fixed rules give each of the 11 objects a verdict: 6 FAIL, 3 REVIEW, 2 PASS. No AI model is called. |
-| 8 | 7 | Second try at Done, Transition failed with the counts. | A second try at Done fails. Jira blocks the transition until the gate is cleared. |
-| 9 | 7 | Object table with the verdicts. | FAIL needs corrected code and a new audit. REVIEW waits for a person's decision. |
-| 10 | 8 | ZCL_PM_ORDER_MGR, DR-DB-002, the lost WHERE condition. | The query from the start: its plant filter is gone, so it can read orders from other plants. |
-| 11 | 8 | ZCL_PM_AUTH, DR-AUTH-001, then ZCL_PM_COST_CALC, DR-SUP-001. | Two more FAILs: a removed authorization check, and a new comment that silences a code check. |
-| 12 | 8 | REVIEW for ZCL_PM_UTIL, the finding. | REVIEW: the rules are not sure. This check left one class but appears elsewhere in the change. |
-| 13 | 6 | ZCL_PM_UTIL, Context. | The reviewer sees which work items and Confluence pages mention the object. |
-| 14 | 9 | Approve, APPROVED and self-approval. | In the demo, whoever started the audit may approve. With your own archives, another person must, by default. |
-| 15 | 7 | Three approvals, the gate still BLOCKED. | Three approvals are in. Six objects still FAIL, so the gate stays blocked. |
-| 16 | 7 | Demo step 2, 0 FAIL, CLEARED. | Corrected code, audited again: the plant filter is back. 0 FAIL, and the gate is CLEARED. |
-| 17 | 7 | The three REVIEW rows, carried over from run. | The three approvals carry over: those objects and their findings did not change. |
-| 18 | 4 | The work item in status Done. | The third try at Done goes through. |
-| 19 | 7 | Acceptance record attached in Jira. | The acceptance record: a file on the work item and, with Confluence connected, a page. |
-| 20 | 5 | Record page in Confluence, Decisions. | The record names who approved each REVIEW object, and when. |
-| 21 | 6 | Record page in Confluence, Input hashes. | It lists the hashes of both archives, which identify what was audited. |
-| 22 | 5 | A run on two attached archives of real code, 19 objects, no demo. | Your own archives get the same audit. Here: real code, 19 objects. |
-| 23 | 8 | Rovo chat with Drift Gate, the question and the answer. | In Rovo chat, the Drift Gate agent explains a rule or a block. It reads results and never decides. |
-| 24 | 9 | Plain terminal with the MCP check-object call and the returned verdict. | Over MCP, an AI client checks one file of its own, before and after. Nothing is stored. |
-| 25 | 9 | Closing title card with Drift Gate for ABAP and [INSTALL-LINK]. | PASS only means the rules found no issue. Install Drift Gate at [INSTALL-LINK]. |
+| 1 | 7.5 | Illustration: “One query in the package”, before and after; in “After” the line `AND werks = @iv_werks` is missing. | An AI tool rewrote this query. The plant filter is gone. |
+| 2 | 4.5 | Illustration: “The program” without that line reaches the orders of “Plant 1” to “Plant 5”. | Now the program can read the orders of every plant. |
+| 3 | 6 | Illustration: the files of “One package” and a sheet “Sign-off” with an empty signature line. | AI tools rewrite ABAP a whole package at a time. Who signs off? |
+| 4 | 6 | Title card: “Drift Gate for ABAP”, “Rule-based”, “Deterministic”, a barrier in front of a “Work item”. | An acceptance gate in Jira for ABAP code that an AI tool has changed. |
+| 5 | 6 | Illustration: the badges “QA”, “Transport owners” and “Development leads”, linked to a “Work item”. | For QA, transport owners and development leads who manage SAP changes in Jira. |
+| 6 | 6 | App capture and illustration: `panel-no-run.png`, the two attachment fields; a drawn ZIP file. | Attach two abapGit exports to a work item: before and after. |
+| 7 | 6 | App capture, demo data: `demo-step-1-blocked.png`, BLOCKED; a drawn barrier closes. | We run the bundled demo. The gate says BLOCKED. |
+| 8 | 6 | App capture, demo data: `object-table.png`; a drawn counter ends on 6 FAIL, 3 REVIEW, 2 PASS. | Every object gets a verdict: PASS, REVIEW or FAIL. |
+| 9 | 6 | App capture, demo data: `object-table.png`, then `details-fail.png` with DR-AUTH-001, the file and the line. | Each finding names its rule, the file and the line. |
+| 10 | 6 | App capture, demo data: `details-before-after.png`, ZCL_PM_COST_CALC under “Before” and “After”. | It shows the code before and after: here, a new check suppression. |
+| 11 | 6 | App capture and illustration: `transition-refused-blocked.png`, Transition failed; a drawn barrier stays closed. | With the workflow rule in place, Jira refuses the transition. |
+| 12 | 4.5 | App capture, demo data: `details-fail.png`, the note under “Decision” for ZCL_PM_AUTH. | A FAIL cannot be approved. It needs corrected code. |
+| 13 | 9 | App capture, demo data: `details-review-decision.png`, the REVIEW finding of ZCL_PM_UTIL, then “Approve” and “Reject”. | In the demo, whoever started the audit may approve. With your own archives, another person must, by default. |
+| 14 | 6 | App capture, demo data: `decision-recorded.png` and `row-approved.png`, the decision for ZCL_PM_UTIL under the BLOCKED gate. | The decision is recorded. The failed objects still hold the gate. |
+| 15 | 6 | App capture, demo data: `demo-step-2-carried-over.png`, three rows APPROVED, carried over from run. | Corrected code, new run: decisions on unchanged objects carry over. |
+| 16 | 6 | App capture and illustration: `gate-cleared.png`, CLEARED; a drawn barrier opens. | Every object passed or was approved: the gate is CLEARED. |
+| 17 | 7.5 | App capture, demo data: `record-attached.png`, then `record-page-hashes.png` with both SHA-256 values. | The acceptance record states who decided what, on which archives. |
+| 18 | 7.5 | App capture, real-code sample: the panel after a run on the published real-code pair, 19 objects. | Your own archives get the same audit. Here: real code, 19 objects. |
+| 19 | 6 | App capture and illustration: `agent-answer.png`, the Rovo agent's answer; drawn switches, only “Read” is on. | A Rovo agent explains the results. It can only read. |
+| 20 | 9 | Illustration: an “AI client” sends one file, “Before” and “After”, over “MCP”; “Seven tools, all read-only”. | Over MCP, an AI client checks one file of its own, before and after. Nothing is stored. |
+| 21 | 7.5 | Illustration: “14 active rules” by id; “Run 1” and “Run 2” end on the same counts. | Fixed rules, no language model: same archives, same verdicts. |
+| 22 | 9 | Closing card: “Drift Gate for ABAP”, the limit of a PASS, the address `driftgate.bansemir.net`. | Run the two-step demo in Jira. No SAP system is needed. |
 
-**Shot list**
+**Scenes**
 
-## 1. The problem (rows 1 to 3)
+## 1. The change (rows 1 to 5)
 
-Use each row's caption as the card text. On the third card, set “Drift Gate for ABAP” above “An acceptance gate in Jira”. Set SAP and ABAP in plain type. SAP and ABAP are trademarks of SAP SE. Drift Gate is an independent project.
+All five scenes are drawn. The query in row 1 illustrates the demo's finding `DR-DB-002` in `ZCL_PM_ORDER_MGR`: the corrected code holds `AND werks = @iv_werks`, and the AI change dropped it. The query on screen is shortened and is not the demo's source text. In “After”, a note reads “The filter for the plant is gone”.
 
-**Before the shoot**, use an English demo site with Rovo and the shared installation. Keep browser controls, other applications, branding and notifications out of frame. Never open “Producer (declared, not verified)” under “Audit two attachments”.
+Row 4 is the title card. SAP and ABAP are set in plain type. Row 5 names the people the app is for.
 
-- Use a company-managed space. In Space settings > Workflows > “Edit workflow”, choose the transition to Done. Under “Rules”, select the plus beside “Validate details”, choose “Drift Gate: acceptance cleared”, then “Select”, “Add” and “Update workflow”. Check for “Workflow updated”.
-- In Atlassian Administration > Apps > Sites > your site > “Connected apps”, choose “Drift Gate for ABAP” > “View app details”. On the “Details” tab, find “TOOLS” and “Expose tools to MCP-compatible apps”. To turn on the seven MCP tools, select “Enable tools” and confirm with “Enable”. Check that the setting reads “Enabled”. Add the remote server and sign in as in “Use the tools from an MCP client (optional)” in `docs/SETUP.md`. Check that `check-object` is available before recording.
-- Connect Confluence under “Connected apps”. In Space settings > Apps > “Drift Gate”, choose a space under “Confluence space for the acceptance record” where the app can add pages. Leave “Independent approval” and “Allow demo runs” on.
-- Use one account that can edit and transition work items. Prepare the separate work item and page in section 5 first. Create a fresh work item called “Drift Gate tour” for rows 4 to 21 and 23.
+## 2. The audit (rows 6 to 10)
 
-## 2. Blocked (rows 4 and 5)
+Rows 6 to 10 show pictures of the setup guide, cropped and enlarged, with drawn marks on top. The pictures are the files the table names, in `docs/images/setup/`.
 
-Before starting a run, try to move “Drift Gate tour” to Done. Show Jira's “Transition failed”. Keep the validator's words readable.
+- Row 6: the two fields under “Audit two attachments”, “Before: the export from before the AI change” and “After: the export from after the AI change”.
+- Row 7: “DEMO”, “Demo step 1”, “BLOCKED” and “Blocked: 6 object(s) failed. Correct the code and run again.”
+- Row 8: the object table. The drawn counter ends on the figures of the summary “11 object(s): 6 FAIL · 3 REVIEW · 2 PASS”.
+- Row 9: “Details” for `ZCL_PM_AUTH` with “FAIL”, `DR-AUTH-001`, “AUTHORITY-CHECK removed” and “zcl_pm_auth.clas.abap, line 18”.
+- Row 10: “Details” for `ZCL_PM_COST_CALC`: the same query under “Before” and “After”, with the added `"#EC CI_NOORDER`.
 
-“Drift Gate: no acceptance run yet. Open the Drift Gate panel on this work item and start a run.”
+## 3. The decision (rows 11 to 16)
 
-Open “View app actions” > “Drift Gate” on the work item. If asked, select “Allow access” and accept before recording the panel. Show “NO RUN” and “No acceptance run yet.” Under “Audit two attachments”, frame both fields, “Before: the export from before the AI change” and “After: the export from after the AI change”.
+- Row 11: Jira's “Transition failed” with the validator's words “Drift Gate: blocked — 6 failed, 0 rejected, 3 open review(s). Open the Drift Gate panel on this work item.”
+- Row 12: “Details” for `ZCL_PM_AUTH` with the note “Only REVIEW objects are decided. A FAIL is resolved by a new run with corrected code.”
+- Row 13: “Details” for `ZCL_PM_UTIL` with “REVIEW” and `DR-AUTH-001`, then “Decision” with “Approve” and “Reject”. The demo permits self-approval even with “Independent approval” on.
+- Row 14: “Decision recorded for ZCL_PM_UTIL: APPROVED.” while the gate still reads “BLOCKED”.
+- Row 15: the three REVIEW rows of demo step 2 carry “APPROVED”, “self-approval” and “carried over from run”.
+- Row 16: “CLEARED”, “Cleared: every object passed or was approved.” and the summary “11 object(s): 0 FAIL · 3 REVIEW · 8 PASS”.
 
-## 3. The audit (rows 6 to 9)
+## 4. The record (rows 17 to 22)
 
-Under “Try it with the demo”, select “Run the demo (step 1: the AI change)”. Hold on “The audit is running.” Let the panel update.
+- Row 17: “Attached record:” with the `drift-gate-record-` filename ending in `.md`, and “Record page in Confluence:”. Then the record page's table with the SHA-256 values of both archives. The hashes identify what was audited. They cannot establish that the archives are the true before and after states.
+- Row 18: a run on the published real-code pair, `docs/samples/real-code-old.zip` and `docs/samples/real-code-new.zip`, with no “DEMO” label and the summary “19 object(s): 0 FAIL · 3 REVIEW · 16 PASS”. A card reads “Open-source abapGit package src/persist, before and after a rewrite by an AI coding agent”. This capture is not one of the guide's pictures.
+- Row 19: the Rovo agent's explanation of a rule. `agent-answer.png` is a picture of the functional specification on the website, not of the guide. The drawn switches show “Read” on, “Approve” and “Reject” struck through and “Change a verdict” off.
+- Row 20: a drawing of the MCP access. The list names the seven tools: `check-object`, `list-rules`, `explain-rule`, `gate-status`, `object-findings`, `open-reviews` and `object-history`. `check-object` stores nothing. The video does not show that an admin turns the tools on first; the guide's section “Use the tools from an MCP client (optional)” does.
+- Row 21: the active rules by id: `DR-DB-001`, `DR-DB-002`, `DR-DB-005`, `DR-SIG-001`, `DR-AUTH-001`, `DR-TXN-001A`, `DR-LCK-001`, `DR-SUP-001`, `DR-HYG-001`, `DR-HYG-002`, `DR-STR-001`, `DR-OBJ-001`, `DR-OBJ-002` and `DR-MET-001`. Two runs of the same archives end on the same counts, 6 FAIL, 3 REVIEW and 2 PASS. A card says what a PASS means.
+- Row 22: “Drift Gate for ABAP” above “PASS only means the rules found no issue.” and the address `driftgate.bansemir.net`, which leads to the setup guide at `https://bansemir.net/drift-gate/`. Below it: “SAP and ABAP are trademarks or registered trademarks of SAP SE. Drift Gate is an independent app.”
 
-Keep “DEMO”, “Demo step 1”, “BLOCKED” and “Blocked: 6 object(s) failed. Correct the code and run again.” readable. Hold on the summary “11 object(s): 6 FAIL · 3 REVIEW · 2 PASS”.
+## How the video was made
 
-Try Done again **before any approval on this work item**. Show “Transition failed” with the validator's counts.
-
-“Drift Gate: blocked — 6 failed, 0 rejected, 3 open review(s). Open the Drift Gate panel on this work item.”
-
-Return to the object table. Show the “Object” and “Verdict” columns with FAIL first.
-
-## 4. Why it failed (rows 10 and 11)
-
-Select “Details” for `ZCL_PM_ORDER_MGR`. In “Findings”, show `DR-DB-002` and the WHERE clause. Point to `AND werks = @iv_werks` under “Before” and its absence under “After”. Select “Close”.
-
-Select “Details” for `ZCL_PM_AUTH`. Frame “FAIL” and “Findings” with `DR-AUTH-001`, “AUTHORITY-CHECK removed” and the file and line. Hold on `AUTHORITY-CHECK OBJECT 'I_QMEL'` under “Before”. The removed statement has no “After” excerpt. Select “Close”.
-
-Select “Details” for `ZCL_PM_COST_CALC`. In “Findings”, show `DR-SUP-001`, “New check suppression added”. Match the last line of the query under “Before” and “After” so the added `"#EC CI_NOORDER` is readable. Select “Close”.
-
-## 5. A person decides (rows 12 to 15)
-
-**Before the shoot**, create another Jira work item and a Confluence page you can view. Put `ZCL_PM_UTIL` in the text of both. Allow a minute for search.
-
-On “Drift Gate tour”, select “Details” for `ZCL_PM_UTIL`. In “Findings”, show “REVIEW” and `DR-AUTH-001`. Frame the sentence that says the statement was “found verbatim elsewhere in the new wave”.
-
-Select “Context”. Show the other work item's key and summary and the page title under “Work items that mention ZCL_PM_UTIL” and “Confluence pages that mention ZCL_PM_UTIL”. The “History” tab is not shown.
-
-There is only one person on this site, so a second person cannot perform the approval. The demo permits self-approval even with “Independent approval” on.
-
-In “Details” for `ZCL_PM_UTIL`, return to “Findings”. Under “Decision”, select “Approve”. Hold on “Decision recorded for ZCL_PM_UTIL: APPROVED.” and the row's “APPROVED” and “self-approval”. The gate remains “BLOCKED”.
-
-Follow “Try it” under “Block a workflow transition”. In step 3, use “Details” > “Approve” for `ZCL_PM_LOCK_MGR` and `ZCL_PM_AUTHCHECK` after reviewing each. Show all three approvals with the gate still “BLOCKED”.
-
-## 6. Corrected and cleared (rows 16 to 18)
-
-Select “Run the demo (step 2: corrected code)”. Cut the wait. Hold on “Demo step 2” and “11 object(s): 0 FAIL · 3 REVIEW · 8 PASS”. Show “CLEARED” and “Cleared: every object passed or was approved.”
-
-Show “APPROVED” with “carried over from run” on the three unchanged REVIEW rows.
-
-On the third try, move the work item to Done and hold on “Done”.
-
-## 7. On record (rows 19 to 21)
-
-Under “Acceptance record”, select “Attach the acceptance record”. Wait for “The acceptance record is attached to this work item.” Show “Attached record:” and the `drift-gate-record-` filename ending in `.md`.
-
-Follow “Record page in Confluence:”. Frame “Decisions” with the approver and “carried over from run”.
-
-Frame “Input hashes” with both SHA-256 values. The hashes identify what was audited. They cannot establish that the archives are the true before and after states.
-
-## 8. Beyond the demo (rows 22 to 24)
-
-On a separate work item, attach `docs/samples/real-code-old.zip` and `docs/samples/real-code-new.zip`. Under “Audit two attachments”, choose the old archive for “Before” and the new one for “After”. Select “Start the acceptance run”. Frame the panel from the heading “Drift Gate” to the line that starts “Findings:”, without the work item's title or the object table. There is no “DEMO” label. Keep “Before: real-code-old.zip · After: real-code-new.zip” and “19 object(s): 0 FAIL · 3 REVIEW · 16 PASS” readable.
-
-Return to the cleared work item. Open Rovo chat, search for “Drift Gate” in the agent switcher and select the agent. Choose just “Explain rule DR-AUTH-001”. Hold on the question and the explanation naming `DR-AUTH-001` and describing the removed authorization check. Wording varies. Keep the answer free of source code and never type a request for approval.
-
-Frame only a plain terminal with no client name, window title or sign-in details. Use a short standalone program to isolate the removal from row 11. Show the MCP `check-object` call with these complete inputs.
-
-```json
-{
-  "objectType": "PROG",
-  "objectName": "ZDEMO",
-  "oldSource": "REPORT zdemo.\nAUTHORITY-CHECK OBJECT 'I_QMEL' ID 'ACTVT' FIELD '03'.\nWRITE 'x'.\n",
-  "newSource": "REPORT zdemo.\nWRITE 'x'.\n"
-}
-```
-
-Hold on the actual response with `"verdict": "fail"` and `"rule_id": "DR-AUTH-001"` readable. This single-file check stores nothing and leaves the work item alone.
-
-## 9. The limit and the link (row 25)
-
-Set “Drift Gate for ABAP” above “A deterministic heuristic audit with REVIEW escalation”. Use the caption as the card text below it and keep [INSTALL-LINK] visible throughout.
+- Every scene is drawn and animated with code and rendered to video. The music is computed by a script, without recordings or samples.
+- The pictures of the app are thirteen pictures of the setup guide, `agent-answer.png` from the functional specification on the website, and one capture of the real-code run.
+- The typefaces are Barlow, Barlow Condensed and JetBrains Mono, all under the SIL Open Font License 1.1.
+- No scene shows another company's logo, and no scene opens the list under “Producer (declared, not verified)”.

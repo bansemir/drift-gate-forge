@@ -4,7 +4,6 @@ import { isAbsolute } from "node:path";
 import { unzipSync, zipSync } from "fflate";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
-import { checkObjectTool } from "../../src/app/usecases/objectCheck";
 import { defaultWaveConfig, runAudit, type WaveAudit, type WaveConfig } from "../../src/engine/index";
 import { loadCalls } from "../engine/helpers/golden";
 
@@ -968,36 +967,44 @@ describe("Devpost claims", () => {
 });
 
 describe("video script", () => {
-  const script = readFileSync("docs/submission/video-script.md", "utf8");
-  const table = script.slice(script.indexOf("|"), script.indexOf("\n\n**Shot list**") + 1);
-  const shots = script.split(/^## /m).slice(1);
-  const approvedCaptions = [
-    "AI tools can now rewrite ABAP, SAP's programming language, a batch of programs at a time.",
-    "In the demo, one rewritten query lost its plant filter. Who signs off on reading orders from other plants?",
-    "For QA, transport owners and development leads who manage SAP changes in Jira.",
-    "This work item carries an AI change. Jira refuses Done: nothing has been audited yet.",
-    "The panel takes two archives of one package: before and after the AI change.",
-    "The demo runs the same audit on a fictional plant maintenance package.",
-    "Fixed rules give each of the 11 objects a verdict: 6 FAIL, 3 REVIEW, 2 PASS. No AI model is called.",
-    "A second try at Done fails. Jira blocks the transition until the gate is cleared.",
-    "FAIL needs corrected code and a new audit. REVIEW waits for a person's decision.",
-    "The query from the start: its plant filter is gone, so it can read orders from other plants.",
-    "Two more FAILs: a removed authorization check, and a new comment that silences a code check.",
-    "REVIEW: the rules are not sure. This check left one class but appears elsewhere in the change.",
-    "The reviewer sees which work items and Confluence pages mention the object.",
-    "In the demo, whoever started the audit may approve. With your own archives, another person must, by default.",
-    "Three approvals are in. Six objects still FAIL, so the gate stays blocked.",
-    "Corrected code, audited again: the plant filter is back. 0 FAIL, and the gate is CLEARED.",
-    "The three approvals carry over: those objects and their findings did not change.",
-    "The third try at Done goes through.",
-    "The acceptance record: a file on the work item and, with Confluence connected, a page.",
-    "The record names who approved each REVIEW object, and when.",
-    "It lists the hashes of both archives, which identify what was audited.",
-    "Your own archives get the same audit. Here: real code, 19 objects.",
-    "In Rovo chat, the Drift Gate agent explains a rule or a block. It reads results and never decides.",
-    "Over MCP, an AI client checks one file of its own, before and after. Nothing is stored.",
-    "PASS only means the rules found no issue. Install Drift Gate at [INSTALL-LINK].",
+  const bytes = readFileSync("docs/submission/video-script.md");
+  const script = bytes.toString("utf8");
+  const opening = script.slice(0, script.indexOf("|"));
+  const table = sceneTable(script);
+  const scenes = script.split(/^## /m).slice(1);
+  const record = scenes[3]!;
+  const panel: Record<string, string> = JSON.parse(readFileSync("locales/en-US.json", "utf8"));
+  const labels = [
+    "Illustration", "App capture, demo data", "App capture and illustration", "App capture, real-code sample",
   ];
+  const approvedCaptions = [
+    "An AI tool rewrote this query. The plant filter is gone.",
+    "Now the program can read the orders of every plant.",
+    "AI tools rewrite ABAP a whole package at a time. Who signs off?",
+    "An acceptance gate in Jira for ABAP code that an AI tool has changed.",
+    "For QA, transport owners and development leads who manage SAP changes in Jira.",
+    "Attach two abapGit exports to a work item: before and after.",
+    "We run the bundled demo. The gate says BLOCKED.",
+    "Every object gets a verdict: PASS, REVIEW or FAIL.",
+    "Each finding names its rule, the file and the line.",
+    "It shows the code before and after: here, a new check suppression.",
+    "With the workflow rule in place, Jira refuses the transition.",
+    "A FAIL cannot be approved. It needs corrected code.",
+    "In the demo, whoever started the audit may approve. With your own archives, another person must, by default.",
+    "The decision is recorded. The failed objects still hold the gate.",
+    "Corrected code, new run: decisions on unchanged objects carry over.",
+    "Every object passed or was approved: the gate is CLEARED.",
+    "The acceptance record states who decided what, on which archives.",
+    "Your own archives get the same audit. Here: real code, 19 objects.",
+    "A Rovo agent explains the results. It can only read.",
+    "Over MCP, an AI client checks one file of its own, before and after. Nothing is stored.",
+    "Fixed rules, no language model: same archives, same verdicts.",
+    "Run the two-step demo in Jira. No SAP system is needed.",
+  ];
+
+  function sceneTable(text: string) {
+    return text.slice(text.indexOf("|"), text.indexOf("\n**Scenes**"));
+  }
 
   function tableRows(text: string) {
     return text.trimEnd().split("\n").slice(2).map((line) => line.split("|").map((cell) => cell.trim()));
@@ -1005,22 +1012,24 @@ describe("video script", () => {
 
   const rows = tableRows(table);
 
-  test("opens with the recording instructions and the approved second-cut table byte for byte", () => {
-    expect(script.split("|")[0]).toBe(
-      "# Drift Gate video script\n\n" +
-      "English title cards and captions only. Each title card has a row of its own. " +
-      "Keep captions clear of the code, verdicts and buttons throughout. Cover the account's name and avatar in every picture.\n\n",
-    );
-    expect(createHash("sha256").update(table).digest("hex")).toBe(
-      "c1b5d7ff926fd89d8ad1324c1cfa23180a3889c81eb804a5225951667971ae41",
+  test("matches the approved video script byte for byte", () => {
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe(
+      "1149c7d15fe8f7d815701df81d18973285c4dbd2aac87183e474a1d403c4be48",
     );
   });
 
-  test("uses the registered name and the Details switch to prepare all seven MCP tools", () => {
-    const preparation = shots[0]!.split("\n").find((line) => line.includes("seven MCP tools"))!;
-    checkMcpSwitch(preparation.split("Add the remote server")[0]!);
-    expect(createHash("sha256").update(preparation).digest("hex")).toBe(
-      "46fffb6f38b0c3e3182339193bab3e55a0ddf52ffac7883e5bea796df7f455cc",
+  test("opens with the approved description and pins the table through its final newline", () => {
+    expect(opening).toBe(
+      "# Drift Gate video script\n\n" +
+      "The video is 2 minutes and 24 seconds long: 22 scenes with English captions and music. " +
+      "A label in the top right corner of a scene says what the picture is: " +
+      "\u201cIllustration\u201d, \u201cApp capture, demo data\u201d, \u201cApp capture and illustration\u201d " +
+      "or \u201cApp capture, real-code sample\u201d. The title card and the closing card carry no label. " +
+      "In every capture the account's name and avatar are covered.\n\n",
+    );
+    for (const label of labels) expect(opening).toContain(quoted(label));
+    expect(createHash("sha256").update(table).digest("hex")).toBe(
+      "09dbd81e6aa67f62e949ecaa11073c17539bb89c12516a4ca13f08b7ee8d4f8e",
     );
   });
 
@@ -1030,45 +1039,49 @@ describe("video script", () => {
     expect(header).toBe("| # | Seconds | On screen | Caption |");
     expect(divider).toMatch(/^\|(?: *-{3,} *\|){4}$/);
     const subjects = [
-      "Title card", "Title card", "Drift Gate for ABAP", "first try at Done", "NO RUN",
-      "Demo step 1", "BLOCKED", "Second try at Done", "Object table", "DR-DB-002",
-      "DR-AUTH-001, then ZCL_PM_COST_CALC, DR-SUP-001", "REVIEW for ZCL_PM_UTIL", "Context",
-      "self-approval", "Three approvals", "CLEARED", "carried over from run", "status Done",
-      "Acceptance record", "Decisions", "Input hashes", "19 objects", "Rovo", "check-object", "[INSTALL-LINK]",
+      "AND werks = @iv_werks", "Plant 5", "Sign-off", "Drift Gate for ABAP", "Development leads",
+      "attachment fields", "BLOCKED", "object-table", "DR-AUTH-001", "ZCL_PM_COST_CALC",
+      "Transition failed", "ZCL_PM_AUTH", "ZCL_PM_UTIL", "BLOCKED", "carried over from run", "CLEARED",
+      "SHA-256", "19 objects", "Rovo", "MCP", "14 active rules", "driftgate.bansemir.net",
     ];
-    expect(rows).toHaveLength(25);
+    expect(rows).toHaveLength(22);
     let total = 0;
     rows.forEach((row, i) => {
       const [, number, seconds, screen, caption] = row;
       expect(row).toHaveLength(6);
       expect(number).toBe(String(i + 1));
-      expect(seconds).toMatch(/^[1-9]\d*$/);
-      expect(Number(seconds), screen).toBeGreaterThanOrEqual(4);
-      expect(Number(seconds), screen).toBeLessThanOrEqual(10);
+      expect(seconds).toMatch(/^[1-9]\d*(?:\.5)?$/);
+      expect(Number(seconds), screen).toBeGreaterThanOrEqual(4.5);
+      expect(Number(seconds), screen).toBeLessThanOrEqual(9);
       total += Number(seconds);
+      const allowed = i === 3 ? ["Title card"] : i === 21 ? ["Closing card"] : labels;
+      expect(allowed.some((label) => screen!.startsWith(label + ":")), screen).toBe(true);
       expect(screen).toContain(subjects[i]!);
       expect(caption, screen).toMatch(/^(?:[^.!?]+[.!?]){1,2}$/);
       expect(caption).not.toMatch(/nobody independent signs off/i);
       expect(caption, screen).toBe(approvedCaptions[i]);
     });
-    expect(total).toBeGreaterThan(150);
-    expect(total).toBeLessThanOrEqual(180);
+    expect(total).toBe(144);
   }
 
-  test("fits the 25 row budgets and tells the approved story in captions within three minutes", () => {
+  test("fits 22 labelled scenes and the approved captions into 144 seconds", () => {
     checkTable(table);
-    expect(rows[24]![4]).toContain("[INSTALL-LINK]");
+    expect(rows[12]![4]).toBe(
+      "In the demo, whoever started the audit may approve. With your own archives, another person must, by default.",
+    );
   });
 
   test.each([
-    ["24 rows", table.replace(/^\| 25 .*$/m, "")],
-    ["11 seconds", table.replace("| 14 | 9 |", "| 14 | 11 |").replace("| 1 | 7 |", "| 1 | 5 |")],
-    ["3 seconds", table.replace("| 18 | 4 |", "| 18 | 3 |")],
-    ["181 seconds", table.replace("| 1 | 7 |", "| 1 | 9 |")],
-    ["half seconds", table.replace("| 1 | 7 |", "| 1 | 7.5 |")],
+    ["21 rows", table.replace(/^\| 22 .*$/m, "")],
+    ["4 seconds", table.replace("| 2 | 4.5 |", "| 2 | 4 |").replace("| 1 | 7.5 |", "| 1 | 8 |")],
+    ["9.5 seconds", table.replace("| 13 | 9 |", "| 13 | 9.5 |").replace("| 1 | 7.5 |", "| 1 | 7 |")],
+    ["7.25 seconds", table.replace("| 1 | 7.5 |", "| 1 | 7.25 |")],
+    ["145 seconds", table.replace("| 1 | 7.5 |", "| 1 | 8.5 |")],
     ["one changed word", table.replace("rewrite ABAP", "generate ABAP")],
     ["three sentences", table.replace("Who signs off", "It matters. Who signs off")],
-    ["the old sign-off claim", table.replace("at a time.", "at a time. But nobody independent signs off.")],
+    ["the old sign-off claim", table.replace("every plant.", "every plant. Nobody independent signs off.")],
+    ["no label", table.replace("Illustration: ", "")],
+    ["a second title card", table.replace("Illustration:", "Title card:")],
   ])("rejects a table with %s", (_, changed) => {
     expect(() => checkTable(changed)).toThrow();
   });
@@ -1081,7 +1094,7 @@ describe("video script", () => {
       elapsed += Number(row[2]);
     }
     const opening = early.join(" ");
-    expect(opening).toMatch(/\bAI\b.*\bABAP\b.*\bbatch\b/);
+    expect(opening).toMatch(/\bAI\b.*plant filter.*\bABAP\b.*Who signs off/);
     expect(opening).toContain("Who signs off");
     expect(opening).toContain("QA, transport owners and development leads");
     expect(opening).toMatch(/\bSAP\b.*\bJira\b/);
@@ -1090,133 +1103,186 @@ describe("video script", () => {
   test("shows no third-party product and keeps the producer list closed", () => {
     const screen = rows.map((row) => row[3]).join(" ");
     expect(screen).not.toMatch(/logo|SAP GUI|Eclipse|Joule|Producer/i);
-    const labels: Record<string, string> = JSON.parse(readFileSync("locales/en-US.json", "utf8"));
-    for (const [key, label] of Object.entries(labels)) {
+    for (const [key, label] of Object.entries(panel)) {
       if (key.startsWith("producer.")) expect(screen.toLowerCase()).not.toContain(label.toLowerCase());
     }
-    expect(script).toContain("Never open \u201cProducer (declared, not verified)\u201d");
-    expect(shots[7]).toContain("plain terminal with no client name");
+    expect(script).toContain(
+      "No scene shows another company's logo, and no scene opens the list under \u201cProducer (declared, not verified)\u201d.",
+    );
   });
 
-  test("shows two short sources and the single-object verdict returned over MCP", () => {
-    expect(rows[23]![3]).toMatch(/Plain terminal.*MCP check-object.*returned verdict/);
-    const shot = shots[7]!;
-    const block = shot.match(/```json[\s\S]*?```/)![0];
-    expect(createHash("sha256").update(block).digest("hex")).toBe(
-      "89ff8b2a3d320f5dde1be0225e9a56541100ab05d3d7e347a2857a5fec9fba8c",
+  function codeSpans(text: string) {
+    return [...text.matchAll(/`([^`\n]+)`/g)].map((match) => match[1]!);
+  }
+
+  function checkPictures(text: string) {
+    const pictures = new Set(codeSpans(text).filter((name) => name.endsWith(".png")));
+    expect(pictures.delete("agent-answer.png")).toBe(true);
+    expect(pictures.size).toBe(13);
+    const files = readdirSync("docs/images/setup", { withFileTypes: true })
+      .filter((entry) => entry.isFile()).map((entry) => entry.name);
+    for (const name of pictures) expect(files).toContain(name);
+  }
+
+  test("uses thirteen guide pictures and identifies the separate agent capture", () => {
+    checkPictures(table);
+    expect(record).toContain(
+      "`agent-answer.png` is a picture of the functional specification on the website, not of the guide.",
     );
-    const input = JSON.parse(block.slice("```json".length, -3));
-    for (const source of [input.oldSource, input.newSource]) {
-      expect(source).toMatch(/^REPORT zdemo\.\n/);
-      expect(source.length).toBeLessThan(120);
-    }
-    const answer = checkObjectTool(input);
-    expect(answer).toMatchObject({ ok: true, verdict: "fail", findings: [{ rule_id: "DR-AUTH-001" }] });
-    expect(shot).toContain('"verdict": "fail"');
-    expect(shot).toContain('"rule_id": "DR-AUTH-001"');
+  });
+
+  test("rejects a missing guide picture", () => {
+    expect(() => checkPictures(table.replace("panel-no-run.png", "missing.png"))).toThrow();
   });
 
   const headings = [
-    "1. The problem (rows 1 to 3)",
-    "2. Blocked (rows 4 and 5)",
-    "3. The audit (rows 6 to 9)",
-    "4. Why it failed (rows 10 and 11)",
-    "5. A person decides (rows 12 to 15)",
-    "6. Corrected and cleared (rows 16 to 18)",
-    "7. On record (rows 19 to 21)",
-    "8. Beyond the demo (rows 22 to 24)",
-    "9. The limit and the link (row 25)",
+    "1. The change (rows 1 to 5)",
+    "2. The audit (rows 6 to 10)",
+    "3. The decision (rows 11 to 16)",
+    "4. The record (rows 17 to 22)",
+    "How the video was made",
   ];
+
+  function checkSections(text: string) {
+    expect(text).toContain("\n\n**Scenes**\n\n## " + headings[0] + "\n");
+    expect(text.match(/^#{2,} .*$/gm)).toEqual(headings.map((heading) => "## " + heading));
+    expect(section(text, headings[1]!)).not.toMatch(/\bDecision\b/i);
+    // The only mention of history is the object-history tool.
+    expect(text.match(/\bHistory\b/gi)).toHaveLength(1);
+    expect(text).not.toMatch(/\bwave\b/i);
+    expect(text).not.toMatch(/Decided by|Before the run|Before approvals/i);
+  }
+
+  test("gives four scene chapters in order followed by the production notes", () => {
+    checkSections(script);
+  });
+
+  test.each([
+    ["swapped sections", script.replace(scenes[1]! + "## " + scenes[2]!, scenes[2]! + "## " + scenes[1]!)],
+    ["a changed range", script.replace("rows 6 to 10", "rows 6 to 9")],
+    ["a History picture", script + "\nShow the History tab."],
+    ["a verdict overlay", script + "\nOverlay the title Wave verdict: FAIL."],
+  ])("rejects scene notes with %s", (_, changed) => {
+    expect(() => checkSections(changed)).toThrow();
+  });
+
+  function quoted(text: string) {
+    return "\u201c" + text + "\u201d";
+  }
+
+  test("matches the plant filter to the corrected demo source", () => {
+    const change = scenes[0]!;
+    expect(change).toContain("`ZCL_PM_ORDER_MGR`");
+    expect(change).toContain("`DR-DB-002`");
+    const line = "AND werks = @iv_werks";
+    expect(change).toContain("`" + line + "`");
+    const source = readFileSync("tools/golden/demo_fixed/src/zcl_pm_order_mgr.clas.abap", "utf8");
+    expect(source.split("\n").map((line) => line.trim())).toContain(line);
+  });
+
   const trial = guide().split("### Try it")[1]!.split("## Try your own archives")[0]!;
   const refusals = trial.match(/Drift Gate: [^"]+/g)!;
 
-  function checkShots(text: string) {
-    const shots = text.split(/^## /m).slice(1);
-    expect(text).toContain("**Shot list**\n\n## " + headings[0] + "\n");
-    expect(shots.map((shot) => shot.split("\n")[0])).toEqual(headings);
-    expect(shots[0]!.match(/^- /gm)).toHaveLength(4);
+  function checkDemo(text: string) {
+    const audit = section(text, headings[1]!);
+    const decision = section(text, headings[2]!);
+    const tour = section(guide(), "Two-minute tour (demo run)");
+    const summaries = [...tour.matchAll(/summary (?:reads )?"([^"]+)"/g)].map((match) => match[1]!);
+    expect(summaries).toHaveLength(2);
+    expect(audit).toContain(quoted(summaries[0]!));
+    expect(decision).toContain(quoted(summaries[1]!));
+    const counts = summaries[0]!.split(": ")[1]!.replaceAll(" \u00b7 ", ", ");
+    expect(tableRows(sceneTable(text))[7]![3]).toContain(counts);
     expect(refusals).toHaveLength(2);
-    const required = [
-      ["each row's caption as the card text", "third card", "\u201cDrift Gate for ABAP\u201d above \u201cAn acceptance gate in Jira\u201d",
-        "SAP and ABAP are trademarks of SAP SE. Drift Gate is an independent project.", "**Before the shoot**",
-        "Never open \u201cProducer (declared, not verified)\u201d under \u201cAudit two attachments\u201d.",
-        "transition to Done", "Drift Gate: acceptance cleared", "seven MCP tools",
-        "Confluence space for the acceptance record", "Leave \u201cIndependent approval\u201d and \u201cAllow demo runs\u201d on.",
-        "Use one account", "Prepare the separate work item and page in section 5 first.", "fresh work item called \u201cDrift Gate tour\u201d"],
-      ["Before starting a run, try to move \u201cDrift Gate tour\u201d to Done.", "Transition failed", refusals[0]!,
-        "\u201cView app actions\u201d > \u201cDrift Gate\u201d", "NO RUN", "No acceptance run yet.", "Audit two attachments",
-        "Before: the export from before the AI change", "After: the export from after the AI change"],
-      ["Run the demo (step 1: the AI change)", "The audit is running.", "DEMO", "Demo step 1", "BLOCKED",
-        "Blocked: 6 object(s) failed. Correct the code and run again.", "11 object(s): 6 FAIL \u00b7 3 REVIEW \u00b7 2 PASS",
-        "Try Done again **before any approval on this work item**", "Transition failed", refusals[1]!,
-        "object table", "\u201cObject\u201d and \u201cVerdict\u201d columns with FAIL first"],
-      ["\u201cDetails\u201d for `ZCL_PM_ORDER_MGR`", "DR-DB-002", "`AND werks = @iv_werks` under \u201cBefore\u201d and its absence under \u201cAfter\u201d",
-        "\u201cDetails\u201d for `ZCL_PM_AUTH`", "DR-AUTH-001", "AUTHORITY-CHECK removed",
-        "`AUTHORITY-CHECK OBJECT 'I_QMEL'` under \u201cBefore\u201d", "The removed statement has no \u201cAfter\u201d excerpt.",
-        "\u201cDetails\u201d for `ZCL_PM_COST_CALC`", "DR-SUP-001", "New check suppression added", "Before", "After", '`"#EC CI_NOORDER`'],
-      ["another Jira work item", "Confluence page", "Put `ZCL_PM_UTIL` in the text of both.", "minute for search",
-        "\u201cDetails\u201d for `ZCL_PM_UTIL`", "REVIEW", "DR-AUTH-001", "\u201cfound verbatim elsewhere in the new wave\u201d",
-        "Context", "Work items that mention ZCL_PM_UTIL", "Confluence pages that mention ZCL_PM_UTIL",
-        "The \u201cHistory\u201d tab is not shown.", "only one person on this site",
-        "The demo permits self-approval even with \u201cIndependent approval\u201d on.", "\u201cApprove\u201d",
-        "Decision recorded for ZCL_PM_UTIL: APPROVED.", "APPROVED", "self-approval", "BLOCKED",
-        "\u201cDetails\u201d > \u201cApprove\u201d", "ZCL_PM_LOCK_MGR", "ZCL_PM_AUTHCHECK", "all three approvals with the gate still \u201cBLOCKED\u201d"],
-      ["Run the demo (step 2: corrected code)", "Demo step 2", "11 object(s): 0 FAIL \u00b7 3 REVIEW \u00b7 8 PASS",
-        "CLEARED", "Cleared: every object passed or was approved.", "APPROVED", "carried over from run",
-        "three unchanged REVIEW rows", "third try", "move the work item to Done", "\u201cDone\u201d"],
-      ["Attach the acceptance record", "The acceptance record is attached to this work item.", "Attached record:",
-        "`drift-gate-record-` filename ending in `.md`", "Record page in Confluence:", "Decisions", "Input hashes",
-        "both SHA-256 values", "The hashes identify what was audited. They cannot establish that the archives are the true before and after states."],
-      ["separate work item", "docs/samples/real-code-old.zip", "docs/samples/real-code-new.zip", "Audit two attachments",
-        "heading \u201cDrift Gate\u201d", "Findings:", "without the work item's title or the object table", "no \u201cDEMO\u201d",
-        "Before: real-code-old.zip \u00b7 After: real-code-new.zip", reviewSummary,
-        "cleared work item", "Rovo chat", "Drift Gate", "agent switcher", "Choose just \u201cExplain rule DR-AUTH-001\u201d",
-        "question and the explanation", "free of source code", "never type a request for approval",
-        "plain terminal with no client name, window title or sign-in details",
-        "MCP", "check-object", "This single-file check stores nothing and leaves the work item alone."],
-      ["\u201cDrift Gate for ABAP\u201d above \u201cA deterministic heuristic audit with REVIEW escalation\u201d",
-        "Use the caption as the card text below it", "[INSTALL-LINK] visible throughout"],
-    ];
-    expect(shots).toHaveLength(required.length);
-    required.forEach((terms, i) => {
-      let remaining = shots[i]!;
-      expect(remaining.startsWith(`${i + 1}. `)).toBe(true);
-      for (const term of terms) {
-        expect(remaining, headings[i]).toContain(term);
-        remaining = remaining.slice(remaining.indexOf(term) + term.length);
-      }
-    });
-    expect(text.match(/\bHistory\b/gi)).toHaveLength(1);
-    expect(shots[3]).not.toMatch(/\bDecision\b/i);
-    expect(text.replace("\u201cfound verbatim elsewhere in the new wave\u201d", "")).not.toMatch(/\bwave\b/i);
-    expect(text).not.toMatch(/Decided by|Before the run|Before approvals|Only REVIEW objects are decided/i);
+    expect(text).not.toContain(refusals[0]!);
+    expect(decision).toContain(quoted(refusals[1]!));
   }
+
+  test("matches both demo summaries, the counter and the blocked refusal to the guide", () => {
+    checkDemo(script);
+  });
+
+  test.each([
+    ["the no-run refusal", script.replace(refusals[1]!, refusals[1]! + "\u201d and \u201c" + refusals[0]!)],
+    ["a changed demo figure", script.replace("11 object(s): 6 FAIL", "11 object(s): 5 FAIL")],
+  ])("rejects a script with %s", (_, changed) => {
+    expect(() => checkDemo(changed)).toThrow();
+  });
+
+  test("quotes the English panel labels, verdicts, decision and record links", () => {
+    const audit = scenes[1]!;
+    const decision = scenes[2]!;
+    expect(audit).toContain(quoted(panel["label.before"]!));
+    expect(audit).toContain(quoted(panel["label.after"]!));
+    expect(panel["gate.fail_objects"]).toContain("{fails}");
+    expect(audit).toContain(quoted(panel["gate.fail_objects"]!.replace("{fails}", "6")));
+    expect(decision).toContain(quoted(panel["refuse.not_a_review_object"]!));
+    const notice = panel["notice.decided"]!;
+    expect(notice).toMatch(/\{name\}.*\{decision\}/);
+    expect(decision).toContain(quoted(notice.replace("{name}", "ZCL_PM_UTIL").replace("{decision}", "APPROVED")));
+    expect(decision).toContain(quoted(panel["decision.self"]!));
+    expect(panel["decision.carried"]).toMatch(/ \{id\}$/);
+    expect(decision).toContain(quoted(panel["decision.carried"]!.replace(/ \{id\}$/, "")));
+    expect(decision).toContain(quoted(panel["gate.cleared"]!));
+    expect(record).toContain(quoted(panel["record.attached"]!));
+    expect(record).toContain(quoted(panel["record.page"]!));
+  });
+
+  test("identifies the record hashes and the published real-code archives and summary", () => {
+    expect(record).toContain("`drift-gate-record-` filename ending in `.md`");
+    expect(record).toContain("The hashes identify what was audited. They cannot establish that the archives are the true before and after states.");
+    for (const archive of ["docs/samples/real-code-old.zip", "docs/samples/real-code-new.zip"]) {
+      expect(record).toContain("`" + archive + "`");
+      expect(statSync(archive).isFile()).toBe(true);
+    }
+    expect(record).toContain(quoted(reviewSummary));
+  });
+
+  function checkLists(record: string) {
+    const tools = record.match(/^- Row 20: .*seven tools: (.+)\. `check-object` stores nothing\./m)![1]!;
+    const manifest = parse(readFileSync("manifest.yml", "utf8"));
+    const keys: string[] = manifest.modules["rovo:mcp"][0].tools;
+    expect(keys).toHaveLength(7);
+    expect(codeSpans(tools).sort()).toEqual(keys.sort());
+
+    const { rules }: { rules: { phase: string; rule_id: string }[] } =
+      JSON.parse(readFileSync("src/engine/rules/data/drift_rules.json", "utf8"));
+    const active = rules.filter((rule) => rule.phase === "1").map((rule) => rule.rule_id);
+    const row21 = record.match(/^- Row 21: .*$/m)![0];
+    expect(codeSpans(row21)).toEqual(active);
+    expect(rows[20]![3]).toContain(quoted(String(active.length) + " active rules"));
+  }
+
+  test("matches the seven MCP tools and ordered active rules to the manifest and catalogue", () => {
+    checkLists(record);
+  });
+
+  test.each([
+    ["a missing tool", record.replace("`check-object`, ", "")],
+    ["an extra tool", record.replace("`list-rules`", "`list-rules`, `extra-tool`")],
+    ["a missing rule", record.replace("`DR-DB-001`, ", "")],
+    ["reordered rules", record.replace("`DR-DB-001`, `DR-DB-002`", "`DR-DB-002`, `DR-DB-001`")],
+  ])("rejects a record chapter with %s", (_, changed) => {
+    expect(() => checkLists(changed)).toThrow();
+  });
+
+  test("closes with the PASS limit and the address leading to the setup guide", () => {
+    expect(rows[21]![3]).toContain("driftgate.bansemir.net");
+    expect(record).toContain(quoted("PASS only means the rules found no issue."));
+    expect(record).toContain("`driftgate.bansemir.net`, which leads to the setup guide at `https://bansemir.net/drift-gate/`");
+  });
 
   function checkWording(script: string) {
     for (const pattern of forbidden) expect(script).not.toMatch(pattern);
   }
 
-  test("gives a numbered shot list with site preparation and the guide's demo sequence", () => {
-    checkShots(script);
-    expect(rows[13]![4]).toBe(
-      "In the demo, whoever started the audit may approve. With your own archives, another person must, by default.",
-    );
+  test("keeps the whole script within the wording rules", () => {
     checkWording(script);
   });
 
   test.each([
-    ["swapped sections", script.replace(shots[3]! + "## " + shots[4]!, shots[4]! + "## " + shots[3]!)],
-    ["a changed range", script.replace("rows 6 to 9", "rows 6 to 8")],
-    ["a misplaced refusal", script.replace(refusals[0]!, "").replace(refusals[1]!, refusals.join(" "))],
-    ["a History picture", script + "\nShow the History tab."],
-    ["a verdict overlay", script + "\nOverlay the title Wave verdict: FAIL."],
-  ])("rejects a shot list with %s", (_, changed) => {
-    expect(() => checkShots(changed)).toThrow();
-  });
-
-  test.each([
-    ["a caption", script.replace("PASS only means", "PASS is proof. PASS only means")],
-    ["the closing card", script + "\nShow proof."],
+    ["a caption", script.replace("The plant filter is gone.", "Here is proof.")],
+    ["the last section", script + "\nShow proof."],
   ])("rejects proof in %s through the wording guard", (_, changed) => {
     expect(() => checkWording(changed)).toThrow();
   });
