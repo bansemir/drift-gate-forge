@@ -1,8 +1,8 @@
 ## Inspiration
 
-AI can rewrite ABAP in batches. In our demo, one query still selects maintenance orders, but the filter for the plant is gone. Who signs off on reading orders from other plants?
+AI can rewrite ABAP in batches. In the demo, one query still selects maintenance orders, but the filter for the plant is gone. Who signs off on reading orders from other plants?
 
-Published accounts of SAP’s migration workflow describe a developer reviewing the fixes. They mention no independent sign-off. I built Drift Gate for QA and transport owners and development leads who manage SAP changes in Jira.
+Published accounts of SAP’s migration workflow describe a developer reviewing the fixes. They mention no independent sign-off. I built Drift Gate for ABAP. It is for QA and transport owners and development leads who manage SAP changes in Jira.
 
 ## What it does
 
@@ -16,7 +16,7 @@ Try moving the work item to Done with the validator installed. Jira blocks the t
 
 ## How it works
 
-Attach two abapGit exports of the same package to the work item and select the before and after archives. Two ZIP files from the same git repository in abapGit's format, taken at two commits, work the same way. The Forge app compares ABAP statements and gives each audited object and the whole batch a PASS, REVIEW or FAIL verdict.
+Attach two abapGit exports of the same package to the work item and select the before and after archives. Two ZIP files from the same git repository in abapGit's format, taken at two commits, work the same way. A script in the repository builds both archives from two commits in your own pipeline and attaches them to the work item. So far it has been tested against a stand-in for Jira’s interface, not against a live site. The Forge app compares ABAP statements and gives each audited object and the whole batch a PASS, REVIEW or FAIL verdict.
 
 Rule-based, deterministic, runs without an LLM — built with AI.
 
@@ -24,7 +24,7 @@ A FAIL requires a new run. For each REVIEW, a person approves or rejects the cha
 
 The Jira workflow validator blocks the configured transition until the app has recorded a run with no failures and all required approvals from identified people. You can attach a Markdown acceptance record with both archive hashes and each reviewer’s decision and account ID. With Confluence connected, you also get a record page. Each later version includes the previous record’s digest.
 
-Ask the Rovo agent why the work item is blocked. It explains findings and never decides, approves or changes a verdict. Its six read-only actions are also available over MCP and return no source code. A seventh read-only MCP tool checks a file pair and can quote excerpts from the code you supply. I called all seven MCP tools from an outside client on the production installation.
+Ask the Rovo agent why the work item is blocked. It explains findings and never decides, approves or changes a verdict. Its six read-only actions are also available over MCP and return no source code. A seventh read-only MCP tool checks a file pair and can quote excerpts from the code you supply. A skill file in the repository tells a coding agent to run this check on every ABAP object it edited before it reports the change as done. I called all seven MCP tools from an outside client on the production installation.
 
 ## What already exists, and what this adds
 
@@ -38,6 +38,8 @@ The engine performs a deterministic heuristic audit with REVIEW escalation. The 
 
 The person starting the run declares the inputs. The hashes identify what was audited. The app cannot establish that the archives are the true before and after states or who made the change. The single-object check sees just one source file per version of a program, class or interface.
 
+The workflow rule and the MCP tools rest on two Atlassian modules that are in Preview. Atlassian can change or withdraw a Preview module on shorter notice than a finished one.
+
 ## Built before the event
 
 I first wrote the audit engine in Python in August 2026 as a private tool. I have never published its source. Since 30 November 2026 it has also run as a login-protected web app in my toolkit.
@@ -48,13 +50,13 @@ During the submission period I rebuilt the engine in TypeScript for Forge. All t
 
 I used AI coding agents with review gates. One agent implemented each task and another reviewed it. A ledger records the rulings.
 
-We used the Python engine as the reference. Parity is checked by replaying the reference's recorded calls against the port and comparing the results. At commit `3e41469`, 730 reference tests passed. The corpus contains 13,059 calls of 36 kinds. One recorded wave compares real open-source ABAP (an abapGit package under the MIT licence) before and after a rewrite by an AI coding agent, and the port and the reference give the same result.
+I used the Python engine as the reference. Parity is checked by replaying the reference's recorded calls against the port and comparing the results. At commit `3e41469`, 730 reference tests passed. The corpus contains 13,059 calls of 36 kinds. One recorded wave compares real open-source ABAP (an abapGit package under the MIT licence) before and after a rewrite by an AI coding agent, and the port and the reference give the same result.
 
 ## What's next
 
 The remaining 13 rules in the catalogue are inactive, with 12 in phase 2 and 1 in phase 3. Two examples are “FOR ALL ENTRIES without initial-table guard” and “Leftover AI suggestion comments”.
 
-I haven’t built the Bitbucket integration for pull requests yet. Connecting acceptance records to the Teamwork Graph is also future work.
+I haven’t built a Bitbucket app that shows the gate on a pull request yet. Connecting acceptance records to the Teamwork Graph is also future work.
 
 ## Category and bonus prizes
 

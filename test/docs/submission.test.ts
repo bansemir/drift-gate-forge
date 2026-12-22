@@ -819,7 +819,113 @@ const forbidden = [
   /\bfirsts?[-\s]+(?:ever|of\s+(?:its|their)\s+kinds?)\b/i,
 ];
 
+const nameSentence = "I built Drift Gate for ABAP.";
+const pipeline = "A script in the repository builds both archives from two commits in your own pipeline and attaches them to the work item.";
+const standIn = "So far it has been tested against a stand-in for Jira\u2019s interface, not against a live site.";
+const skill = "A skill file in the repository tells a coding agent to run this check on every ABAP object it edited before it reports the change as done.";
+const production = "I called all seven MCP tools from an outside client on the production installation.";
+const preview = "The workflow rule and the MCP tools rest on two Atlassian modules that are in Preview.";
+const notice = "Atlassian can change or withdraw a Preview module on shorter notice than a finished one.";
+const bitbucket = "I haven\u2019t built a Bitbucket app that shows the gate on a pull request yet.";
+const oldBitbucket = "I haven\u2019t built the Bitbucket integration for pull requests yet.";
+const moduleKeys = Object.keys(parse(readFileSync("manifest.yml", "utf8")).modules);
+
+function checkBitbucket(next: string) {
+  expect(next.split(/(?<=[.?!])\s+/)).toContain(bitbucket);
+  expect(next).not.toContain(oldBitbucket);
+}
+
 describe("Devpost text", () => {
+  const md = devpost();
+  const how = section(md, "How it works");
+  const limits = section(md, "Honest limits");
+  const guideLimit = "has been tested against a stand-in for Jira's interface, not against a live site";
+
+  test("names the app in Inspiration as in the checklist and README title", () => {
+    const checklist = readFileSync("docs/submission/checklist.md", "utf8");
+    const name = checklist.match(/^\| Final app name in the developer console \| ([^|]+) \|$/m)?.[1];
+    expect(section(md, "Inspiration").split(/(?<=[.?!])\s+/)).toContain(nameSentence);
+    expect(nameSentence).toBe("I built " + name + ".");
+    expect(readFileSync("README.md", "utf8").split("\n")[0]).toBe("# " + name);
+  });
+
+  function checkVoice(text: string) {
+    expect(text.replace(/^## .*$/gm, "")).not.toMatch(/\b(we|our|ours|us)\b/i);
+  }
+
+  const voiceSample = "## How we built it\n\nI used the demo.";
+
+  test("uses one voice outside the nine headings", () => {
+    checkVoice(md);
+    checkVoice(voiceSample);
+  });
+
+  test.each([
+    ["We used", "I used"], ["our demo", "the demo"], ["OURS", "the demo"], ["Us", "the demo"],
+  ])("rejects %s in the body", (phrase, original) => {
+    expect(() => checkVoice(voiceSample.replace(original, phrase))).toThrow();
+  });
+
+  function checkPipeline(text: string, setup: string) {
+    const first = text.split(/\n\s*\n/)[0]!;
+    expect(first.split(/(?<=\.)\s+/).slice(2, 4)).toEqual([pipeline, standIn]);
+    const step = setup.split(/^### Let a pipeline attach the archives \(optional\)$/m)[1]?.split(/^#{1,3} /m)[0];
+    expect(step).toContain(guideLimit);
+  }
+
+  test("places the pipeline and stand-in third and fourth and matches the guide", () => {
+    checkPipeline(how, guide());
+    expect(statSync("docs/pipeline/drift-gate-attach.mjs").isFile()).toBe(true);
+  });
+
+  test("rejects a missing stand-in sentence or reversed pipeline sentences", () => {
+    expect(() => checkPipeline(how.replace(standIn, ""), guide())).toThrow();
+    expect(() => checkPipeline(how.replace(pipeline + " " + standIn, standIn + " " + pipeline), guide())).toThrow();
+  });
+
+  test("requires another look when the guide drops the stand-in sentence", () => {
+    const changed = guide().split("\n").filter((line) => !line.includes(guideLimit)).join("\n");
+    expect(() => checkPipeline(how, changed)).toThrow();
+  });
+
+  function checkSkill(text: string) {
+    const seventh = "A seventh read-only MCP tool checks a file pair and can quote excerpts from the code you supply.";
+    const sentences = text.split(/(?<=\.)\s+/);
+    const index = sentences.indexOf(seventh);
+    expect(sentences.slice(index, index + 3)).toEqual([seventh, skill, production]);
+  }
+
+  test("places the check-object skill between the seventh tool and the production call", () => {
+    checkSkill(how);
+    expect(readFileSync("docs/skill/drift-gate/SKILL.md", "utf8")).toMatch(/(?<![\w-])check-object(?![\w-])/);
+  });
+
+  test("rejects the skill after the production call", () => {
+    expect(() => checkSkill(how.replace(skill + " " + production, production + " " + skill))).toThrow();
+  });
+
+  function checkPreview(text: string) {
+    expect(text.split(/\n\s*\n/).at(-1)).toBe(preview + " " + notice);
+  }
+
+  test("ends Honest limits with both Preview sentences backed by the manifest and guide", () => {
+    checkPreview(limits);
+    expect(moduleKeys).toContain("jira:workflowValidator");
+    expect(moduleKeys).toContain("rovo:mcp");
+    expect(section(guide(), "Known limits")).toContain("can be changed or withdrawn on shorter notice than a finished one");
+  });
+
+  test("rejects an incomplete Preview paragraph or one followed by another paragraph", () => {
+    expect(() => checkPreview(limits.replace(" " + notice, ""))).toThrow();
+    expect(() => checkPreview(limits + "\n\nAnother paragraph.")).toThrow();
+  });
+
+  test("rejects the old Bitbucket sentence even alongside the new one", () => {
+    const next = section(md, "What's next");
+    expect(() => checkBitbucket(next.replace(bitbucket, oldBitbucket))).toThrow();
+    expect(() => checkBitbucket(next + " " + oldBitbucket)).toThrow();
+  });
+
   test("has the nine sections in order and at most 1,100 words", () => {
     const md = devpost();
     const parts = md.split(/^ {0,3}##(?:[ \t]+|$)/m).slice(1);
@@ -912,6 +1018,60 @@ function checkClaim(row: string) {
 }
 
 describe("Devpost claims", () => {
+  const table = readFileSync("docs/submission/claims.md", "utf8").trim().split("\n").slice(2);
+
+  function checkRows(lines: string[]) {
+    const rows = lines.map((line) => line.split("|").map((cell) => cell.trim()));
+
+    // Older rows paraphrase the text. Identify the neighbours by their openings.
+    function between(before: string, after: string, sectionName: string, claims: [string, ...string[]][]) {
+      const start = rows.findIndex((row) => row[1]!.startsWith(before));
+      expect(start, before).toBeGreaterThanOrEqual(0);
+      for (const [offset, [sentence, ...sources]] of claims.entries()) {
+        expect(rows.filter((row) => row[1] === sentence), sentence).toHaveLength(1);
+        const row = rows[start + offset + 1]!;
+        expect(row.slice(1, 3)).toEqual([sentence, sectionName]);
+        for (const source of sources) expect(row[3], sentence).toContain(source);
+      }
+      expect(rows[start + claims.length + 1]?.[1]?.startsWith(after), after).toBe(true);
+    }
+
+    const setup = "`docs/SETUP.md`";
+    const step = "Let a pipeline attach the archives (optional)";
+    between("The accounts of the migration workflow", "The Jira panel", "Inspiration", [
+      [nameSentence, "`docs/submission/checklist.md`", "Final app name in the developer console", "`README.md`", "title"],
+    ]);
+    between("Two ZIP files", "The engine pairs statements", "How it works", [
+      [pipeline, "`docs/pipeline/drift-gate-attach.mjs`", "`docs/pipeline/README.md`", setup, step],
+      [standIn, "`test/docs/pipeline.test.ts`", setup, "last paragraph", step],
+    ]);
+    between("The seventh MCP tool", production, "How it works", [
+      [skill, "`docs/skill/drift-gate/SKILL.md`", setup, "Use the tools from an MCP client"],
+    ]);
+    between("The single-object tool", "The original engine", "Honest limits", [
+      [preview, "`manifest.yml`", "jira:workflowValidator", "rovo:mcp", setup, "Known limits", "The workflow rule", "The tools for MCP clients"],
+      [notice, setup, "Known limits", "The workflow rule"],
+    ]);
+    between("Two examples are", "Connecting acceptance records", "What's next", [
+      [bitbucket, "`manifest.yml`", "no Bitbucket modules"],
+    ]);
+  }
+
+  test("keeps all seven statements beside their neighbours with the right sections and sources", () => {
+    checkRows(table);
+  });
+
+  test("rejects a missing skill row", () => {
+    expect(() => checkRows(table.filter((line) => !line.includes(skill)))).toThrow();
+  });
+
+  test("rejects the stand-in row before the two ZIP files", () => {
+    const changed = table.filter((line) => !line.includes(standIn));
+    const zip = changed.findIndex((line) => line.startsWith("| Two ZIP files"));
+    changed.splice(zip, 0, table.find((line) => line.includes(standIn))!);
+    expect(() => checkRows(changed)).toThrow();
+  });
+
   test("places the commit ZIP sentence second and cites both evidence files", () => {
     const claim = "Two ZIP files from the same git repository in abapGit's format, taken at two commits, work the same way.";
     const [firstParagraph] = section(devpost(), "How it works").split(/\n\s*\n/);
@@ -935,7 +1095,8 @@ describe("Devpost claims", () => {
     const rules: { phase: string; rule_id: string; title_en: string }[] = JSON.parse(readFileSync(catalogue, "utf8")).rules;
     const inactive = rules.filter((rule) => rule.phase !== "1");
     expect(next).toContain(`${inactive.length} rules in the catalogue are inactive`);
-    expect(next).toMatch(/haven.t built the Bitbucket integration/);
+    checkBitbucket(next);
+    expect(moduleKeys.filter((key) => /^bitbucket/i.test(key))).toEqual([]);
     expect(next).toMatch(/Teamwork Graph .*future work/);
     const rows = readFileSync("docs/submission/claims.md", "utf8").split("\n")
       .filter((line) => line.includes("| What's next |")).map((line) => line.split("|").map((cell) => cell.trim()));
