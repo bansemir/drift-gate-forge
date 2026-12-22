@@ -3,6 +3,7 @@
 | AI can rewrite a batch of ABAP objects. | Inspiration | https://software-heroes.com/en/blog/sap-teched-2026-en and https://mindsetconsulting.com/sap-teched-2026-berlin-summary-and-takeaways |
 | The demo query loses its plant filter. | Inspiration | `golden/calls/run_audit.jsonl` — extra:wave:demo_de, ZCL_PM_ORDER_MGR, old and new excerpts |
 | The accounts of the migration workflow describe developer review without specifying an independent sign-off. | Inspiration | https://software-heroes.com/en/blog/sap-teched-2026-en and https://mindsetconsulting.com/sap-teched-2026-berlin-summary-and-takeaways |
+| I built Drift Gate for ABAP. | Inspiration | `docs/submission/checklist.md` — Final app name in the developer console. `README.md` — title |
 | The Jira panel has a bundled demonstration of an AI change to a fictional plant maintenance package. | What it does | `docs/SETUP.md` — Two-minute tour (demo run), steps 1–2. `test/app/demo.test.ts` checks the bundled archives. |
 | Step 1 has 11 objects, with 6 FAIL, 3 REVIEW and 2 PASS. | What it does | `golden/calls/run_audit.jsonl` — extra:wave:demo_de. `docs/build-record/progress.md` — 30 November, GEC-9 |
 | DR-DB-002 finds the missing plant restriction in the WHERE clause of ZCL_PM_ORDER_MGR, widening the selection. | What it does | `golden/calls/run_audit.jsonl` — extra:wave:demo_de, DR-DB-002, line 21 |
@@ -15,6 +16,8 @@
 | The cleared demo can move to Done. | What it does | `docs/build-record/progress.md` — 30 November, GEC-10, transition after step 2 |
 | The Forge panel takes two attached abapGit exports as before and after. | How it works | `manifest.yml` — Jira issue panel. `docs/SETUP.md` — Try your own archives |
 | Two ZIP files from the same git repository in abapGit's format, taken at two commits, work the same way. | How it works | `docs/submission/rehearsal.md` — 21 December 2026, archives of two git commits as input. `docs/SETUP.md` — Try your own archives |
+| A script in the repository builds both archives from two commits in your own pipeline and attaches them to the work item. | How it works | `docs/pipeline/drift-gate-attach.mjs` and `docs/pipeline/README.md`. `docs/SETUP.md` — Let a pipeline attach the archives (optional) |
+| So far it has been tested against a stand-in for Jira’s interface, not against a live site. | How it works | `test/docs/pipeline.test.ts` and `docs/SETUP.md` — last paragraph of Let a pipeline attach the archives (optional) |
 | The engine pairs statements and assigns PASS, REVIEW or FAIL to audited objects and the batch. | How it works | `README.md` — engine overview. `test/engine/pipeline.test.ts` and `golden/calls/run_audit.jsonl` — wave_verdict and objects |
 | The audit uses deterministic rules and runs without an LLM. | How it works | `README.md` — engine overview. `test/engine/scaffold.test.ts` |
 | AI assisted the build. | How it works | `docs/build-record/execution-ledger.md` — rulings R3 and R4 |
@@ -32,6 +35,7 @@
 | MCP exposes the same six read-only actions as the Rovo agent. | How it works | `manifest.yml` — rovo:agent actions and rovo:mcp tools. `test/app/manifest.test.ts` |
 | The shared actions return no source code. | How it works | `test/app/agent.test.ts` — no customer code. `test/app/agent-views.test.ts` |
 | The seventh MCP tool checks one file pair and can return excerpts of caller-supplied code without writing data. | How it works | `docs/SETUP.md` — Use the tools from an MCP client, check-object. `test/app/object-check.test.ts` |
+| A skill file in the repository tells a coding agent to run this check on every ABAP object it edited before it reports the change as done. | How it works | `docs/skill/drift-gate/SKILL.md` and `docs/SETUP.md` — Use the tools from an MCP client |
 | I called all seven MCP tools from an outside client on the production installation. | How it works | `docs/submission/rehearsal.md` — 20 December 2026, row 10 |
 | SAP’s migration agent sorts fixes by confidence. | What already exists, and what this adds | https://software-heroes.com/en/blog/sap-teched-2026-en |
 | Developers review the fixes before activation. | What already exists, and what this adds | https://mindsetconsulting.com/sap-teched-2026-berlin-summary-and-takeaways and https://software-heroes.com/en/blog/sap-teched-2026-en |
@@ -46,6 +50,8 @@
 | A change to a join condition can go unseen. | Honest limits | `docs/SETUP.md` — Known limits, DR-DB-005 and ON conditions |
 | The starter declares the inputs and producer. The hashes identify audited bytes but cannot authenticate the before and after states or authorship. | Honest limits | `docs/SETUP.md` — Try your own archives, step 4, and Known limits, What the audit is |
 | The single-object tool sees one source file per side for a program, class or interface. | Honest limits | `docs/SETUP.md` — Use the tools from an MCP client, check-object |
+| The workflow rule and the MCP tools rest on two Atlassian modules that are in Preview. | Honest limits | `manifest.yml` — jira:workflowValidator and rovo:mcp. `docs/SETUP.md` — Known limits, The workflow rule and The tools for MCP clients |
+| Atlassian can change or withdraw a Preview module on shorter notice than a finished one. | Honest limits | `docs/SETUP.md` — Known limits, The workflow rule |
 | The original engine was the entrant’s private Python tool from August 2026. | Built before the event | `docs/build-record/execution-ledger.md` — initial reference, catalogue 2026-08-17.1. `README.md` — Parity with the reference. Entrant’s account of origin, “The audit engine was first written by the entrant in Python in August 2026, as a private tool.” |
 | The entrant has kept the Python source unpublished. | Built before the event | `docs/build-record/progress.md` — 30 November merge, local repositories without remotes. The full publication history comes from the entrant, “Its source was never published.” |
 | The toolkit has offered the engine behind a login since 30 November 2026. | Built before the event | `docs/build-record/progress.md` — 30 November, Report wording, reference HTTP layer and web interface. The access history comes from the entrant, “Since 30 November 2026 it also runs as a login-protected web app in the entrant's own toolkit.” |
@@ -60,7 +66,7 @@
 | One recorded wave compares real open-source ABAP (an abapGit package under the MIT licence) before and after a rewrite by an AI coding agent, and the port and the reference give the same result. | How we built it | `docs/samples/PROVENANCE.md` and `golden/calls/run_audit.jsonl` — extra:wave:real_code |
 | The remaining 13 rules in the catalogue are inactive, with 12 in phase 2 and 1 in phase 3. | What's next | `src/engine/rules/data/drift_rules.json` — phase counts. `README.md` — active rules |
 | Two examples are “FOR ALL ENTRIES without initial-table guard” and “Leftover AI suggestion comments”. | What's next | `src/engine/rules/data/drift_rules.json` — DR-DB-003 (phase 2) and DR-CCM-001 (phase 3) |
-| I haven’t built the Bitbucket integration for pull requests yet. | What's next | `manifest.yml` — Jira and Confluence compatibility, no Bitbucket modules |
+| I haven’t built a Bitbucket app that shows the gate on a pull request yet. | What's next | `manifest.yml` — Jira and Confluence compatibility, no Bitbucket modules |
 | Connecting acceptance records to the Teamwork Graph is also future work. | What's next | `manifest.yml` — no Teamwork Graph connector or graph scopes |
 | The Forge app integrates Jira, Confluence and Rovo. | Category and bonus prizes | `manifest.yml` — products, panel, validator, agent and MCP modules. `docs/SETUP.md` — Connect Confluence |
 | An admin turns on external MCP tools for the site in Atlassian Administration. | Category and bonus prizes | `docs/SETUP.md` — Use the tools from an MCP client, step 1 |

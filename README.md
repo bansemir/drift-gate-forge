@@ -1,6 +1,42 @@
-# drift-gate-forge
+# Drift Gate for ABAP
 
-A pure TypeScript port of the ABAP drift audit engine, and Drift Gate, the Atlassian Forge app that bundles it (a Jira issue panel, a workflow validator and a Rovo agent; `src/app`, `src/frontend`).
+An acceptance gate in Jira for ABAP code that an AI tool has changed. This repository holds the Atlassian Forge app and the audit engine it bundles.
+
+You attach two abapGit exports of the same package to a Jira work item, taken before and after the change. Drift Gate audits them with fixed rules and gives every object the verdict PASS, REVIEW or FAIL. A FAIL needs corrected code and a new audit. A REVIEW needs a person's decision, by default not from the person who started the audit. A workflow rule keeps the work item from moving on until the gate is cleared, and an acceptance record states who decided what, on which archives.
+
+The audit is **a deterministic heuristic audit with REVIEW escalation**: PASS only means the rules found no issue. No language model is called, and no AI decides a verdict. The app declares no outbound network access.
+
+## What is in the app
+
+| Part | What it does |
+|---|---|
+| Jira panel on the work item | starts an audit on two attachments or on the bundled demo; shows verdicts, findings with the code before and after, context and history; records decisions |
+| Workflow rule "Drift Gate: acceptance cleared" | lets Jira refuse a transition until the gate is cleared (Atlassian's `jira:workflowValidator` module, in Preview) |
+| Acceptance record | a Markdown file attached to the work item and, with Confluence connected, a page |
+| Rovo agent | explains a rule or why a work item is blocked; it reads results and never decides |
+| Seven tools for MCP clients | read the gate's state and check one object from two source texts (Atlassian's `rovo:mcp` module, in Preview) |
+
+The rule catalogue has 27 rules, 14 of them active by default.
+
+## Where to start
+
+- Install and try it: [`docs/SETUP.md`](docs/SETUP.md), the setup guide with a two-minute tour. The same guide is at <https://bansemir.net/drift-gate/>.
+- What it does and how it is built: the [functional specification](https://bansemir.net/drift-gate/functional-specification/) and the [technical specification](https://bansemir.net/drift-gate/technical-specification/).
+- Archives to try: [`docs/samples/`](docs/samples/README.md), two sample pairs with their provenance.
+- Archives from a pipeline: [`docs/pipeline/`](docs/pipeline/README.md), a step that builds the archives of two commits and attaches them to a work item.
+- For AI clients: [`docs/skill/drift-gate/SKILL.md`](docs/skill/drift-gate/SKILL.md).
+- Privacy statement and terms of use: [`docs/legal/`](docs/legal/README.md).
+- The Codegeist 2026 submission: [`docs/submission/`](docs/submission/devpost.md).
+- Every decision of the build: [`docs/build-record/progress.md`](docs/build-record/progress.md).
+
+## What is in this repository
+
+- `src/engine`: the audit engine, a pure TypeScript port of the ABAP drift audit engine. The rest of this file describes it.
+- `src/app`, `src/frontend`: the Forge app.
+- `manifest.yml`: the app's modules and permissions.
+- `test`, `golden`: the tests, and the recorded corpus that holds the engine to its reference.
+
+## The engine
 
 The engine compares two abapGit exports of the same SAP ABAP code, taken before and after a change (typically a change made by an AI tool), and gives every object the verdict PASS, REVIEW or FAIL. It is **a deterministic heuristic audit with REVIEW escalation**: a fixed catalog of 27 rules (14 of them with a detector), and a lexer and an aligner that pair old and new statements with an explicit match confidence. How a rule reaches FAIL differs by rule: the two rules that compare paired statements (DR-DB-001 and DR-DB-002) fail only on a pair with confidence `exact` or `unique` in a matched container (a pair in a container that is not `matched`, for example a renamed one, or an `ambiguous` or `unmatched` pair, is capped at REVIEW), and so does DR-SUP-001 for a cataloged suppression identifier whose old counterpart reads the same (an uncataloged identifier is REVIEW there, and so are the two known review-only identifiers `FM_SUBRC_OK` and `NO_HANDLER`); DR-AUTH-001 fails when the object-wide count of AUTHORITY-CHECK statements fell and the vanished text is found nowhere in the production code of the new side of the wave (the class test includes count in neither total and are no place a statement moved to); DR-TXN-001A takes its severity from the container (FAIL in a matched one, REVIEW in a renamed or added one); DR-SUP-001 also fails a cataloged suppression that has no old counterpart, without consulting the pair confidence (the review-only identifiers excepted); DR-SIG-001 fails from the function-module signatures in the metadata XML. All other rules that have a detector are REVIEW or INFO. Two of them were added with catalog `2026-11-29.1` and never reach FAIL: DR-DB-005 reports an old database statement that the aligner could not pair (its result target or table set changed, it moved, or it is gone), unless an unpaired new statement of the same kind on the same table set has the same conditions and no ORDER BY was lost, so that a lost condition is less likely to pass unseen behind a rewrite the two pair rules do not compare; DR-OBJ-002 reports every new object, which has no old state to compare. Behind such a rewrite DR-DB-005 compares the top-level WHERE conditions and whether an ORDER BY is present, nothing else, and it looks for the counterpart in the whole object; `docs/SETUP.md`, "Known limits", lists what that leaves unseen. Neither rule covers dynamic or native SQL or the statement forms shared with internal tables (`MODIFY name FROM wa` without a host variable or a client clause), DR-OBJ-002 does not see a new method in an existing class, and `checkObjectPair` cannot report a new object: an empty old source is a changed file to it. Seven catalog rules have the default severity FAIL; DR-AUTH-002 is the one of them without a detector, and the catalog rules without a detector produce no findings in this version. Two later steps can lower a FAIL to REVIEW: an object whose export is incomplete, and serializer format drift between the two sides. Whatever the engine is not sure about becomes REVIEW, and an object whose export is incomplete is never PASS. It reads a change and reports what the rules can see. A PASS means that the rules found nothing to report; it does not say that the change is correct, complete or safe, and the report states this itself. The engine is rule-based and runs without a language model, without a network and without file access. It is a library: nothing under `src/engine` imports `@forge/*`, and the one `node:` module it uses is `node:crypto` (SHA-256).
 
